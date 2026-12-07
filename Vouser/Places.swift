@@ -68,7 +68,6 @@ struct PlaceEditor: View {
         .sheet(isPresented: $searching) {
             PlaceSearchSheet(initialQuery: place.query, initialName: place.name, context: searchContext) { place = $0 }
         }
-        if place.source == .openStreetMap { OpenStreetMapCredit() }
     }
 
     private func clearCoordinates() {
@@ -117,6 +116,16 @@ private actor WorldwidePlaceSearch {
     }()
 
     func find(_ keyword: String, region: String) async throws -> [TravelPlace] {
+        if let city = WorldwideCityAliases.city(for: keyword, country: region) {
+            let matches = try await request(city.name, region: city.country, layer: "city")
+            if !matches.isEmpty { return matches }
+            let translated = try await request(city.name, region: city.country)
+            if !translated.isEmpty { return translated }
+        }
+        return try await request(keyword, region: region)
+    }
+
+    private func request(_ keyword: String, region: String, layer: String? = nil) async throws -> [TravelPlace] {
         let configured = Bundle.main.object(forInfoDictionaryKey: "VouserPhotonSearchURL") as? String
         let endpoint = configured.flatMap { URLComponents(string: $0) }
             ?? URLComponents(string: "https://photon.komoot.io/api")
@@ -126,6 +135,7 @@ private actor WorldwidePlaceSearch {
             URLQueryItem(name: "limit", value: "8")
         ]
         if !region.isEmpty { url.queryItems?.append(URLQueryItem(name: "countrycode", value: region)) }
+        if let layer { url.queryItems?.append(URLQueryItem(name: "layer", value: layer)) }
         guard let address = url.url else { throw SearchError.unavailable }
 
         let now = Date.now
@@ -168,6 +178,9 @@ struct PlaceSearchSheet: View {
     @State private var error: String?
     @State private var position: MapCameraPosition = .automatic
     @State private var searchTask: Task<Void, Never>?
+    @State private var selectionTask: Task<Void, Never>?
+    @State private var resolvingZone = false
+    @State private var unresolvedZone = false
 
     init(initialQuery: String, initialName: String = "", context: String = "",
          selected: @escaping (TravelPlace) -> Void) {
@@ -204,7 +217,7 @@ struct PlaceSearchSheet: View {
                     if let error { Text(error).foregroundStyle(.secondary) }
                 } footer: {
                     if provider == .worldwide {
-                        Text("全球搜索由 Photon 提供，可试当地语言或英文。也可输入「纬度, 经度」。")
+                        Text("支持中文、当地名称和经纬度。地点数据由 Photon 提供。")
                         OpenStreetMapCredit()
                     } else {
                         Text("搜索海外地点时，可以切换到「全球地点」。")
@@ -220,21 +233,24 @@ struct PlaceSearchSheet: View {
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                         }
+                        if resolvingZone {
+                            ProgressView("正在匹配当地时区")
+                        }
                         Button {
-                            selected(choice)
-                            dismiss()
+                            confirm(choice)
                         } label: {
                             Label {
-                                Text("使用 \(choice.label)")
+                                Text(unresolvedZone ? "使用地点并手动确认时区" : "使用 \(choice.label)")
                             } icon: {
                                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
                             }
                         }
+                        .disabled(resolvingZone)
                     } header: {
                         Text("地图预览")
                     } footer: {
-                        if choice.source == .openStreetMap {
-                            Text("已找到坐标。保存后可在行程中核对当地时区。")
+                        if unresolvedZone {
+                            Text("暂时无法匹配当地时区。可使用地点，再在表单里核对时区。")
                         }
                     }
                 }
@@ -270,11 +286,15 @@ struct PlaceSearchSheet: View {
         .onChange(of: provider) { _, _ in resetSearch() }
         .onChange(of: region) { _, _ in resetSearch() }
         .onChange(of: query) { _, _ in resetSearch() }
-        .onDisappear { searchTask?.cancel() }
+        .onDisappear {
+            searchTask?.cancel()
+            selectionTask?.cancel()
+        }
     }
 
     private func resetSearch() {
         searchTask?.cancel()
+        cancelZoneLookup()
         candidates = []
         choice = nil
         error = nil
@@ -304,13 +324,23 @@ struct PlaceSearchSheet: View {
                 let results: [TravelPlace]
                 switch source {
                 case .apple:
-                    let request = MKLocalSearch.Request()
-                    request.naturalLanguageQuery = context.isEmpty || keyword.localizedCaseInsensitiveContains(context)
+                    let localQuery = context.isEmpty || keyword.localizedCaseInsensitiveContains(context)
                         ? keyword : "\(keyword) \(context)"
-                    let response = try await MKLocalSearch(request: request).start()
-                    results = response.mapItems.map(TravelPlace.init(mapItem:))
+                    results = try await applePlaces(localQuery)
                 case .worldwide:
-                    results = try await WorldwidePlaceSearch.shared.find(keyword, region: scope)
+                    do {
+                        let matches = try await WorldwidePlaceSearch.shared.find(keyword, region: scope)
+                        if matches.isEmpty {
+                            results = (try? await applePlaces(keyword, region: scope)) ?? []
+                        } else {
+                            results = matches
+                        }
+                    } catch {
+                        try Task.checkCancellation()
+                        guard let fallback = try? await applePlaces(keyword, region: scope),
+                              !fallback.isEmpty else { throw error }
+                        results = fallback
+                    }
                 }
                 guard !Task.isCancelled else { return }
                 var seen: Set<TravelPlace> = []
@@ -332,7 +362,59 @@ struct PlaceSearchSheet: View {
         }
     }
 
+    private func applePlaces(_ keyword: String, region: String = "") async throws -> [TravelPlace] {
+        try Task.checkCancellation()
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = region.isEmpty ? keyword : "\(keyword) \(PlaceRegionSelector.label(region))"
+        let response = try await MKLocalSearch(request: request).start()
+        return response.mapItems.filter {
+            region.isEmpty || $0.addressRepresentations?.regionCode?.uppercased() == region
+        }.map(TravelPlace.init(mapItem:))
+    }
+
+    private func confirm(_ place: TravelPlace) {
+        guard place.zoneID == nil, !unresolvedZone, let coordinate = place.coordinates else {
+            selected(place)
+            dismiss()
+            return
+        }
+        resolvingZone = true
+        selectionTask = Task {
+            let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            var resolved = place
+            resolved.zoneID = await zoneIdentifier(at: location)
+            guard !Task.isCancelled else { return }
+            resolvingZone = false
+            selectionTask = nil
+            if resolved.zoneID != nil {
+                selected(resolved)
+                dismiss()
+            } else {
+                unresolvedZone = true
+            }
+        }
+    }
+
+    private func zoneIdentifier(at location: CLLocation) async -> String? {
+        if let request = MKReverseGeocodingRequest(location: location),
+           let items = try? await request.mapItems,
+           let zone = items.compactMap(\.timeZone).first {
+            return zone.identifier
+        }
+        guard !Task.isCancelled,
+              let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location) else { return nil }
+        return placemarks.compactMap(\.timeZone).first?.identifier
+    }
+
+    private func cancelZoneLookup() {
+        selectionTask?.cancel()
+        selectionTask = nil
+        resolvingZone = false
+        unresolvedZone = false
+    }
+
     private func show(_ place: TravelPlace) {
+        cancelZoneLookup()
         choice = place
         if let coordinate = place.coordinate {
             position = .region(MKCoordinateRegion(center: coordinate,

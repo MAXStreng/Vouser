@@ -187,8 +187,8 @@ struct TripWizard: View {
         }
         .interactiveDismissDisabled()
         .sensoryFeedback(.selection, trigger: draft.flowStep)
-        .onChange(of: draft.origin.zoneID) { _, zone in
-            if let zone { updateOverview { $0.originZoneID = zone } }
+        .onChange(of: draft.origin) { _, origin in
+            if let zone = origin.zoneID { updateOverview { $0.originZoneID = zone } }
         }
         .onChange(of: draft.destination) { _, destination in
             draft.trip.destination = destination.label
@@ -296,14 +296,14 @@ struct TripWizard: View {
     private var originPage: some View {
         Section("始发地") {
             PlaceEditor(title: "出发城市", place: overview(\.origin), supportsAddress: false)
-            ZoneLink(title: "出发时区", zoneID: overview(\.originZoneID))
+            ZoneLink(title: "出发时区", zoneID: overview(\.originZoneID), date: draft.departure)
         }
     }
 
     private var destinationPage: some View {
         Section("目的地") {
             PlaceEditor(title: "目的地", place: overview(\.destination), supportsAddress: false)
-            ZoneLink(title: "旅行时区", zoneID: $draft.trip.zoneID)
+            ZoneLink(title: "旅行时区", zoneID: $draft.trip.zoneID, date: draft.trip.start.date(in: draft.trip.zone))
         }
     }
 

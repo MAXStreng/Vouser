@@ -147,7 +147,7 @@ struct StopEditor: View {
         Section {
             Toggle("已确定时间", isOn: $timed)
             if timed {
-                ZoneLink(title: isTransport ? "出发时区" : "当地时区", zoneID: $draft.zoneID)
+                ZoneLink(title: isTransport ? "出发时区" : "当地时区", zoneID: $draft.zoneID, date: start)
                 DatePicker(isTransport ? "出发时间" : "开始时间", selection: $start,
                            in: trip.start.date(in: draft.zone, hour: 0)...endOfTripDay,
                            displayedComponents: [.date, .hourAndMinute])
@@ -156,7 +156,7 @@ struct StopEditor: View {
                 if isTransport {
                     Toggle("添加到达时间", isOn: $includeArrival)
                     if includeArrival {
-                        ZoneLink(title: "到达时区", zoneID: $draft.arrivalZoneID)
+                        ZoneLink(title: "到达时区", zoneID: $draft.arrivalZoneID, date: arrival)
                         DatePicker("到达时间", selection: $arrival, displayedComponents: [.date, .hourAndMinute])
                             .environment(\.calendar, TravelDay.calendar(draft.arrivalZone))
                             .environment(\.timeZone, draft.arrivalZone)
@@ -177,14 +177,14 @@ struct StopEditor: View {
             if !timed { Text("这项行程会显示在当天的「待安排」。") }
             if timed && isTransport { Text("出发和到达分别使用当地的日期与时间。") }
         }
-        .onChange(of: segment.origin.zoneID) { _, zone in
-            if isTransport, let zone { draft.zoneID = zone }
+        .onChange(of: segment.origin) { _, origin in
+            if isTransport, let zone = origin.zoneID { draft.zoneID = zone }
         }
-        .onChange(of: segment.destination.zoneID) { _, zone in
-            if isTransport, let zone { draft.arrivalZoneID = zone }
+        .onChange(of: segment.destination) { _, destination in
+            if isTransport, let zone = destination.zoneID { draft.arrivalZoneID = zone }
         }
-        .onChange(of: place.zoneID) { _, zone in
-            if !isTransport, let zone { draft.zoneID = zone }
+        .onChange(of: place) { _, location in
+            if !isTransport, let zone = location.zoneID { draft.zoneID = zone }
         }
         .onChange(of: draft.zoneID) { old, new in
             start = wallTime(of: start, from: old.travelZone, to: new.travelZone)

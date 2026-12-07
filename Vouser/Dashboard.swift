@@ -19,6 +19,20 @@ struct Dashboard: View {
     @State private var itineraryHeight: CGFloat = 0
     @State private var remainingScroll: CGFloat = .greatestFiniteMagnitude
     @State private var minimumItineraryHeight: CGFloat = 0
+    @State private var stopMenu: StopMenu?
+
+    private struct StopMenu {
+        let id: UUID
+        let canMoveUp: Bool
+        let canMoveDown: Bool
+    }
+
+    private struct StopMenuAnchors: PreferenceKey {
+        static let defaultValue: [UUID: Anchor<CGRect>] = [:]
+        static func reduce(value: inout [UUID: Anchor<CGRect>], nextValue: () -> [UUID: Anchor<CGRect>]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+        }
+    }
 
     var body: some View {
         TimelineView(.everyMinute) { clock in
@@ -94,6 +108,34 @@ struct Dashboard: View {
                 }
             }
             .scrollIndicators(.hidden)
+        }
+        .overlayPreferenceValue(StopMenuAnchors.self) { anchors in
+            if let stopMenu, let anchor = anchors[stopMenu.id] {
+                GeometryReader { viewport in
+                    let row = viewport[anchor]
+                    let width = min(248, max(1, viewport.size.width - 32))
+                    let height: CGFloat = 102
+                    let centerX = min(max(row.midX, width / 2 + 16), viewport.size.width - width / 2 - 16)
+                    let above = row.minY - height / 2 - 7
+                    let below = row.maxY + height / 2 + 7
+                    let centerY = min(max(above >= height / 2 + 10 ? above : below, height / 2 + 10),
+                                      viewport.size.height - height / 2 - 10)
+                    ZStack(alignment: .topLeading) {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { self.stopMenu = nil }
+                            .accessibilityHidden(true)
+                        VStack(spacing: 0) {
+                            moveButton("上移", icon: "arrow.up", by: -1, menu: stopMenu, enabled: stopMenu.canMoveUp)
+                            moveButton("下移", icon: "arrow.down", by: 1, menu: stopMenu, enabled: stopMenu.canMoveDown)
+                        }
+                        .padding(7)
+                        .frame(width: width, height: height)
+                        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                        .position(x: centerX, y: centerY)
+                        .accessibilityAction(.escape) { self.stopMenu = nil }
+                    }
+                }
+            }
         }
     }
 
@@ -298,6 +340,7 @@ struct Dashboard: View {
             ForEach(Array(stops.enumerated()), id: \.element.id) { index, stop in
                 let hasPassed = stop.start.map { $0 < now } ?? false
                 Button {
+                    guard stopMenu == nil else { return }
                     openStop(stop.id)
                 } label: {
                     HStack(spacing: 10) {
@@ -343,11 +386,14 @@ struct Dashboard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
-                .contextMenu {
-                    Button("上移", systemImage: "arrow.up") { move(stop.id, by: -1) }.disabled(index == 0)
-                    Button("下移", systemImage: "arrow.down") { move(stop.id, by: 1) }
-                        .disabled(index == stops.count - 1)
+                .anchorPreference(key: StopMenuAnchors.self, value: .bounds) { [stop.id: $0] }
+                .simultaneousGesture(LongPressGesture().onEnded { _ in
+                    guard stops.count > 1 else { return }
+                    stopMenu = StopMenu(id: stop.id, canMoveUp: index > 0, canMoveDown: index + 1 < stops.count)
+                })
+                .accessibilityActions {
+                    if index > 0 { Button("上移") { move(stop.id, by: -1) } }
+                    if index + 1 < stops.count { Button("下移") { move(stop.id, by: 1) } }
                 }
                 if index < stops.count - 1 {
                     Divider().overlay(Palette.edge).padding(.leading, 53)
@@ -355,6 +401,25 @@ struct Dashboard: View {
             }
         }
         .travelPanel(radius: 18)
+    }
+
+    private func moveButton(_ title: String, icon: String, by step: Int, menu: StopMenu, enabled: Bool) -> some View {
+        Button {
+            stopMenu = nil
+            move(menu.id, by: step)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(Palette.accent)
+                    .frame(width: 24)
+                Text(title).foregroundStyle(Palette.ink)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
     }
 
     private func move(_ id: UUID, by step: Int) {

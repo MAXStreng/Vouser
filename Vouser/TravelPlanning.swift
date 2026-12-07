@@ -103,6 +103,41 @@ enum PlaceCoordinateInput {
     }
 }
 
+enum WorldwideCityAliases {
+    struct City {
+        let name: String
+        let country: String
+    }
+
+    private static let cities: [String: City] = [
+        "纽约": City(name: "New York", country: "US"),
+        "旧金山": City(name: "San Francisco", country: "US"),
+        "洛杉矶": City(name: "Los Angeles", country: "US"),
+        "伦敦": City(name: "London", country: "GB"),
+        "巴黎": City(name: "Paris", country: "FR"),
+        "悉尼": City(name: "Sydney", country: "AU"),
+        "奥克兰": City(name: "Auckland", country: "NZ"),
+        "罗马": City(name: "Rome", country: "IT"),
+        "慕尼黑": City(name: "Munich", country: "DE"),
+        "维也纳": City(name: "Vienna", country: "AT"),
+        "布拉格": City(name: "Prague", country: "CZ"),
+        "东京": City(name: "Tokyo", country: "JP"),
+        "大阪": City(name: "Osaka", country: "JP"),
+        "首尔": City(name: "Seoul", country: "KR"),
+        "曼谷": City(name: "Bangkok", country: "TH"),
+        "温哥华": City(name: "Vancouver", country: "CA"),
+        "多伦多": City(name: "Toronto", country: "CA")
+    ]
+
+    static func city(for keyword: String, country: String) -> City? {
+        let simplified = keyword.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? keyword
+        let key = simplified.trimmed
+        let city = cities[String(key.hasSuffix("市") ? key.dropLast() : key[...])]
+        guard let city, country.isEmpty || city.country == country else { return nil }
+        return city
+    }
+}
+
 struct PhotonPlaceResults: Decodable {
     let features: [Feature]
 

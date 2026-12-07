@@ -218,11 +218,11 @@ struct VouserRoot: View {
         return true
     }
 
-    private func togglePin(_ trip: Trip) {
-        guard var latest = store.trip(trip.id), !latest.isHistorical else { return }
+    private func togglePin(_ trip: Trip) -> Bool {
+        guard var latest = store.trip(trip.id), !latest.isHistorical else { return false }
         latest.pinnedAt = latest.pinnedAt == nil ? .now : nil
         latest.listPosition = nil
-        store.save(latest, placeFirstInList: latest.pinnedAt != nil)
+        return store.save(latest, placeFirstInList: latest.pinnedAt != nil)
     }
 
     private func archiveTrip(_ trip: Trip) -> Bool {
@@ -234,13 +234,13 @@ struct VouserRoot: View {
         return true
     }
 
-    private func restoreTrip(_ trip: Trip) {
-        guard var latest = store.trip(trip.id), latest.isHistorical else { return }
+    private func restoreTrip(_ trip: Trip) -> Bool {
+        guard var latest = store.trip(trip.id), latest.isHistorical else { return false }
         latest.returnedAt = nil
         latest.listPosition = nil
-        if store.save(latest, placeFirstInList: true) {
-            selectedTrip = latest.id.uuidString
-        }
+        guard store.save(latest, placeFirstInList: true) else { return false }
+        selectedTrip = latest.id.uuidString
+        return true
     }
 }
 

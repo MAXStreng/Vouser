@@ -20,7 +20,7 @@ struct TripEditor: View {
                 Section("旅行信息") {
                     TextField("旅行名称", text: $draft.title)
                     if draft.overview == nil { TextField("目的地", text: $draft.destination) }
-                    ZoneLink(title: "旅行时区", zoneID: $draft.zoneID)
+                    ZoneLink(title: "旅行时区", zoneID: $draft.zoneID, date: draft.start.date(in: draft.zone))
                 }
                 if draft.overview != nil {
                     Section("旅行路线") {
@@ -49,6 +49,12 @@ struct TripEditor: View {
                     Button("保存", action: save)
                         .disabled(draft.title.trimmed.isEmpty || (draft.overview?.destination.label ?? draft.destination.trimmed).isEmpty)
                 }
+            }
+            .onChange(of: draft.overview?.origin) { _, place in
+                if let zone = place?.zoneID { draft.overview?.originZoneID = zone }
+            }
+            .onChange(of: draft.overview?.destination) { _, place in
+                if let zone = place?.zoneID { draft.zoneID = zone }
             }
             .alert("请检查旅行日期", isPresented: Binding(
                 get: { validation != nil },
@@ -102,12 +108,19 @@ struct TripEditor: View {
 struct ZoneLink: View {
     let title: String
     @Binding var zoneID: String
+    var date: Date = .now
 
     var body: some View {
         NavigationLink {
-            ZonePicker(selection: $zoneID)
+            ZonePicker(selection: $zoneID, date: date)
         } label: {
-            LabeledContent(title, value: zoneID.zoneLabel)
+            LabeledContent(title) {
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(zoneID.zoneLabel)
+                    Text(zoneID.travelZone.utcOffsetLabel(at: date))
+                        .font(.caption.monospacedDigit())
+                }
+            }
         }
     }
 }
@@ -115,6 +128,7 @@ struct ZoneLink: View {
 private struct ZonePicker: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var selection: String
+    let date: Date
     @State private var query = ""
     private static let choices = Array(Set(TimeZone.knownTimeZoneIdentifiers + ["GMT"])).sorted()
     private static let cities: [String: String] = [
@@ -129,11 +143,14 @@ private struct ZonePicker: View {
 
     var body: some View {
         let search = query.trimmed
+        let offsetSearch = search.replacingOccurrences(of: "-", with: "−")
         List {
             ForEach(Self.choices.filter {
                 search.isEmpty || $0.localizedCaseInsensitiveContains(search)
                     || $0.zoneLabel.localizedCaseInsensitiveContains(search)
                     || (Self.cities[$0]?.contains(search) ?? false)
+                    || $0.travelZone.utcOffsetLabel(at: date).localizedCaseInsensitiveContains(offsetSearch)
+                    || ($0.travelZone.abbreviation(for: date)?.localizedCaseInsensitiveContains(search) ?? false)
             }, id: \.self) { identifier in
                 Button {
                     selection = identifier
@@ -146,6 +163,8 @@ private struct ZonePicker: View {
                             Text(identifier).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        Text(identifier.travelZone.utcOffsetLabel(at: date))
+                            .font(.caption.monospacedDigit()).foregroundStyle(Palette.muted)
                         if selection == identifier { Image(systemName: "checkmark").foregroundStyle(Palette.success) }
                     }
                 }

@@ -65,6 +65,14 @@ extension String {
     var zoneLabel: String { split(separator: "/").last?.replacingOccurrences(of: "_", with: " ") ?? self }
 }
 
+extension TimeZone {
+    func utcOffsetLabel(at date: Date) -> String {
+        let offset = secondsFromGMT(for: date)
+        let minutes = abs(offset) / 60
+        return String(format: "UTC%@%02d:%02d", offset < 0 ? "−" : "+", minutes / 60, minutes % 60)
+    }
+}
+
 enum StopKind: String, Codable, CaseIterable, Identifiable {
     case flight, hotel, transit, sight, dining, event, custom
 

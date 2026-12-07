@@ -8,9 +8,9 @@ struct TripsPage: View {
     var add: () -> Void
     var select: (Trip) -> Void
     var edit: (Trip) -> Void
-    var togglePin: (Trip) -> Void
+    var togglePin: (Trip) -> Bool
     var archive: (Trip) -> Bool
-    var restore: (Trip) -> Void
+    var restore: (Trip) -> Bool
     var delete: (Trip) -> Bool
     var reorder: ([UUID], Trip.ListGroup) -> Bool
 
@@ -21,10 +21,23 @@ struct TripsPage: View {
     @State private var viewingHistory: Trip?
     @State private var showSharePlaceholder = false
     @State private var tripToDelete: Trip?
-    @State private var foldingTrip: UUID?
-    @State private var stowingTrip: UUID?
     @State private var shrinkingTrip: UUID?
     @State private var hiddenTrip: UUID?
+    @State private var viewportSize = CGSize.zero
+    @State private var visibleCards: Set<UUID> = []
+    @State private var cardFrames: [UUID: CGRect] = [:]
+    @State private var stackFrames: [UUID: CGRect] = [:]
+    @State private var movingCards: [MovingCard] = []
+    @State private var movingFrames: [UUID: CGRect] = [:]
+
+    private struct MovingCard: Identifiable {
+        let trip: Trip
+        let isCurrent: Bool
+        let originalFrame: CGRect
+        var id: UUID { trip.id }
+    }
+
+    private static let cardSpace = "tripLibraryCards"
 
     private enum LibraryRow: Identifiable {
         enum ID: Hashable { case empty, historyShelf, trip(UUID) }
@@ -47,7 +60,7 @@ struct TripsPage: View {
     private var isFiltering: Bool { !query.trimmed.isEmpty }
     private var isHistoryOpen: Bool { historyExpanded || isFiltering }
     private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.39) }
-    private var busy: Bool { foldingTrip != nil || stowingTrip != nil || shrinkingTrip != nil || hiddenTrip != nil }
+    private var busy: Bool { !movingCards.isEmpty || shrinkingTrip != nil || hiddenTrip != nil }
 
     var body: some View {
         let active = trips.filter(matchesSearch)
@@ -90,6 +103,21 @@ struct TripsPage: View {
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 24, for: .scrollContent)
         .background { TravelBackground() }
+        .overlay(alignment: .topLeading) {
+            GeometryReader { viewport in
+                ForEach(movingCards) { card in
+                    let frame = movingFrames[card.id] ?? card.originalFrame
+                    cardFace(card.trip, isCurrent: card.isCurrent, height: frame.height)
+                        .frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .coordinateSpace(name: Self.cardSpace)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewportSize = $0 }
         .onChange(of: history.isEmpty) { _, isEmpty in
             if isEmpty { historyExpanded = false }
         }
@@ -166,7 +194,7 @@ struct TripsPage: View {
         if active.isEmpty && (!isFiltering || archived.isEmpty) { rows.append(.empty) }
         if !archived.isEmpty {
             rows.append(.historyShelf)
-            rows.append(contentsOf: archived.filter { isHistoryOpen || $0.id == foldingTrip }.map(LibraryRow.card))
+            if isHistoryOpen { rows.append(contentsOf: archived.map(LibraryRow.card)) }
         }
         return rows
     }
@@ -187,11 +215,11 @@ struct TripsPage: View {
         let order = (trips + history).filter { $0.listGroup == group }.map { trip in
             visible.contains(trip.id) ? (replacement.next() ?? trip.id) : trip.id
         }
-        withAnimation(motion) { _ = reorder(order, group) }
+        // List already animates the interactive drop. Persist its order without reanimating the cells.
+        withoutListAnimation { _ = reorder(order, group) }
     }
 
     private func historyShelf(_ archived: [Trip]) -> some View {
-        let stack = archived.filter { $0.id != foldingTrip || $0.id == stowingTrip }
         return VStack(alignment: .leading, spacing: 18) {
             Divider().overlay(Palette.edge)
             Button {
@@ -215,8 +243,8 @@ struct TripsPage: View {
                                 .background(Palette.panel, in: Circle())
                         }
                     }
-                    if !isHistoryOpen && !stack.isEmpty {
-                        historyStack(stack)
+                    if !isHistoryOpen && !archived.isEmpty {
+                        historyStack(archived)
                             .transition(.offset(y: -10).combined(with: .opacity))
                     }
                 }
@@ -240,6 +268,11 @@ struct TripsPage: View {
         return ZStack(alignment: .top) {
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, trip in
                 TripCover(trip: trip, showDates: false, height: height)
+                    .opacity(movingCards.contains { $0.id == trip.id } ? 0 : 1)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.cardSpace)) } action: {
+                        stackFrames[trip.id] = $0
+                    }
+                    .onDisappear { stackFrames.removeValue(forKey: trip.id) }
                     .scaleEffect(1 - CGFloat(index) * 0.047, anchor: .top)
                     .offset(y: CGFloat(visible.count - 1 - index) * gap)
                     .shadow(color: Palette.ink.opacity(0.16), radius: 9, x: 0, y: 4)
@@ -256,30 +289,17 @@ struct TripsPage: View {
         let pinTitle = trip.pinnedAt == nil ? "置顶" : "取消置顶"
         let pinIcon = trip.pinnedAt == nil ? "pin" : "pin.slash"
 
-        return ZStack(alignment: .topTrailing) {
-            Button {
-                searchFocused = false
-                if historical { viewingHistory = trip }
-                else { select(trip) }
-            } label: {
-                TripCover(trip: trip, showsTripInfo: true, isCurrent: current == trip.id)
-                    .contentShape(.rect(cornerRadius: 28))
+        return cardFace(trip, isCurrent: current == trip.id)
+            .frame(maxWidth: 640)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.cardSpace)) } action: {
+                cardFrames[trip.id] = $0
             }
-            .buttonStyle(.plain)
-
-            if !historical {
-                GlassIconButton(icon: "pencil", title: "编辑 \(trip.title)") { edit(trip) }
-                    .padding(13)
-            }
-        }
-        .frame(maxWidth: 640)
-        .frame(maxWidth: .infinity)
-        .scaleEffect(x: stowingTrip == trip.id ? 0.94 : 1,
-                     y: shrinkingTrip == trip.id ? 0.009 : (stowingTrip == trip.id ? 0.23 : 1),
-                     anchor: stowingTrip == trip.id ? .top : .center)
-        .offset(y: stowingTrip == trip.id ? -14 : 0)
-        .opacity(hiddenTrip == trip.id || stowingTrip == trip.id ? 0 : 1)
-        .allowsHitTesting(shrinkingTrip != trip.id && hiddenTrip != trip.id && foldingTrip != trip.id)
+            .frame(maxWidth: .infinity)
+            .onAppear { visibleCards.insert(trip.id) }
+            .onDisappear { visibleCards.remove(trip.id) }
+            .scaleEffect(x: 1, y: shrinkingTrip == trip.id ? 0.009 : 1)
+            .opacity(hiddenTrip == trip.id || movingCards.contains { $0.id == trip.id } ? 0 : 1)
+            .allowsHitTesting(!busy)
         .contentShape(.dragPreview, .rect(cornerRadius: 28))
         .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 12, trailing: 20))
         .listRowBackground(Color.clear)
@@ -287,12 +307,14 @@ struct TripsPage: View {
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
             if historical {
                 Button("重游", systemImage: "arrow.counterclockwise") {
-                    if !busy { withAnimation(motion) { restore(trip) } }
+                    animatePlacement(trip, exitsAbove: true) { restore(trip) }
                 }
                 .tint(Palette.accent)
             } else {
-                Button("已回程", systemImage: "archivebox") { archiveAndFold(trip) }
-                    .tint(Palette.aqua)
+                Button("已回程", systemImage: "archivebox") {
+                    animatePlacement(trip, exitsAbove: false) { archive(trip) }
+                }
+                .tint(Palette.aqua)
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -300,7 +322,7 @@ struct TripsPage: View {
                 .tint(.red)
             if !historical {
                 Button(pinTitle, systemImage: pinIcon) {
-                    if !busy { withAnimation(motion) { togglePin(trip) } }
+                    animatePlacement(trip, exitsAbove: trip.pinnedAt == nil) { togglePin(trip) }
                 }
                 .tint(Palette.accent)
             }
@@ -309,21 +331,84 @@ struct TripsPage: View {
         }
     }
 
-    private func archiveAndFold(_ trip: Trip) {
-        guard !busy else { return }
-        withAnimation(motion) {
-            if archive(trip) && !isHistoryOpen && !reduceMotion { foldingTrip = trip.id }
+    private func cardFace(_ trip: Trip, isCurrent: Bool, height: CGFloat = 226) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Button {
+                searchFocused = false
+                if trip.isHistorical { viewingHistory = trip }
+                else { select(trip) }
+            } label: {
+                TripCover(trip: trip, height: height, showsTripInfo: true, isCurrent: isCurrent)
+                    .contentShape(.rect(cornerRadius: 28))
+            }
+            .buttonStyle(.plain)
+
+            if !trip.isHistorical {
+                GlassIconButton(icon: "pencil", title: "编辑 \(trip.title)") { edit(trip) }
+                    .padding(13)
+            }
         }
-        guard foldingTrip == trip.id else { return }
+    }
+
+    private func withoutListAnimation<Result>(_ change: () -> Result) -> Result {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        return withTransaction(transaction, change)
+    }
+
+    private func animatePlacement(_ trip: Trip, exitsAbove: Bool, change: () -> Bool) {
+        guard !busy else { return }
+        let viewport = CGRect(origin: .zero, size: viewportSize)
+        var cards = (trips + history).compactMap { item -> MovingCard? in
+            guard visibleCards.contains(item.id), let frame = cardFrames[item.id], viewport.intersects(frame),
+                  frame.width > 0, frame.height > 0 else { return nil }
+            return MovingCard(trip: item, isCurrent: current == item.id, originalFrame: frame)
+        }
+        guard !reduceMotion, let movedIndex = cards.firstIndex(where: { $0.id == trip.id }) else {
+            _ = change()
+            return
+        }
+        // Draw the moving card last so it passes over other cards during the slide.
+        let movingCard = cards.remove(at: movedIndex)
+        cards.append(movingCard)
+        let saved = withoutListAnimation {
+            movingCards = cards
+            return change()
+        }
+        guard saved else {
+            withoutListAnimation { movingCards = [] }
+            return
+        }
 
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(390))
-            withAnimation(.smooth(duration: 0.28)) { stowingTrip = trip.id }
-            try? await Task.sleep(for: .milliseconds(280))
-            withAnimation(.smooth(duration: 0.32)) { foldingTrip = nil }
-            try? await Task.sleep(for: .milliseconds(320))
-            stowingTrip = nil
+            let start = trip.id
+            let original = movingCard.originalFrame
+            // Wait for List to lay out the saved order and report the destination frames.
+            for _ in 0..<8 {
+                try? await Task.sleep(for: .milliseconds(20))
+                if let frame = destinationFrame(for: start), abs(frame.minY - original.minY) > 1 { break }
+            }
+            let destinations = Dictionary(uniqueKeysWithValues: cards.map { card in
+                if let frame = destinationFrame(for: card.id) { return (card.id, frame) }
+                let y = exitsAbove ? -card.originalFrame.height : viewport.height
+                let fallback = card.id == trip.id ? card.originalFrame.offsetBy(x: 0, y: y - card.originalFrame.minY)
+                    : card.originalFrame
+                return (card.id, fallback)
+            })
+            withAnimation(.smooth(duration: 0.38), completionCriteria: .removed) {
+                movingFrames = destinations
+            } completion: {
+                withoutListAnimation {
+                    movingCards = []
+                    movingFrames = [:]
+                }
+            }
         }
+    }
+
+    private func destinationFrame(for id: UUID) -> CGRect? {
+        if visibleCards.contains(id), let frame = cardFrames[id] { return frame }
+        return stackFrames[id]
     }
 
     private func animateDeletion(_ trip: Trip) {
