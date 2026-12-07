@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private enum VouserTab: Hashable, CaseIterable {
     case trips, home, map, checklist
@@ -38,12 +39,15 @@ private enum VouserSheet: Identifiable {
 
 struct VouserRoot: View {
     @Environment(TripStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("selectedTrip") private var selectedTrip = ""
     @State private var tab: VouserTab = .home
     @State private var sheet: VouserSheet?
     @State private var tripOptions = false
     @State private var mapDay: TravelDay?
     @State private var tripToDelete: Trip?
+    @State private var tripMenuAnchor: CGRect?
+    @State private var tripEntrance: UUID?
     @State private var notificationRoute = NotificationRoute.shared
 
     private var activeTrips: [Trip] { store.trips.filter { !$0.isHistorical } }
@@ -62,15 +66,13 @@ struct VouserRoot: View {
 
     var body: some View {
         let trips = activeTrips.sorted(by: Trip.comesBeforeInList)
-        let history = store.trips.filter(\.isHistorical).sorted {
-            ($0.returnedAt ?? .distantPast, $0.id.uuidString) > ($1.returnedAt ?? .distantPast, $1.id.uuidString)
-        }
+        let history = store.trips.filter(\.isHistorical).sorted(by: Trip.comesBeforeInList)
         return TabView(selection: $tab) {
             Tab(VouserTab.trips.title, systemImage: VouserTab.trips.icon, value: VouserTab.trips) {
-                TripsPage(trips: trips, history: history, current: primaryTrip?.id, add: newTrip, select: selectTrip,
+                TripsPage(trips: trips, history: history, current: primaryTrip?.id, add: newTrip, select: openTripFromLibrary,
                           edit: { sheet = .tripEditor($0.id) }, togglePin: togglePin,
-                          archive: archiveTrip, restore: restoreTrip, requestDeletion: { tripToDelete = $0 })
-                    .toolbarVisibility(.hidden, for: .tabBar)
+                          archive: archiveTrip, restore: restoreTrip, delete: deleteTrip,
+                          reorder: { store.reorderTrips($0, in: $1) })
             }
 
             Tab(VouserTab.home.title, systemImage: VouserTab.home.icon, value: VouserTab.home) {
@@ -82,6 +84,8 @@ struct VouserRoot: View {
                                   addStop: { sheet = .stopEditor(trip.id, $0) },
                                   openStop: { sheet = .stopDetail(trip.id, $0) })
                             .id(trip.id)
+                            .opacity(tripEntrance == nil ? 1 : 0.28)
+                            .offset(y: tripEntrance == nil ? 0 : 18)
                     } else {
                         VStack(spacing: 20) {
                             BrandMark()
@@ -93,7 +97,6 @@ struct VouserRoot: View {
                         .padding(22)
                     }
                 }
-                .toolbarVisibility(.hidden, for: .tabBar)
             }
 
             Tab(VouserTab.map.title, systemImage: VouserTab.map.icon, value: VouserTab.map) {
@@ -112,7 +115,6 @@ struct VouserRoot: View {
                         }
                     }
                 }
-                .toolbarVisibility(.hidden, for: .tabBar)
             }
 
             Tab(VouserTab.checklist.title, systemImage: VouserTab.checklist.icon, value: VouserTab.checklist) {
@@ -128,13 +130,24 @@ struct VouserRoot: View {
                         }
                     }
                 }
-                .toolbarVisibility(.hidden, for: .tabBar)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VouserBottomBar(selection: $tab, trips: trips, current: primaryTrip?.id,
-                            selectTrip: selectTrip, addTrip: newTrip)
+        .background {
+            ItineraryTabHold { anchor in
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { tripMenuAnchor = anchor }
+            }
+            .frame(width: 1, height: 1)
         }
+        .overlay {
+            if let anchor = tripMenuAnchor {
+                ItineraryTripMenu(anchor: anchor, trips: trips, current: primaryTrip?.id, dismiss: dismissTripMenu,
+                                   select: { trip in dismissTripMenu(); selectTrip(trip) },
+                                   add: { dismissTripMenu(); newTrip() })
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .onChange(of: tab) { _, _ in if tripMenuAnchor != nil { dismissTripMenu() } }
         .sheet(item: $sheet) { route in
             switch route {
             case .tripEditor(let id):
@@ -162,11 +175,7 @@ struct VouserRoot: View {
             set: { if !$0 { tripToDelete = nil } }
         ), presenting: tripToDelete) { trip in
             Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
-                if store.delete(trip.id), UUID(uuidString: selectedTrip) == trip.id {
-                    selectedTrip = ""
-                }
-            }
+            Button("删除", role: .destructive) { _ = deleteTrip(trip) }
         } message: { trip in
             Text("「\(trip.title)」的行程、清单、票券和提醒都会从设备移除。")
         }
@@ -187,6 +196,7 @@ struct VouserRoot: View {
         .onChange(of: notificationRoute.stopID, initial: true) { _, stopID in
             guard let stopID else { return }
             notificationRoute.stopID = nil
+            if tripMenuAnchor != nil { dismissTripMenu() }
             if let trip = store.trip(containing: stopID) {
                 if !trip.isHistorical {
                     selectedTrip = trip.id.uuidString
@@ -205,103 +215,253 @@ struct VouserRoot: View {
         tab = .home
     }
 
+    private func openTripFromLibrary(_ trip: Trip) {
+        guard !reduceMotion else { selectTrip(trip); return }
+        let entrance = UUID()
+        tripEntrance = entrance
+        selectTrip(trip)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(32))
+            guard tripEntrance == entrance else { return }
+            withAnimation(.smooth(duration: 0.38)) { tripEntrance = nil }
+        }
+    }
+
+    private func dismissTripMenu() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.17)) { tripMenuAnchor = nil }
+    }
+
+    private func deleteTrip(_ trip: Trip) -> Bool {
+        guard store.delete(trip.id) else { return false }
+        if UUID(uuidString: selectedTrip) == trip.id { selectedTrip = "" }
+        return true
+    }
+
     private func togglePin(_ trip: Trip) {
         guard var latest = store.trip(trip.id), !latest.isHistorical else { return }
         latest.pinnedAt = latest.pinnedAt == nil ? .now : nil
-        store.save(latest)
+        latest.listPosition = nil
+        store.save(latest, placeFirstInList: latest.pinnedAt != nil)
     }
 
-    private func archiveTrip(_ trip: Trip) {
-        guard var latest = store.trip(trip.id), !latest.isHistorical else { return }
+    private func archiveTrip(_ trip: Trip) -> Bool {
+        guard var latest = store.trip(trip.id), !latest.isHistorical else { return false }
         latest.returnedAt = .now
-        if store.save(latest), UUID(uuidString: selectedTrip) == latest.id {
-            selectedTrip = ""
-        }
+        latest.listPosition = nil
+        guard store.save(latest, placeFirstInList: true) else { return false }
+        if UUID(uuidString: selectedTrip) == latest.id { selectedTrip = "" }
+        return true
     }
 
     private func restoreTrip(_ trip: Trip) {
         guard var latest = store.trip(trip.id), latest.isHistorical else { return }
         latest.returnedAt = nil
-        if store.save(latest) {
+        latest.listPosition = nil
+        if store.save(latest, placeFirstInList: true) {
             selectedTrip = latest.id.uuidString
         }
     }
 }
 
 
-private struct VouserBottomBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var indicator
-    @Binding var selection: VouserTab
+private struct ItineraryTabHold: UIViewControllerRepresentable {
+    var onHold: (CGRect) -> Void
+
+    func makeUIViewController(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onHold = onHold
+        return probe
+    }
+
+    func updateUIViewController(_ probe: Probe, context: Context) {
+        probe.onHold = onHold
+        probe.attachToTabBar()
+    }
+
+    static func dismantleUIViewController(_ probe: Probe, coordinator: ()) {
+        probe.detachFromTabBar()
+    }
+
+    final class Probe: UIViewController, UIGestureRecognizerDelegate {
+        var onHold: ((CGRect) -> Void)?
+        private weak var attachedBar: UITabBar?
+        private lazy var press: UILongPressGestureRecognizer = {
+            let gesture = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+            gesture.minimumPressDuration = 0.44
+            gesture.cancelsTouchesInView = true
+            gesture.delegate = self
+            return gesture
+        }()
+
+        override func loadView() {
+            view = UIView(frame: .zero)
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            attachToTabBar()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            attachToTabBar()
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent != nil {
+                Task { @MainActor [weak self] in self?.attachToTabBar() }
+            }
+        }
+
+        func attachToTabBar() {
+            guard let window = viewIfLoaded?.window,
+                  let bar = tabBarController?.tabBar
+                    ?? window.rootViewController.flatMap({ nativeBar(in: $0, window: window) })
+                    ?? nativeBar(in: window as UIView),
+                  bar !== attachedBar else { return }
+
+            detachFromTabBar()
+            bar.addGestureRecognizer(press)
+            attachedBar = bar
+        }
+
+        func detachFromTabBar() {
+            if let attachedBar { attachedBar.removeGestureRecognizer(press) }
+            attachedBar = nil
+        }
+
+        private func nativeBar(in controller: UIViewController, window: UIWindow) -> UITabBar? {
+            if let tabs = controller as? UITabBarController, tabs.viewIfLoaded?.window === window {
+                return tabs.tabBar
+            }
+            for child in controller.children {
+                if let bar = nativeBar(in: child, window: window) { return bar }
+            }
+            return nil
+        }
+
+        private func nativeBar(in view: UIView) -> UITabBar? {
+            guard !view.isHidden, view.alpha > 0.01 else { return nil }
+            if let bar = view as? UITabBar, bar.items?.contains(where: { $0.title == VouserTab.home.title }) == true {
+                return bar
+            }
+            for child in view.subviews.reversed() {
+                if let bar = nativeBar(in: child) { return bar }
+            }
+            return nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let bar = attachedBar else { return false }
+            return itineraryRegion(in: bar)?.contains(touch.location(in: bar)) == true
+        }
+
+        @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began, let bar = attachedBar, let window = bar.window,
+                  let region = itineraryRegion(in: bar), region.contains(gesture.location(in: bar)) else { return }
+            onHold?(bar.convert(region, to: window))
+        }
+
+        private func itineraryRegion(in bar: UITabBar) -> CGRect? {
+            guard let window = bar.window, !bar.bounds.isEmpty else { return nil }
+            let items = bar.items ?? []
+            let index = items.firstIndex { $0.title == VouserTab.home.title }
+                ?? VouserTab.allCases.firstIndex(of: .home)
+            let count = items.count == VouserTab.allCases.count ? items.count : VouserTab.allCases.count
+            guard let index, count > index else { return nil }
+
+            if items.indices.contains(index), items[index].title == VouserTab.home.title {
+                let screenFrame = items[index].accessibilityFrame
+                let windowFrame = window.convert(screenFrame, from: window.screen.coordinateSpace)
+                let localFrame = bar.convert(windowFrame, from: window).intersection(bar.bounds)
+                if !localFrame.isEmpty, localFrame.width < bar.bounds.width / 2 {
+                    return localFrame
+                }
+            }
+
+            let isRTL = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let column = isRTL ? count - 1 - index : index
+            let columnWidth = bar.bounds.width / CGFloat(count)
+            let itemHeight = max(min(44, bar.bounds.height), bar.bounds.height - bar.safeAreaInsets.bottom)
+            return CGRect(x: bar.bounds.minX + CGFloat(column) * columnWidth,
+                          y: bar.bounds.minY, width: columnWidth, height: itemHeight)
+        }
+    }
+}
+
+private struct ItineraryTripMenu: View {
+    let anchor: CGRect
     let trips: [Trip]
     let current: UUID?
-    var selectTrip: (Trip) -> Void
-    var addTrip: () -> Void
+    var dismiss: () -> Void
+    var select: (Trip) -> Void
+    var add: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(VouserTab.allCases, id: \.self) { item in
-                if item == .home {
-                    tabButton(item)
-                        .contextMenu { tripMenu }
-                        .accessibilityHint("长按可切换旅行")
-                } else {
-                    tabButton(item)
-                }
-            }
-        }
-        .padding(5)
-        .frame(maxWidth: 460)
-        .glassEffect(.regular, in: .capsule)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: selection)
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
-        .padding(.bottom, 5)
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("标签栏")
-    }
+        GeometryReader { proxy in
+            let bounds = proxy.frame(in: .global)
+            let width = min(280, max(160, proxy.size.width - 32))
+            let center = min(max(anchor.midX - bounds.minX, 16 + width / 2),
+                             proxy.size.width - width / 2 - 16)
+            let clearance = max(12, bounds.maxY - anchor.minY + 12)
 
-    private func tabButton(_ item: VouserTab) -> some View {
-        let selected = selection == item
-        return Button { selection = item } label: {
-            VStack(spacing: 3) {
-                Image(systemName: item.icon)
-                    .font(.body.weight(selected ? .semibold : .medium))
+            ZStack(alignment: .bottomLeading) {
+                Color.clear.contentShape(Rectangle())
+                    .onTapGesture(perform: dismiss)
                     .accessibilityHidden(true)
-                Text(item.title)
-                    .font(.caption2.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .foregroundStyle(selected ? Palette.accent : Palette.ink)
-            .frame(maxWidth: .infinity, minHeight: 49)
-            .background {
-                if selected {
-                    Capsule()
-                        .fill(Palette.accent.opacity(0.14))
-                        .matchedGeometryEffect(id: "selected", in: indicator)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
 
-    @ViewBuilder private var tripMenu: some View {
-        if trips.isEmpty {
-            Button("新建旅行", systemImage: "plus", action: addTrip)
-        } else {
-            Section("切换旅行") {
-                ForEach(trips) { trip in
-                    let icon = trip.id == current ? "checkmark" : (trip.pinnedAt == nil ? "suitcase.rolling" : "pin.fill")
-                    let title = trips.filter { $0.title == trip.title }.count > 1
-                        ? "\(trip.title) · \(trip.dateRange)" : trip.title
-                    Button(title, systemImage: icon) { selectTrip(trip) }
-                        .accessibilityAddTraits(trip.id == current ? .isSelected : [])
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("切换旅行").font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 12).padding(.top, 7)
+                        .accessibilityAddTraits(.isHeader)
+
+                    if trips.isEmpty {
+                        Button("新建旅行", systemImage: "plus", action: add)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 12)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 2) {
+                                ForEach(trips) { trip in
+                                    Button { select(trip) } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: trip.id == current ? "checkmark.circle.fill" : "suitcase.rolling")
+                                                .foregroundStyle(trip.id == current ? Palette.accent : Palette.muted)
+                                                .frame(width: 24)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(trip.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                                Text(trip.dateRange).font(.caption2).foregroundStyle(Palette.muted)
+                                            }
+                                            Spacer(minLength: 2)
+                                        }
+                                        .foregroundStyle(Palette.ink)
+                                        .frame(minHeight: 45)
+                                        .padding(.horizontal, 8)
+                                        .background(trip.id == current ? Palette.accent.opacity(0.09) : .clear,
+                                                    in: RoundedRectangle(cornerRadius: 12))
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(trip.id == current ? .isSelected : [])
+                                }
+                            }
+                            .padding(.horizontal, 4)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: CGFloat(min(trips.count, 5)) * 47)
+                    }
                 }
+                .padding(7)
+                .frame(width: width)
+                .glassEffect(.regular, in: .rect(cornerRadius: 23))
+                .padding(.leading, center - width / 2)
+                .padding(.bottom, clearance)
             }
         }
+        .accessibilityAction(.escape, dismiss)
     }
 }

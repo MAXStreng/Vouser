@@ -159,8 +159,25 @@ struct TripCover: View {
     var menu: (() -> Void)?
     var showDates = true
     var height: CGFloat = 226
+    var showsTripInfo = false
+    var isCurrent = false
+
+    private static let photos: NSCache<NSData, UIImage> = {
+        let cache = NSCache<NSData, UIImage>()
+        cache.totalCostLimit = 40 * 1024 * 1024
+        return cache
+    }()
 
     private var hasPhoto: Bool { trip.cover != nil || trip.coverImage != nil }
+
+    private func coverPhoto(_ data: Data) -> UIImage? {
+        let key = data as NSData
+        if let image = Self.photos.object(forKey: key) { return image }
+        guard let image = UIImage(data: data) else { return nil }
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        Self.photos.setObject(image, forKey: key, cost: cost)
+        return image
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -185,6 +202,7 @@ struct TripCover: View {
                         Text(trip.dateRange).font(.footnote.weight(.medium))
                             .foregroundStyle(hasPhoto ? .white.opacity(0.87) : Palette.muted)
                     }
+                    if showsTripInfo { tripInfo }
                 }
                 .padding(20)
             }
@@ -212,6 +230,26 @@ struct TripCover: View {
         }
     }
 
+    private var tripInfo: some View {
+        HStack(spacing: 10) {
+            Label("\(trip.stops.count) 项行程", systemImage: "calendar")
+            if isCurrent {
+                Label("当前显示", systemImage: "checkmark.circle.fill")
+            } else if let returned = trip.returnedAt {
+                Label("\(returned.travelText("M月d日", in: trip.zone)) 归档", systemImage: "archivebox")
+            } else if trip.pinnedAt != nil {
+                Label("已置顶", systemImage: "pin.fill")
+            }
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(hasPhoto ? .white : Palette.accent)
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(hasPhoto ? Color.black.opacity(0.30) : Color.white.opacity(0.68), in: Capsule())
+        .padding(.top, 3)
+    }
+
     private var coverColors: [Color] {
         switch trip.coverTheme ?? .coast {
         case .coast: [.white, Palette.ice, Palette.lilac]
@@ -221,7 +259,7 @@ struct TripCover: View {
     }
 
     @ViewBuilder private var cover: some View {
-        if let data = trip.coverImage, let photo = UIImage(data: data) {
+        if let data = trip.coverImage, let photo = coverPhoto(data) {
             Image(uiImage: photo).resizable().scaledToFill()
         } else if let name = trip.cover {
             Image(name).resizable().scaledToFill()

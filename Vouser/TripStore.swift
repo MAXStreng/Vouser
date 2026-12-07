@@ -39,17 +39,39 @@ final class TripStore {
     }
 
     @discardableResult
-    func save(_ trip: Trip, requestPermission: Bool = false) -> Bool {
+    func save(_ trip: Trip, requestPermission: Bool = false, placeFirstInList: Bool = false) -> Bool {
         var updated = trips
         if let index = updated.firstIndex(where: { $0.id == trip.id }) {
             updated[index] = trip
         } else {
             updated.append(trip)
         }
+        if placeFirstInList {
+            let siblings = updated.filter { $0.listGroup == trip.listGroup && $0.id != trip.id }
+                .sorted(by: Trip.comesBeforeInList).map(\.id)
+            applyListPositions([trip.id] + siblings, to: &updated)
+        }
         guard persist(updated) else { return false }
         syncNotifications(requestPermission: requestPermission && trip.schedulesAlerts)
         live.update(trips)
         return true
+    }
+
+    func reorderTrips(_ order: [UUID], in group: Trip.ListGroup) -> Bool {
+        let groupIDs = trips.filter { $0.listGroup == group }.map(\.id)
+        guard order.count == groupIDs.count, Set(order) == Set(groupIDs) else { return false }
+        var updated = trips
+        applyListPositions(order, to: &updated)
+        return persist(updated)
+    }
+
+    private func applyListPositions(_ order: [UUID], to trips: inout [Trip]) {
+        let positions = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
+        for index in trips.indices {
+            if let position = positions[trips[index].id] {
+                trips[index].listPosition = position
+            }
+        }
     }
 
     @discardableResult

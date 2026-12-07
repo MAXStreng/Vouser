@@ -177,6 +177,53 @@ enum ModelChecks {
         precondition(returned.start == archived.start && returned.end == archived.end)
         precondition(ReminderRequest.upcoming(in: [returned], after: now) == activeReminders)
         precondition(!oldTrip.isHistorical)
+        var rankedCurrent = unpinnedEarly
+        rankedCurrent.listPosition = 1
+        var rankedOther = pinnedLater
+        rankedOther.listPosition = 0
+        var rankedHistory = archived
+        rankedHistory.listPosition = 0
+        let manualOrder = [rankedCurrent, rankedOther, rankedHistory, pinnedEarly].sorted(by: Trip.comesBeforeInList)
+        precondition(manualOrder.map(\.id) == [pinnedEarly.id, rankedOther.id, rankedCurrent.id, rankedHistory.id])
+        let reopenedRank = try JSONDecoder().decode(Trip.self, from: JSONEncoder().encode(rankedOther))
+        precondition(reopenedRank.listGroup == .current && reopenedRank.listPosition == 0)
+        precondition(oldTrip.listPosition == nil)
+        let legacyItem = """
+        {"id":"3E057E81-240A-4C9D-8B29-A8E37FBE5F51","title":"护照","group":"documents","done":false}
+        """
+        var passport = try JSONDecoder().decode(ChecklistItem.self, from: Data(legacyItem.utf8))
+        let transfer = ChecklistItem(title: "确认换乘", group: .custom, savedPhase: .duringTrip,
+                                     customGroupTitle: " 当天交通 ")
+        precondition(passport.phase == .beforeDeparture && passport.groupTitle == "证件与资料")
+        precondition(transfer.phase == .duringTrip && transfer.groupTitle == "当天交通")
+        precondition(ChecklistProgress([]).allDone == false)
+        precondition(ChecklistProgress([transfer]).suggestedScope == .duringTrip)
+        precondition(ChecklistProgress([passport, transfer]).suggestedScope == .beforeDeparture)
+        passport.done = true
+        precondition(ChecklistProgress([passport, transfer]).suggestedScope == .duringTrip)
+        precondition(ChecklistProgress([passport, transfer]).fraction == 0.5)
+        var checkedTransfer = transfer
+        checkedTransfer.done = true
+        precondition(ChecklistProgress([passport, checkedTransfer]).suggestedScope == .all)
+        precondition(ChecklistProgress([passport, checkedTransfer]).allDone)
+
+        var checklistTrip = created
+        checklistTrip.checklist = [transfer]
+        checklistTrip.addPreparationTemplate(.documents)
+        let withTemplates = checklistTrip.checklist.count
+        checklistTrip.addPreparationTemplate(.documents)
+        precondition(checklistTrip.checklist.count == withTemplates)
+        precondition(checklistTrip.checklist.filter { $0.phase == .duringTrip }.map(\.id) == [transfer.id])
+        let reopenedChecklist = try JSONDecoder().decode(Trip.self, from: JSONEncoder().encode(checklistTrip))
+        precondition(reopenedChecklist.checklist.first?.customGroupTitle == " 当天交通 ")
+        precondition(created.checklist.isEmpty)
+
+        var checklistDraft = persisted
+        checklistDraft.flowStep = "checklist"
+        checklistDraft.trip.checklist = [transfer]
+        let resumed = try JSONDecoder().decode(TripWizardDraft.self, from: JSONEncoder().encode(checklistDraft))
+        precondition(resumed.flowStep == "checklist")
+        precondition(resumed.finishedTrip().checklist.map(\.id) == [transfer.id])
         print("Vouser model checks passed")
     }
 }

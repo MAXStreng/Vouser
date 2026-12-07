@@ -270,6 +270,7 @@ extension Trip {
 struct TripWizardDraft: Codable {
     var trip: Trip
     var step = 0
+    var flowStep: String?
     var selectedMode: TravelMode?
     var segmentID = UUID()
     var service = ""
@@ -285,7 +286,7 @@ struct TripWizardDraft: Codable {
     var transportReminderID = UUID()
     var enableLive = false
     var transportLiveMinutes = 30
-    var includeChecklist = true
+    var includeChecklist = false
 
     init(now: Date = .now, zone: TimeZone = .current) {
         let firstDay = TravelDay(now, in: zone).adding(1)
@@ -327,11 +328,7 @@ struct TripWizardDraft: Codable {
         result.title = trip.title.trimmed
         result.destination = destination.label
         if let transportStop { result.save(transportStop) }
-        if includeChecklist, result.checklist.isEmpty {
-            result.checklist = ChecklistGroup.allCases.flatMap { group in
-                (ChecklistItem.titles[group] ?? []).map { ChecklistItem(title: $0, group: group) }
-            }
-        }
+        if includeChecklist { result.addPreparationTemplate() }
         return result
     }
 }

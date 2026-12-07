@@ -10,6 +10,7 @@ struct TripWizard: View {
     @State private var showClose = false
     @State private var selectedDay: TravelDay?
     @State private var editing: EventSheet?
+    @State private var checklistEditor: ChecklistRoute?
     @State private var warning: String?
     @State private var confirmConflicts = false
     @State private var direction: CGFloat = 1
@@ -21,28 +22,76 @@ struct TripWizard: View {
         var seed: Stop? = nil
     }
 
-    private enum Step: Int, CaseIterable {
-        case details, places, mode, dates, days, review
+    private struct ChecklistRoute: Identifiable {
+        let id = UUID()
+        let item: ChecklistItem?
+    }
+
+    private enum Step: String, Hashable {
+        case name, cover, origin, destination, mode, boardingOrigin, boardingDestination, service
+        case dates, departure, arrival, reminder, liveActivity, days, review, checklist
 
         var title: String {
             switch self {
-            case .details: "名称与封面"
-            case .places: "从哪里出发？"
+            case .name: "给旅行取个名字"
+            case .cover: "选择旅行封面"
+            case .origin: "从哪里出发？"
+            case .destination: "去哪里旅行？"
             case .mode: "怎么去？"
-            case .dates: "什么时候出发？"
+            case .boardingOrigin: "在哪里出发？"
+            case .boardingDestination: "在哪里到达？"
+            case .service: "补充班次信息"
+            case .dates: "安排旅行日期"
+            case .departure: "什么时候出发？"
+            case .arrival: "什么时候到达？"
+            case .reminder: "设置出发通知"
+            case .liveActivity: "设置出发倒计时"
             case .days: "安排每一天"
-            case .review: "确认旅行"
+            case .review: "核对旅行计划"
+            case .checklist: "添加旅行清单"
             }
         }
 
         var subtitle: String {
             switch self {
-            case .details: "取一个容易找到的名字，选一张封面。"
-            case .places: "填写始发地和目的地，也可以在地图上选择。"
-            case .mode: "想清楚第一段怎么走，再添加途中其他交通。"
-            case .dates: "旅行按天组织，班次按出发地和到达地的当地时间保存。"
-            case .days: "先放进已确定的安排，没定时间的也可以记下。"
-            case .review: "核对日期、交通与每日安排，之后仍可修改。"
+            case .name: "填写一个旅行名称，也可以留一句备注。"
+            case .cover: "选一个配色，或从相册选张照片。"
+            case .origin: "选择出发城市，并核对出发地时区。"
+            case .destination: "选择目的地，并核对行程使用的时区。"
+            case .mode: "选择第一段交通方式，或之后再安排。"
+            case .boardingOrigin: "可以沿用出发城市，也可以改成具体机场、车站或地址。"
+            case .boardingDestination: "可以沿用目的地，也可以填写具体到达地点。"
+            case .service: "班次、航站楼或站台都可以稍后补充。"
+            case .dates: "只需要确定旅行的第一天和最后一天。"
+            case .departure: "出发时间使用出发地的当地日期和时刻。"
+            case .arrival: "到达时间可留空，跨日抵达时请选择当地日期。"
+            case .reminder: "决定是否在出发前收到通知。"
+            case .liveActivity: "可以在锁屏和灵动岛显示出发倒计时。"
+            case .days: "选一天添加安排，时间未定也可以先记下。"
+            case .review: "确认路线、时间和每日安排。"
+            case .checklist: "为这趟旅行添加行前或途中项目。也可以创建后再补。"
+            }
+        }
+
+        var artwork: Int {
+            switch self {
+            case .name, .cover: 0
+            case .origin, .destination: 1
+            case .mode, .boardingOrigin, .boardingDestination, .service: 2
+            case .dates, .departure, .arrival, .reminder, .liveActivity: 3
+            case .days, .checklist: 4
+            case .review: 5
+            }
+        }
+
+        static func fromLegacyIndex(_ index: Int) -> Self {
+            switch index {
+            case 1: .origin
+            case 2: .mode
+            case 3: .dates
+            case 4: .days
+            case 5: .review
+            default: .name
             }
         }
     }
@@ -52,7 +101,27 @@ struct TripWizard: View {
         self.saved = saved
     }
 
-    private var step: Step { Step(rawValue: draft.step) ?? .details }
+    private var steps: [Step] {
+        var result: [Step] = [.name, .cover, .origin, .destination, .mode]
+        if let mode = draft.selectedMode {
+            result.append(contentsOf: [.boardingOrigin, .boardingDestination])
+            if mode.serviceLabel != nil { result.append(.service) }
+        }
+        result.append(.dates)
+        if draft.selectedMode != nil {
+            result.append(.departure)
+            if draft.planTransportTime { result.append(contentsOf: [.arrival, .reminder, .liveActivity]) }
+        }
+        result.append(contentsOf: [.days, .review, .checklist])
+        return result
+    }
+
+    private var step: Step {
+        let requested = draft.flowStep.flatMap { Step(rawValue: $0) } ?? Step.fromLegacyIndex(draft.step)
+        return steps.contains(requested) ? requested : .mode
+    }
+
+    private var stepIndex: Int { steps.firstIndex(of: step) ?? 0 }
     private var day: TravelDay {
         selectedDay.flatMap { draft.trip.contains($0) ? $0 : nil } ?? draft.trip.start
     }
@@ -97,13 +166,51 @@ struct TripWizard: View {
             }
             .sheet(item: $editing) { event in
                 StopEditor(trip: draft.finishedTrip(), day: event.day, existing: event.stop, seed: event.seed) { stop in
-                    draft.trip.save(stop)
-                    return store.saveWizardDraft(draft)
+                    var updated = draft
+                    updated.trip.save(stop)
+                    guard store.saveWizardDraft(updated) else { return false }
+                    draft = updated
+                    return true
+                }
+            }
+            .sheet(item: $checklistEditor) { route in
+                ChecklistEntry(item: route.item) { item in
+                    updateDraftChecklist { trip in
+                        if let index = trip.checklist.firstIndex(where: { $0.id == item.id }) {
+                            trip.checklist[index] = item
+                        } else {
+                            trip.checklist.append(item)
+                        }
+                    }
                 }
             }
         }
         .interactiveDismissDisabled()
-        .sensoryFeedback(.selection, trigger: draft.step)
+        .sensoryFeedback(.selection, trigger: draft.flowStep)
+        .onChange(of: draft.origin.zoneID) { _, zone in
+            if let zone { updateOverview { $0.originZoneID = zone } }
+        }
+        .onChange(of: draft.destination) { _, destination in
+            draft.trip.destination = destination.label
+            if let zone = destination.zoneID { draft.trip.zoneID = zone }
+        }
+        .onChange(of: draft.selectedMode) { _, mode in
+            if let mode { draft.transportReminderMinutes = mode.suggestedLead }
+            if mode?.serviceLabel == nil { draft.service = ""; draft.boarding = "" }
+        }
+        .onChange(of: draft.originZone.identifier) { previous, next in
+            draft.departure = movingWallTime(draft.departure, from: previous.travelZone, to: next.travelZone)
+        }
+        .onChange(of: draft.destinationZone.identifier) { previous, next in
+            if let arrival = draft.arrival {
+                draft.arrival = movingWallTime(arrival, from: previous.travelZone, to: next.travelZone)
+            }
+        }
+        .onChange(of: step, initial: true) { _, current in
+            if current == .checklist, draft.includeChecklist {
+                updateDraftChecklist { $0.addPreparationTemplate() }
+            }
+        }
         .onChange(of: phase) { _, current in
             if current == .background { store.saveWizardDraft(draft) }
         }
@@ -112,12 +219,22 @@ struct TripWizard: View {
     private var stepForm: some View {
         Form {
             switch step {
-            case .details: details
-            case .places: places
-            case .mode: transport
+            case .name: namePage
+            case .cover: coverPage
+            case .origin: originPage
+            case .destination: destinationPage
+            case .mode: modePage
+            case .boardingOrigin: boardingOriginPage
+            case .boardingDestination: boardingDestinationPage
+            case .service: servicePage
             case .dates: dates
+            case .departure: departurePage
+            case .arrival: arrivalPage
+            case .reminder: reminderPage
+            case .liveActivity: liveActivityPage
             case .days: daily
             case .review: review
+            case .checklist: checklistPage
             }
         }
         .contentMargins(.top, 9, for: .scrollContent)
@@ -127,7 +244,7 @@ struct TripWizard: View {
 
     private var heading: some View {
         VStack(spacing: 10) {
-            WizardArtwork(step: step.rawValue, reduceMotion: reduceMotion)
+            WizardArtwork(step: step.artwork, reduceMotion: reduceMotion)
 
             ZStack {
                 VStack(spacing: 5) {
@@ -146,15 +263,15 @@ struct TripWizard: View {
             .multilineTextAlignment(.center)
 
             HStack(spacing: 4) {
-                ForEach(Step.allCases, id: \.rawValue) { item in
+                ForEach(Array(steps.enumerated()), id: \.element) { index, item in
                     Capsule()
-                        .fill(item.rawValue <= step.rawValue ? Palette.accent : Palette.accent.opacity(0.17))
-                        .frame(width: item == step ? 24 : 11, height: 4)
+                        .fill(index <= stepIndex ? Palette.accent : Palette.accent.opacity(0.17))
+                        .frame(width: item == step ? 18 : 7, height: 4)
                 }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("创建旅行进度")
-            .accessibilityValue("\(step.rawValue + 1) / \(Step.allCases.count)")
+            .accessibilityValue("\(stepIndex + 1) / \(steps.count)")
         }
         .frame(maxWidth: 440)
         .padding(.horizontal, 24)
@@ -163,123 +280,118 @@ struct TripWizard: View {
         .padding(.bottom, 8)
     }
 
-    private var details: some View {
-        Group {
-            Section("旅行资料") {
-                TextField("例如：东京周末", text: $draft.trip.title)
-                    .accessibilityLabel("旅行名称")
-                    .textInputAutocapitalization(.sentences)
-                TextField("备注（选填）", text: overview(\.notes), axis: .vertical).lineLimit(2...5)
-            }
-            Section("封面") { CoverEditor(trip: $draft.trip) }
+    private var namePage: some View {
+        Section("旅行资料") {
+            TextField("例如：东京周末", text: $draft.trip.title)
+                .accessibilityLabel("旅行名称")
+                .textInputAutocapitalization(.sentences)
+            TextField("备注（选填）", text: overview(\.notes), axis: .vertical).lineLimit(2...5)
         }
     }
 
-    private var places: some View {
-        Group {
-            Section("始发地") {
-                PlaceEditor(title: "出发城市", place: overview(\.origin), supportsAddress: false)
-                ZoneLink(title: "出发时区", zoneID: overview(\.originZoneID))
-            }
-            Section("目的地") {
-                PlaceEditor(title: "目的地", place: overview(\.destination), supportsAddress: false)
-                ZoneLink(title: "旅行时区", zoneID: $draft.trip.zoneID)
-            }
-        }
-        .onChange(of: draft.origin.zoneID) { _, zone in
-            if let zone { updateOverview { $0.originZoneID = zone } }
-        }
-        .onChange(of: draft.destination) { _, destination in
-            draft.trip.destination = destination.label
-            if let zone = destination.zoneID { draft.trip.zoneID = zone }
-        }
-        .onChange(of: draft.originZone.identifier) { previous, next in
-            draft.departure = movingWallTime(draft.departure, from: previous.travelZone, to: next.travelZone)
+    private var coverPage: some View {
+        Section("封面") { CoverEditor(trip: $draft.trip) }
+    }
+
+    private var originPage: some View {
+        Section("始发地") {
+            PlaceEditor(title: "出发城市", place: overview(\.origin), supportsAddress: false)
+            ZoneLink(title: "出发时区", zoneID: overview(\.originZoneID))
         }
     }
 
-    private var transport: some View {
-        Group {
-            Section("主要出行方式") {
-                Picker("交通方式", selection: $draft.selectedMode) {
-                    Text("稍后安排").tag(nil as TravelMode?)
-                    ForEach(TravelMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.icon).tag(Optional(mode))
-                    }
-                }
-                .pickerStyle(.navigationLink)
-            }
-            if let mode = draft.selectedMode {
-                Section("乘车或出发地点") {
-                    PlaceEditor(title: "出发地点", place: alternatePlace(\.boardingOrigin, fallback: draft.origin))
-                    PlaceEditor(title: "到达地点", place: alternatePlace(\.boardingDestination, fallback: draft.destination))
-                }
-                if let serviceLabel = mode.serviceLabel {
-                    Section("班次资料") {
-                        TextField("\(serviceLabel)（选填）", text: $draft.service)
-                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                        TextField("航站楼、站台或检票口（选填）", text: $draft.boarding)
-                    }
+    private var destinationPage: some View {
+        Section("目的地") {
+            PlaceEditor(title: "目的地", place: overview(\.destination), supportsAddress: false)
+            ZoneLink(title: "旅行时区", zoneID: $draft.trip.zoneID)
+        }
+    }
+
+    private var modePage: some View {
+        Section("主要出行方式") {
+            Picker("交通方式", selection: $draft.selectedMode) {
+                Text("稍后安排").tag(nil as TravelMode?)
+                ForEach(TravelMode.allCases) { mode in
+                    Label(mode.label, systemImage: mode.icon).tag(Optional(mode))
                 }
             }
+            .pickerStyle(.navigationLink)
         }
-        .onChange(of: draft.selectedMode) { _, mode in
-            if let mode { draft.transportReminderMinutes = mode.suggestedLead }
-            if mode?.serviceLabel == nil { draft.service = ""; draft.boarding = "" }
+    }
+
+    private var boardingOriginPage: some View {
+        Section("出发地点") {
+            PlaceEditor(title: "出发地点", place: alternatePlace(\.boardingOrigin, fallback: draft.origin))
         }
-        .onChange(of: draft.originZone.identifier) { previous, next in
-            draft.departure = movingWallTime(draft.departure, from: previous.travelZone, to: next.travelZone)
+    }
+
+    private var boardingDestinationPage: some View {
+        Section("到达地点") {
+            PlaceEditor(title: "到达地点", place: alternatePlace(\.boardingDestination, fallback: draft.destination))
         }
-        .onChange(of: draft.destinationZone.identifier) { previous, next in
-            if let arrival = draft.arrival {
-                draft.arrival = movingWallTime(arrival, from: previous.travelZone, to: next.travelZone)
-            }
+    }
+
+    private var servicePage: some View {
+        Section("班次资料") {
+            TextField("\(draft.selectedMode?.serviceLabel ?? "班次")（选填）", text: $draft.service)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+            TextField("航站楼、站台或检票口（选填）", text: $draft.boarding)
         }
     }
 
     private var dates: some View {
-        Group {
-            Section("旅行日期") {
-                DatePicker("开始日", selection: tripDate(\.start), displayedComponents: .date)
-                DatePicker("结束日", selection: tripDate(\.end),
-                           in: draft.trip.start.date(in: .gmt)..., displayedComponents: .date)
+        Section("旅行日期") {
+            DatePicker("开始日", selection: tripDate(\.start), displayedComponents: .date)
+            DatePicker("结束日", selection: tripDate(\.end),
+                       in: draft.trip.start.date(in: .gmt)..., displayedComponents: .date)
+        }
+        .environment(\.calendar, TravelDay.calendar(.gmt))
+        .environment(\.timeZone, .gmt)
+    }
+
+    private var departurePage: some View {
+        Section("出发时间") {
+            Toggle("已确定出发时间", isOn: $draft.planTransportTime)
+            if draft.planTransportTime {
+                DatePicker("出发 · \(draft.originZone.identifier.zoneLabel)", selection: $draft.departure,
+                           in: firstDeparture...lastDeparture, displayedComponents: [.date, .hourAndMinute])
+                    .environment(\.timeZone, draft.originZone)
+                    .environment(\.calendar, TravelDay.calendar(draft.originZone))
             }
-            .environment(\.calendar, TravelDay.calendar(.gmt))
-            .environment(\.timeZone, .gmt)
-            if let mode = draft.selectedMode {
-                Section("\(mode.label)时间") {
-                    Toggle("已确定出发时间", isOn: $draft.planTransportTime)
-                    if draft.planTransportTime {
-                        DatePicker("出发 · \(draft.originZone.identifier.zoneLabel)", selection: $draft.departure,
-                                   in: firstDeparture...lastDeparture, displayedComponents: [.date, .hourAndMinute])
-                            .environment(\.timeZone, draft.originZone)
-                            .environment(\.calendar, TravelDay.calendar(draft.originZone))
-                        Toggle("添加到达时间", isOn: includesArrival)
-                        if draft.arrival != nil {
-                            DatePicker("到达 · \(draft.destinationZone.identifier.zoneLabel)", selection: arrivalDate,
-                                       displayedComponents: [.date, .hourAndMinute])
-                                .environment(\.timeZone, draft.destinationZone)
-                                .environment(\.calendar, TravelDay.calendar(draft.destinationZone))
-                        }
-                    }
-                }
-                if draft.planTransportTime {
-                    Section("出发提醒") {
-                        Toggle("发送出发通知", isOn: $draft.transportReminderOn)
-                        if draft.transportReminderOn {
-                            LeadTimePicker(title: "通知提前", minutes: $draft.transportReminderMinutes,
-                                           customMode: Binding(
-                                            get: { draft.transportCustomReminder ?? !LeadTimePicker.standardPresets.contains(draft.transportReminderMinutes) },
-                                            set: { draft.transportCustomReminder = $0 }
-                                           ))
-                        }
-                        Toggle("用实时活动显示倒计时", isOn: $draft.enableLive)
-                        if draft.enableLive {
-                            LeadTimePicker(title: "倒计时提前", minutes: $draft.transportLiveMinutes,
-                                           presets: [5, 15, 30, 45, 60, 90, 120, 180])
-                        }
-                    }
-                }
+        }
+    }
+
+    private var arrivalPage: some View {
+        Section("到达时间") {
+            Toggle("添加到达时间", isOn: includesArrival)
+            if draft.arrival != nil {
+                DatePicker("到达 · \(draft.destinationZone.identifier.zoneLabel)", selection: arrivalDate,
+                           displayedComponents: [.date, .hourAndMinute])
+                    .environment(\.timeZone, draft.destinationZone)
+                    .environment(\.calendar, TravelDay.calendar(draft.destinationZone))
+            }
+        }
+    }
+
+    private var reminderPage: some View {
+        Section("出发通知") {
+            Toggle("发送出发通知", isOn: $draft.transportReminderOn)
+            if draft.transportReminderOn {
+                LeadTimePicker(title: "通知提前", minutes: $draft.transportReminderMinutes,
+                               customMode: Binding(
+                                get: { draft.transportCustomReminder ?? !LeadTimePicker.standardPresets.contains(draft.transportReminderMinutes) },
+                                set: { draft.transportCustomReminder = $0 }
+                               ))
+            }
+        }
+    }
+
+    private var liveActivityPage: some View {
+        Section("实时活动") {
+            Toggle("用实时活动显示倒计时", isOn: $draft.enableLive)
+            if draft.enableLive {
+                LeadTimePicker(title: "倒计时提前", minutes: $draft.transportLiveMinutes,
+                               presets: [5, 15, 30, 45, 60, 90, 120, 180])
             }
         }
     }
@@ -330,37 +442,79 @@ struct TripWizard: View {
 
     private var review: some View {
         let travel = draft.finishedTrip()
-        return Group {
-            Section("旅行概览") {
-                LabeledContent("名称", value: travel.title)
-                LabeledContent("路线", value: "\(draft.origin.label) → \(draft.destination.label)")
-                LabeledContent("日期", value: travel.dateRange)
-                if let transport = draft.transportStop { summaryRow(transport) }
-            }
-            Section("每日安排") {
-                ForEach(travel.days) { date in
-                    let count = travel.stops.filter { $0.day == date }.count
-                    LabeledContent(date.display("M月d日 EEE"), value: count == 0 ? "自由安排" : "\(count) 项")
+        return Section("旅行概览") {
+            LabeledContent("名称", value: travel.title)
+            LabeledContent("路线", value: "\(draft.origin.label) → \(draft.destination.label)")
+            LabeledContent("日期", value: travel.dateRange)
+            LabeledContent("安排", value: "\(travel.stops.count) 项")
+            if let transport = draft.transportStop { summaryRow(transport) }
+        }
+    }
+
+    private var checklistPage: some View {
+        Group {
+            Section {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("清单项目").font(.headline)
+                        Text("\(draft.trip.checklist.count) 项").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    ChecklistAddMenu(
+                        add: { checklistEditor = ChecklistRoute(item: nil) },
+                        useTemplate: { group in
+                            updateDraftChecklist { $0.addPreparationTemplate(group) }
+                        }
+                    )
+                }
+                if draft.trip.checklist.isEmpty {
+                    Text("点按加号添加项目或使用准备模板。").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            Section("额外准备") {
-                Toggle("加入行前清单模板", isOn: $draft.includeChecklist)
+            ForEach(ChecklistPhase.allCases) { phase in
+                let items = draft.trip.checklist.filter { $0.phase == phase }
+                if !items.isEmpty {
+                    Section(phase.label) {
+                        ForEach(items) { item in
+                            Button {
+                                checklistEditor = ChecklistRoute(item: item)
+                            } label: {
+                                LabeledContent(item.title, value: item.groupTitle)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button("移除", role: .destructive) {
+                                    updateDraftChecklist { $0.checklist.removeAll { $0.id == item.id } }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    @discardableResult
+    private func updateDraftChecklist(_ update: (inout Trip) -> Void) -> Bool {
+        var next = draft
+        update(&next.trip)
+        next.includeChecklist = false
+        guard store.saveWizardDraft(next) else { return false }
+        draft = next
+        return true
     }
 
     private var navigation: some View {
         VStack(spacing: 9) {
             GlassEffectContainer(spacing: 12) {
                 HStack(spacing: 12) {
-                    if step != .details {
+                    if stepIndex > 0 {
                         GlassIconButton(icon: "chevron.left", title: "上一步") { move(-1) }
                     }
                     Button {
-                        if step == .review { finish() }
+                        if step == .checklist { finish() }
                         else if validateStep() { move(1) }
                     } label: {
-                        Text(step == .review ? "创建旅行" : "继续")
+                        Text(step == .checklist ? "创建旅行" : "继续")
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 29)
                     }
@@ -453,36 +607,35 @@ struct TripWizard: View {
     }
 
     private func move(_ offset: Int) {
-        guard Step(rawValue: draft.step + offset) != nil else { return }
+        let flow = steps
+        let next = stepIndex + offset
+        guard flow.indices.contains(next) else { return }
         direction = offset > 0 ? 1 : -1
         let animation: Animation = reduceMotion ? .easeInOut(duration: 0.20) : .spring(duration: 0.62, bounce: 0.14)
-        withAnimation(animation) { draft.step += offset }
+        withAnimation(animation) { draft.flowStep = flow[next].rawValue }
         store.saveWizardDraft(draft)
     }
 
     private func validateStep() -> Bool {
         confirmConflicts = false
         switch step {
-        case .details where draft.trip.title.trimmed.isEmpty:
+        case .name where draft.trip.title.trimmed.isEmpty:
             warning = "请为这趟旅行取个名字。"
-        case .places where draft.origin.label.isEmpty || draft.destination.label.isEmpty:
-            warning = "请填写始发地和目的地。"
+        case .origin where draft.origin.label.isEmpty:
+            warning = "请填写始发地。"
+        case .destination where draft.destination.label.isEmpty:
+            warning = "请填写目的地。"
         case .dates where draft.trip.end >= draft.trip.start.adding(366):
             warning = "一趟旅行最多安排 366 天。"
-        case .dates where draft.selectedMode != nil && draft.planTransportTime
-            && draft.arrival.map({ $0 <= draft.departure }) == true:
-            warning = "到达时刻必须晚于出发。请检查日期和时区。"
-        case .dates where draft.selectedMode != nil && draft.planTransportTime
-            && draft.arrival.map({ TravelDay($0, in: draft.destinationZone) > draft.trip.end }) == true:
-            warning = "当地到达日期晚于旅行结束日，请延长旅行日期或核对到达时间。"
         case .dates where draft.trip.stops.contains(where: { !draft.trip.contains($0.day) }):
             warning = "新日期范围外还有安排。请先恢复原日期并移动这些事项。"
-        case .dates where draft.transportReminderOn
-            && draft.selectedMode != nil && draft.planTransportTime
-            && !(1...10080).contains(draft.transportReminderMinutes):
+        case .arrival where draft.arrival.map({ $0 <= draft.departure }) == true:
+            warning = "到达时刻必须晚于出发。请检查日期和时区。"
+        case .arrival where draft.arrival.map({ TravelDay($0, in: draft.destinationZone) > draft.trip.end }) == true:
+            warning = "当地到达日期晚于旅行结束日，请延长旅行日期或核对到达时间。"
+        case .reminder where draft.transportReminderOn && !(1...10080).contains(draft.transportReminderMinutes):
             warning = "请输入 1 至 10080 分钟的提前提醒时间。"
-        case .dates where draft.enableLive && draft.selectedMode != nil && draft.planTransportTime
-            && !(1...180).contains(draft.transportLiveMinutes):
+        case .liveActivity where draft.enableLive && !(1...180).contains(draft.transportLiveMinutes):
             warning = "实时活动请设置为开始前 1 至 180 分钟。"
         default:
             return true

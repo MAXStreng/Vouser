@@ -12,6 +12,10 @@ struct Dashboard: View {
     var openStop: (UUID) -> Void
     @State private var selectedDay: TravelDay?
     @State private var dayDirection: CGFloat = 1
+    @State private var dateScroll = ScrollPosition(idType: TravelDay.self)
+    @State private var itineraryHeight: CGFloat = 0
+    @State private var remainingScroll: CGFloat = .greatestFiniteMagnitude
+    @State private var minimumItineraryHeight: CGFloat = 0
 
     var body: some View {
         TimelineView(.everyMinute) { clock in
@@ -61,6 +65,10 @@ struct Dashboard: View {
                                 ))
                         }
                         .clipped()
+                        .frame(minHeight: minimumItineraryHeight, alignment: .top)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            itineraryHeight = height
+                        }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -68,6 +76,16 @@ struct Dashboard: View {
                 .padding(.bottom, 25)
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
+            }
+            .contentMargins(.bottom, 28, for: .scrollContent)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentSize.height + geometry.contentInsets.bottom
+                    - geometry.containerSize.height - geometry.contentOffset.y)
+            } action: { _, remaining in
+                remainingScroll = remaining
+                if minimumItineraryHeight > 0 && remaining >= minimumItineraryHeight + 8 {
+                    minimumItineraryHeight = 0
+                }
             }
             .scrollIndicators(.hidden)
         }
@@ -158,45 +176,46 @@ struct Dashboard: View {
     }
 
     private func dayPicker(current: TravelDay, today: TravelDay) -> some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(trip.days) { day in
-                        let selected = day == current
-                        Button {
-                            guard day != current else { return }
-                            dayDirection = day > current ? 1 : -1
-                            withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .spring(duration: 0.43, bounce: 0.08)) {
-                                selectedDay = day
-                            }
-                        } label: {
-                            VStack(spacing: 4) {
-                                Text(day == today ? "今天" : day.display("EEE"))
-                                    .font(.caption2.weight(.semibold))
-                                Text(day.display("M/d"))
-                                    .font(.system(.subheadline, design: .rounded, weight: .bold))
-                                    .monospacedDigit()
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(minWidth: 62, minHeight: 50)
-                            .foregroundStyle(selected ? Palette.background : Palette.ink)
-                            .background(selected ? Palette.accent : Palette.panel, in: .rect(cornerRadius: 13))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 13).strokeBorder(Palette.edge)
-                                    .allowsHitTesting(false)
-                            }
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(trip.days) { day in
+                    let selected = day == current
+                    Button {
+                        guard day != current else { return }
+                        dayDirection = day > current ? 1 : -1
+                        minimumItineraryHeight = max(0, itineraryHeight - remainingScroll)
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .spring(duration: 0.43, bounce: 0.08)) {
+                            selectedDay = day
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(day.display("M月d日 EEEE"))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .id(day)
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(day == today ? "今天" : day.display("EEE"))
+                                .font(.caption2.weight(.semibold))
+                            Text(day.display("M/d"))
+                                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                                .monospacedDigit()
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 62, minHeight: 50)
+                        .foregroundStyle(selected ? Palette.background : Palette.ink)
+                        .background(selected ? Palette.accent : Palette.panel, in: .rect(cornerRadius: 13))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 13).strokeBorder(Palette.edge)
+                                .allowsHitTesting(false)
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(day.display("M月d日 EEEE"))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .id(day)
                 }
             }
-            .scrollIndicators(.hidden)
-            .onChange(of: current, initial: true) { _, day in
-                reader.scrollTo(day, anchor: .center)
-            }
+            .scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollPosition($dateScroll)
+        .onChange(of: trip.id, initial: true) { _, _ in
+            dateScroll.scrollTo(id: current, anchor: .center)
         }
     }
 

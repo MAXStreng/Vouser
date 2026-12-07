@@ -169,7 +169,7 @@ struct Stop: Codable, Identifiable {
 }
 
 enum ChecklistGroup: String, Codable, CaseIterable, Identifiable {
-    case preparation, documents, packing
+    case preparation, documents, packing, custom
 
     var id: Self { self }
 
@@ -178,6 +178,7 @@ enum ChecklistGroup: String, Codable, CaseIterable, Identifiable {
         case .preparation: "行前准备"
         case .documents: "证件与资料"
         case .packing: "打包行李"
+        case .custom: "自定义"
         }
     }
 
@@ -186,7 +187,61 @@ enum ChecklistGroup: String, Codable, CaseIterable, Identifiable {
         case .preparation: "list.bullet.rectangle"
         case .documents: "doc.text"
         case .packing: "suitcase.rolling"
+        case .custom: "tag"
         }
+    }
+}
+
+enum ChecklistPhase: String, Codable, Hashable, CaseIterable, Identifiable {
+    case beforeDeparture, duringTrip
+
+    var id: Self { self }
+
+    var label: String {
+        self == .beforeDeparture ? "行前清单" : "途中清单"
+    }
+}
+
+enum ChecklistScope: Hashable, CaseIterable, Identifiable {
+    case beforeDeparture, duringTrip, all
+
+    var id: Self { self }
+
+    var phase: ChecklistPhase? {
+        switch self {
+        case .beforeDeparture: .beforeDeparture
+        case .duringTrip: .duringTrip
+        case .all: nil
+        }
+    }
+
+    var label: String { phase?.label ?? "总清单" }
+}
+
+struct ChecklistProgress: Equatable {
+    let completed: Int
+    let total: Int
+    let beforeCompleted: Int
+    let beforeTotal: Int
+    let duringTotal: Int
+
+    init(_ items: [ChecklistItem]) {
+        let before = items.filter { $0.phase == .beforeDeparture }
+        completed = items.filter(\.done).count
+        total = items.count
+        beforeCompleted = before.filter(\.done).count
+        beforeTotal = before.count
+        duringTotal = items.count - before.count
+    }
+
+    var allDone: Bool { total > 0 && completed == total }
+    var beforeDone: Bool { beforeTotal > 0 && beforeCompleted == beforeTotal }
+    var fraction: Double { total == 0 ? 0 : Double(completed) / Double(total) }
+
+    var suggestedScope: ChecklistScope {
+        if allDone { return .all }
+        if beforeDone || (beforeTotal == 0 && duringTotal > 0) { return .duringTrip }
+        return .beforeDeparture
     }
 }
 
@@ -195,6 +250,22 @@ struct ChecklistItem: Codable, Identifiable {
     var title: String
     var group: ChecklistGroup
     var done = false
+    var savedPhase: ChecklistPhase?
+    var customGroupTitle: String?
+
+    var phase: ChecklistPhase {
+        get { savedPhase ?? .beforeDeparture }
+        set { savedPhase = newValue }
+    }
+
+    var groupTitle: String {
+        guard group == .custom, let customGroupTitle, !customGroupTitle.trimmed.isEmpty else {
+            return group.label
+        }
+        return customGroupTitle.trimmed
+    }
+
+    static let templateGroups: [ChecklistGroup] = [.preparation, .documents, .packing]
 
     static let titles: [ChecklistGroup: [String]] = [
         .preparation: ["确认交通和住宿", "准备境外网络", "准备当地付款方式", "保存离线地图"],
@@ -219,18 +290,47 @@ struct Trip: Codable, Identifiable {
     var checklist: [ChecklistItem] = []
     var pinnedAt: Date?
     var returnedAt: Date?
+    var listPosition: Int?
+
+    enum ListGroup: Int {
+        case pinned, current, history
+    }
+
+    var listGroup: ListGroup {
+        if isHistorical { return .history }
+        return pinnedAt == nil ? .current : .pinned
+    }
 
     var isHistorical: Bool { returnedAt != nil }
     var schedulesAlerts: Bool { !isExample && !isHistorical }
     var zone: TimeZone { zoneID.travelZone }
 
+    mutating func addPreparationTemplate(_ group: ChecklistGroup? = nil) {
+        let groups = group.map { [$0] } ?? ChecklistItem.templateGroups
+        for group in groups {
+            var existing = Set(checklist.filter {
+                $0.phase == .beforeDeparture && $0.group == group
+            }.map { $0.title.trimmed.lowercased() })
+            for title in ChecklistItem.titles[group] ?? [] where existing.insert(title.lowercased()).inserted {
+                checklist.append(ChecklistItem(title: title, group: group, savedPhase: .beforeDeparture))
+            }
+        }
+    }
+
     static func comesBeforeInList(_ first: Trip, _ second: Trip) -> Bool {
-        switch (first.pinnedAt, second.pinnedAt) {
-        case (let a?, let b?) where a != b: return a > b
+        if first.listGroup != second.listGroup { return first.listGroup.rawValue < second.listGroup.rawValue }
+
+        switch (first.listPosition, second.listPosition) {
+        case (let a?, let b?) where a != b: return a < b
         case (_?, nil): return true
         case (nil, _?): return false
         default: break
         }
+
+        let dateFirst = first.isHistorical ? first.returnedAt : first.pinnedAt
+        let dateSecond = second.isHistorical ? second.returnedAt : second.pinnedAt
+        if let dateFirst, let dateSecond, dateFirst != dateSecond { return dateFirst > dateSecond }
+
         if first.isExample != second.isExample { return !first.isExample }
         if first.start != second.start { return first.start < second.start }
         return first.id.uuidString < second.id.uuidString
