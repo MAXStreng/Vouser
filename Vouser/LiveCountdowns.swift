@@ -53,7 +53,7 @@ final class LiveCountdowns {
                 title: String(stop.title.prefix(80)),
                 subtitle: String((stop.routeText ?? stop.navigablePlace.label).prefix(110)),
                 icon: stop.displayIcon, windowStart: launch, eventTime: start,
-                timeLabel: start.travelText("HH:mm z", in: stop.zone), isTransport: stop.isTransport
+                timeLabel: start.travelText("HH:mm", in: stop.zone), isTransport: stop.isTransport
             )
             return CountdownPlan(id: stop.id, state: state)
         }.sorted { lhs, rhs in

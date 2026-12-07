@@ -40,8 +40,8 @@ struct VouserApp: App {
         WindowGroup {
             VouserRoot()
                 .environment(store)
-                .preferredColorScheme(.dark)
-                .tint(Palette.mint)
+                .preferredColorScheme(.light)
+                .tint(Palette.accent)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     store.setForeground(phase == .active)
                 }

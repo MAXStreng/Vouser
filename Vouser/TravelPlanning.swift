@@ -200,6 +200,7 @@ struct TripWizardDraft: Codable {
     var planTransportTime = true
     var transportReminderOn = true
     var transportReminderMinutes = 45
+    var transportCustomReminder: Bool?
     var transportReminderID = UUID()
     var enableLive = false
     var transportLiveMinutes = 30
@@ -233,7 +234,8 @@ struct TripWizardDraft: Codable {
         stop.place = from.label
         stop.address = from.address
         if planTransportTime, transportReminderOn {
-            stop.reminders = [TripReminder(id: transportReminderID, label: "交通出发提醒", minutesBefore: transportReminderMinutes)]
+            stop.reminders = [TripReminder(id: transportReminderID, label: "交通出发提醒", minutesBefore: transportReminderMinutes,
+                                           customLeadTime: transportCustomReminder)]
         }
         if planTransportTime, enableLive { stop.liveLeadMinutes = transportLiveMinutes }
         return stop

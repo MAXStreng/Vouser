@@ -107,6 +107,7 @@ struct TripReminder: Codable, Identifiable {
     var kind: ReminderKind = .before
     var minutesBefore = 45
     var fixedDate = Date()
+    var customLeadTime: Bool?
 
     func fireDate(for stop: Stop) -> Date? {
         switch kind {

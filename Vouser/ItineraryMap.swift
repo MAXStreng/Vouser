@@ -219,7 +219,7 @@ struct ItineraryMap: View {
                 } else if let route {
                     let estimate = max(1, Int((route.expectedTravelTime / 60).rounded(.up)))
                     Text("约 \(estimate) 分钟 · \(route.distance / 1000, specifier: "%.1f") 公里")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mint)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
                     if !trip.isExample, !pin.arrival,
                        let stop = trip.stops.first(where: { $0.id == pin.stopID }),
                        let start = stop.start, start > .now {

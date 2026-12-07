@@ -209,7 +209,7 @@ struct CoverEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TripCover(trip: trip, showDates: false)
+            TripCover(trip: trip, showDates: false, height: 172)
             HStack(spacing: 8) {
                 ForEach(CoverTheme.allCases) { theme in
                     Button {
@@ -220,7 +220,7 @@ struct CoverEditor: View {
                         Text(theme.label)
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 13).padding(.vertical, 8)
-                            .foregroundStyle(trip.coverTheme == theme && trip.coverImage == nil ? Palette.mint : Palette.ink)
+                            .foregroundStyle(trip.coverTheme == theme && trip.coverImage == nil ? Palette.accent : Palette.ink)
                     }
                     .buttonStyle(.glass)
                     .disabled(importing)

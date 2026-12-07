@@ -267,7 +267,11 @@ struct StopEditor: View {
                             ForEach(ReminderKind.allCases) { Text($0.label).tag($0) }
                         }
                         if reminder.kind == .before {
-                            LeadTimePicker(title: "自定义提前", minutes: $reminder.minutesBefore)
+                            LeadTimePicker(title: "提前时间", minutes: $reminder.minutesBefore,
+                                           customMode: Binding(
+                                            get: { reminder.customLeadTime ?? !LeadTimePicker.standardPresets.contains(reminder.minutesBefore) },
+                                            set: { reminder.customLeadTime = $0 }
+                                           ))
                         } else {
                             DatePicker("提醒时间", selection: $reminder.fixedDate, displayedComponents: [.date, .hourAndMinute])
                                 .environment(\.calendar, TravelDay.calendar(draft.zone))

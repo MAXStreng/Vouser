@@ -41,7 +41,7 @@ struct TripsPage: View {
                                 Spacer()
                                 if current == trip.id {
                                     Label("当前显示", systemImage: "checkmark.circle.fill")
-                                        .foregroundStyle(Palette.mint)
+                                        .foregroundStyle(Palette.accent)
                                 }
                                 Button("编辑") { edit(trip.id) }
                                     .padding(.leading, 7)
@@ -131,10 +131,10 @@ struct ChecklistPage: View {
                 Spacer()
                 Text("\(done) / \(trip.checklist.count)")
                     .font(.system(.subheadline, design: .monospaced, weight: .semibold))
-                    .foregroundStyle(Palette.mint)
+                    .foregroundStyle(Palette.accent)
             }
             ProgressView(value: Double(done), total: Double(max(trip.checklist.count, 1)))
-                .tint(Palette.mint)
+                .tint(Palette.accent)
                 .accessibilityLabel("准备进度")
         }
         .padding(16)
@@ -156,7 +156,7 @@ struct ChecklistPage: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                                .font(.title3).foregroundStyle(item.done ? Palette.mint : Palette.muted)
+                                .font(.title3).foregroundStyle(item.done ? Palette.accent : Palette.muted)
                                 .accessibilityHidden(true)
                             Text(item.title).font(.subheadline)
                                 .strikethrough(item.done).foregroundStyle(item.done ? Palette.muted : Palette.ink)

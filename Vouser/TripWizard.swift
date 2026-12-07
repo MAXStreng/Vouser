@@ -4,6 +4,7 @@ struct TripWizard: View {
     @Environment(TripStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let saved: (Trip) -> Void
     @State private var draft: TripWizardDraft
     @State private var showClose = false
@@ -11,6 +12,7 @@ struct TripWizard: View {
     @State private var editing: EventSheet?
     @State private var warning: String?
     @State private var confirmConflicts = false
+    @State private var direction: CGFloat = 1
 
     private struct EventSheet: Identifiable {
         let id = UUID()
@@ -30,17 +32,6 @@ struct TripWizard: View {
             case .dates: "什么时候出发？"
             case .days: "安排每一天"
             case .review: "确认旅行"
-            }
-        }
-
-        var icon: String {
-            switch self {
-            case .details: "suitcase.rolling.fill"
-            case .places: "map.fill"
-            case .mode: "airplane"
-            case .dates: "calendar"
-            case .days: "list.bullet.rectangle"
-            case .review: "checkmark"
             }
         }
 
@@ -68,19 +59,15 @@ struct TripWizard: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            VStack(spacing: 0) {
                 heading
-                switch step {
-                case .details: details
-                case .places: places
-                case .mode: transport
-                case .dates: dates
-                case .days: daily
-                case .review: review
+                ZStack {
+                    stepForm
+                        .id(step)
+                        .transition(.travelStep(direction: direction, reduceMotion: reduceMotion))
                 }
+                .clipped()
             }
-            .id(step)
-            .scrollContentBackground(.hidden)
             .background { TravelBackground() }
             .navigationTitle("新建旅行")
             .navigationBarTitleDisplayMode(.inline)
@@ -122,36 +109,58 @@ struct TripWizard: View {
         }
     }
 
+    private var stepForm: some View {
+        Form {
+            switch step {
+            case .details: details
+            case .places: places
+            case .mode: transport
+            case .dates: dates
+            case .days: daily
+            case .review: review
+            }
+        }
+        .contentMargins(.top, 9, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
     private var heading: some View {
-        Section {
-            VStack(spacing: 15) {
-                Image(systemName: step == .mode ? (draft.selectedMode?.icon ?? step.icon) : step.icon)
-                    .font(.system(size: 39, weight: .medium))
-                    .foregroundStyle(Palette.mint)
-                    .frame(width: 89, height: 89)
-                    .glassEffect(.regular.tint(Palette.aqua.opacity(0.19)), in: .circle)
-                    .accessibilityHidden(true)
-                VStack(spacing: 8) {
+        VStack(spacing: 10) {
+            WizardArtwork(step: step.rawValue, reduceMotion: reduceMotion)
+
+            ZStack {
+                VStack(spacing: 5) {
                     Text(step.title)
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .font(.system(.title, design: .rounded, weight: .bold))
+                        .foregroundStyle(Palette.ink)
                         .accessibilityAddTraits(.isHeader)
                     Text(step.subtitle)
                         .font(.subheadline)
                         .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .multilineTextAlignment(.center)
-                ProgressView(value: Double(step.rawValue + 1), total: Double(Step.allCases.count))
-                    .frame(maxWidth: 90)
-                    .tint(Palette.mint)
-                    .accessibilityLabel("创建旅行进度")
-                    .accessibilityValue("\(step.rawValue + 1) / \(Step.allCases.count)")
+                .id(step)
+                .transition(.travelStep(direction: direction, reduceMotion: reduceMotion, distance: 28))
             }
-            .frame(maxWidth: 440)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .multilineTextAlignment(.center)
+
+            HStack(spacing: 4) {
+                ForEach(Step.allCases, id: \.rawValue) { item in
+                    Capsule()
+                        .fill(item.rawValue <= step.rawValue ? Palette.accent : Palette.accent.opacity(0.17))
+                        .frame(width: item == step ? 24 : 11, height: 4)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("创建旅行进度")
+            .accessibilityValue("\(step.rawValue + 1) / \(Step.allCases.count)")
         }
-        .listRowBackground(Color.clear)
+        .frame(maxWidth: 440)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     private var details: some View {
@@ -258,7 +267,11 @@ struct TripWizard: View {
                     Section("出发提醒") {
                         Toggle("发送出发通知", isOn: $draft.transportReminderOn)
                         if draft.transportReminderOn {
-                            LeadTimePicker(title: "通知提前", minutes: $draft.transportReminderMinutes)
+                            LeadTimePicker(title: "通知提前", minutes: $draft.transportReminderMinutes,
+                                           customMode: Binding(
+                                            get: { draft.transportCustomReminder ?? !LeadTimePicker.standardPresets.contains(draft.transportReminderMinutes) },
+                                            set: { draft.transportCustomReminder = $0 }
+                                           ))
                         }
                         Toggle("用实时活动显示倒计时", isOn: $draft.enableLive)
                         if draft.enableLive {
@@ -440,7 +453,10 @@ struct TripWizard: View {
     }
 
     private func move(_ offset: Int) {
-        draft.step += offset
+        guard Step(rawValue: draft.step + offset) != nil else { return }
+        direction = offset > 0 ? 1 : -1
+        let animation: Animation = reduceMotion ? .easeInOut(duration: 0.20) : .spring(duration: 0.62, bounce: 0.14)
+        withAnimation(animation) { draft.step += offset }
         store.saveWizardDraft(draft)
     }
 
@@ -501,29 +517,83 @@ struct TripWizard: View {
 }
 
 struct LeadTimePicker: View {
-    var title: String
-    @Binding var minutes: Int
-    var presets = [5, 15, 30, 45, 60, 90, 120, 180, 1440]
-    var isDuration = false
+    static let standardPresets = [5, 15, 30, 45, 60, 90, 120, 180, 1440]
+
+    let title: String
+    @Binding private var minutes: Int
+    private let presets: [Int]
+    private let isDuration: Bool
+    private let customMode: Binding<Bool>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var localCustom: Bool
+    @State private var previousPreset: Int
+    @State private var previousCustom: Int?
+    @FocusState private var editingMinutes: Bool
+
+    init(title: String, minutes: Binding<Int>, presets: [Int] = LeadTimePicker.standardPresets,
+         isDuration: Bool = false, customMode: Binding<Bool>? = nil) {
+        self.title = title
+        _minutes = minutes
+        self.presets = presets
+        self.isDuration = isDuration
+        self.customMode = customMode
+        let value = minutes.wrappedValue
+        _localCustom = State(initialValue: !presets.contains(value))
+        _previousPreset = State(initialValue: presets.min {
+            abs(Double($0) - Double(value)) < abs(Double($1) - Double(value))
+        } ?? value)
+    }
+
+    private var isCustom: Bool { customMode?.wrappedValue ?? localCustom }
 
     var body: some View {
-        Menu {
-            ForEach(presets, id: \.self) { value in
-                let choice = value == 1440 ? "1 天" : "\(value) 分钟"
-                Button(isDuration ? choice : "提前 " + choice) { minutes = value }
+        VStack(alignment: .leading, spacing: 9) {
+            Toggle(isDuration ? "自定义分钟数" : "自定义提前",
+                   isOn: Binding(get: { isCustom }, set: useCustom))
+            if isCustom {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    TextField("分钟数", value: $minutes, format: .number)
+                        .multilineTextAlignment(.trailing)
+                        .keyboardType(.numberPad)
+                        .focused($editingMinutes)
+                        .accessibilityLabel("自定义分钟数")
+                    Text("分钟").foregroundStyle(.secondary)
+                }
+                .transition(.opacity)
+            } else {
+                Picker(isDuration ? "常用时长" : "常用提前时间", selection: $minutes) {
+                    ForEach(presets, id: \.self) { value in
+                        Text(value == 1440 && !isDuration ? "1 天" : "\(value) 分钟").tag(value)
+                    }
+                }
+                .pickerStyle(.menu)
+                .transition(.opacity)
             }
-        } label: {
-            LabeledContent(isDuration ? "常用时长" : "常用提前时间", value: "\(minutes) 分钟")
         }
-        HStack {
-            Text(title)
-            Spacer()
-            TextField("分钟数", value: $minutes, format: .number)
-                .multilineTextAlignment(.trailing)
-                .keyboardType(.numberPad)
-                .accessibilityLabel("自定义提前分钟数")
-            Text("分钟").foregroundStyle(.secondary)
+        .onChange(of: minutes) { _, value in
+            if !isCustom && presets.contains(value) { previousPreset = value }
+        }
+    }
+
+    private func useCustom(_ enabled: Bool) {
+        if !enabled { editingMinutes = false }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.31)) {
+            if let customMode { customMode.wrappedValue = enabled }
+            else { localCustom = enabled }
+            if enabled {
+                if let previousCustom { minutes = previousCustom }
+            } else {
+                previousCustom = minutes
+                minutes = previousPreset
+            }
+        }
+        if enabled {
+            Task { @MainActor in
+                await Task.yield()
+                if isCustom { editingMinutes = true }
+            }
         }
     }
 }
-

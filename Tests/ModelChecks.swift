@@ -120,6 +120,14 @@ enum ModelChecks {
         }
         let oldTrip = try JSONDecoder().decode(Trip.self, from: JSONSerialization.data(withJSONObject: legacy))
         precondition(oldTrip.id == decoded.id && oldTrip.stops.count == decoded.stops.count)
+        var customWizard = persisted
+        customWizard.transportReminderMinutes = 45
+        customWizard.transportCustomReminder = true
+        let customTrip = customWizard.finishedTrip()
+        let customTripRoundTrip = try JSONDecoder().decode(Trip.self, from: JSONEncoder().encode(customTrip))
+        precondition(customTripRoundTrip.stops.first?.reminders.first?.customLeadTime == true)
+        precondition(customTripRoundTrip.stops.first?.reminders.first?.minutesBefore == 45)
+        precondition(oldTrip.stops.flatMap(\.reminders).allSatisfy { $0.customLeadTime == nil })
         print("Vouser model checks passed")
     }
 }

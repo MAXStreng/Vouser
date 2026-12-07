@@ -116,7 +116,7 @@ struct StopDetail: View {
                     .foregroundStyle(Palette.muted)
                 if stop.start != nil {
                     Label("\(stop.timeLabel) · \(stop.zoneID.zoneLabel)", systemImage: "clock")
-                        .foregroundStyle(Palette.mint)
+                        .foregroundStyle(Palette.accent)
                     if let end = stop.scheduledEnd {
                         Text("预计结束 \(end.travelText("M月d日 HH:mm", in: stop.zone))")
                             .font(.caption).foregroundStyle(Palette.muted)
@@ -137,7 +137,7 @@ struct StopDetail: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(Palette.muted)
             Text(time).font(.system(.headline, design: .rounded)).foregroundStyle(Palette.ink)
-            Text(zone.zoneLabel).font(.caption).foregroundStyle(Palette.mint)
+            Text(zone.zoneLabel).font(.caption).foregroundStyle(Palette.accent)
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -218,7 +218,7 @@ struct StopDetail: View {
                         Image(systemName: "arrow.up.right").font(.caption)
                     }
                     .foregroundStyle(Palette.ink)
-                    .padding(12).background(Palette.mint.opacity(0.09), in: .rect(cornerRadius: 12))
+                    .padding(12).background(Palette.accent.opacity(0.09), in: .rect(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("离线打开票券")
@@ -246,7 +246,7 @@ struct StopDetail: View {
                     }
                     Spacer()
                     Text(store.reminderStatus(reminder, for: stop, example: example))
-                        .font(.caption.weight(.medium)).foregroundStyle(Palette.mint)
+                        .font(.caption.weight(.medium)).foregroundStyle(Palette.accent)
                 }
             }
             if !example, let lead = stop.liveLeadMinutes, let activation = stop.liveActivationDate {
@@ -254,7 +254,7 @@ struct StopDetail: View {
                 HStack {
                     Label("实时活动", systemImage: "timer").font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text(store.live.status(for: stop)).font(.caption).foregroundStyle(Palette.mint)
+                    Text(store.live.status(for: stop)).font(.caption).foregroundStyle(Palette.accent)
                 }
                 Text("开始前 \(lead) 分钟 · \(activation.travelText("M月d日 HH:mm", in: stop.zone))")
                     .font(.caption).foregroundStyle(Palette.muted)
@@ -329,7 +329,7 @@ private struct TicketPreview: View {
                     ContentUnavailableView("无法读取票券", systemImage: "ticket")
                 }
             }
-            .background(.black)
+            .background(Palette.background)
             .navigationTitle(ticket.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

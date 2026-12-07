@@ -2,22 +2,26 @@ import SwiftUI
 import UIKit
 
 enum Palette {
-    static let background = Color(red: 0.035, green: 0.070, blue: 0.079)
-    static let panel = Color(red: 0.071, green: 0.125, blue: 0.134)
-    static let edge = Color(red: 0.58, green: 0.87, blue: 0.86).opacity(0.17)
-    static let ink = Color(red: 0.93, green: 0.98, blue: 0.97)
-    static let muted = Color(red: 0.64, green: 0.74, blue: 0.74)
-    static let mint = Color(red: 0.63, green: 0.96, blue: 0.84)
-    static let aqua = Color(red: 0.36, green: 0.77, blue: 0.80)
-    static let amber = Color(red: 1.0, green: 0.76, blue: 0.51)
-    static let violet = Color(red: 0.78, green: 0.74, blue: 0.97)
+    static let background = Color(red: 0.98, green: 0.98, blue: 1)
+    static let panel = Color.white.opacity(0.77)
+    static let edge = Color(red: 0.28, green: 0.32, blue: 0.60).opacity(0.16)
+    static let ink = Color(red: 0.095, green: 0.11, blue: 0.20)
+    static let muted = Color(red: 0.33, green: 0.36, blue: 0.47)
+    static let accent = Color(red: 0.25, green: 0.27, blue: 0.73)
+    static let aqua = Color(red: 0.12, green: 0.40, blue: 0.68)
+    static let amber = Color(red: 0.60, green: 0.31, blue: 0.10)
+    static let violet = Color(red: 0.46, green: 0.26, blue: 0.68)
+    static let ice = Color(red: 0.76, green: 0.86, blue: 1)
+    static let lilac = Color(red: 0.88, green: 0.82, blue: 1)
+    static let blush = Color(red: 1, green: 0.83, blue: 0.90)
+    static let peach = Color(red: 1, green: 0.88, blue: 0.77)
 
     static func kind(_ kind: StopKind) -> Color {
         switch kind {
         case .flight, .transit: aqua
         case .hotel: violet
         case .dining: amber
-        case .sight, .custom: mint
+        case .sight, .custom: accent
         case .event: violet
         }
     }
@@ -35,14 +39,46 @@ extension View {
 }
 
 struct TravelBackground: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
+
     var body: some View {
         ZStack {
             Palette.background
-            RadialGradient(colors: [Palette.aqua.opacity(0.15), .clear],
-                           center: .topTrailing, startRadius: 8, endRadius: 380)
+            TimelineView(.animation(minimumInterval: 1.0 / 24,
+                                    paused: reduceMotion || !visible || scenePhase != .active)) { clock in
+                let time = reduceMotion ? 0 : clock.date.timeIntervalSinceReferenceDate
+                MeshGradient(width: 4, height: 4, points: grid(at: time), colors: [
+                    .white, Palette.ice, Palette.lilac, .white,
+                    Palette.blush, Palette.ice, .white, Palette.lilac,
+                    .white, Palette.peach, Palette.lilac, Palette.ice,
+                    Palette.ice, .white, Palette.blush, .white
+                ], smoothsColors: true)
+            }
+            Rectangle().fill(.ultraThinMaterial).opacity(0.32)
+            LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.50)],
+                           startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+    }
+
+    private func grid(at time: TimeInterval) -> [SIMD2<Float>] {
+        let x = Float(sin(time / 12))
+        let y = Float(cos(time / 16))
+        let z = Float(sin(time / 21 + 1.3))
+        return [
+            .init(0, 0), .init(0.30 + 0.08 * x, 0), .init(0.68 + 0.08 * y, 0), .init(1, 0),
+            .init(0, 0.32 + 0.07 * y), .init(0.30 + 0.10 * z, 0.31 + 0.10 * x),
+            .init(0.68 - 0.10 * z, 0.32 + 0.09 * y), .init(1, 0.34 + 0.08 * x),
+            .init(0, 0.69 + 0.07 * z), .init(0.31 + 0.09 * y, 0.68 - 0.09 * z),
+            .init(0.67 + 0.08 * x, 0.68 + 0.09 * z), .init(1, 0.67 + 0.09 * y),
+            .init(0, 1), .init(0.33 + 0.08 * z, 1), .init(0.68 + 0.07 * x, 1), .init(1, 1)
+        ]
     }
 }
 
@@ -50,7 +86,7 @@ struct BrandMark: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12)
-                .fill(LinearGradient(colors: [Palette.mint, Palette.aqua],
+                .fill(LinearGradient(colors: [Palette.accent, Palette.aqua],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
             Image(systemName: "location.fill")
                 .font(.system(size: 17, weight: .semibold))
@@ -104,7 +140,7 @@ struct EmptyTravelState: View {
         VStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.title2)
-                .foregroundStyle(Palette.mint)
+                .foregroundStyle(Palette.accent)
                 .padding(.bottom, 4)
                 .accessibilityHidden(true)
             Text(title).font(.headline).foregroundStyle(Palette.ink)
@@ -122,31 +158,32 @@ struct TripCover: View {
     let trip: Trip
     var menu: (() -> Void)?
     var showDates = true
+    var height: CGFloat = 226
+
+    private var hasPhoto: Bool { trip.cover != nil || trip.coverImage != nil }
 
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .bottomLeading) {
                 cover.frame(width: proxy.size.width, height: proxy.size.height)
                     .clipped().accessibilityHidden(true)
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.55), location: 0),
-                    .init(color: .clear, location: 0.33),
-                    .init(color: .black.opacity(0.14), location: 0.52),
-                    .init(color: .black.opacity(0.87), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
+                if hasPhoto {
+                    LinearGradient(colors: [.clear, .clear, Color(red: 0.09, green: 0.10, blue: 0.22).opacity(0.84)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     if !trip.destination.isEmpty {
                         Label(trip.destination, systemImage: "location.fill")
-                            .font(.subheadline.weight(.medium)).foregroundStyle(Palette.mint)
+                            .font(.subheadline.weight(.medium)).foregroundStyle(hasPhoto ? .white : Palette.accent)
                     }
                     Text(trip.title.trimmed.isEmpty ? "你的旅行" : trip.title)
                         .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(hasPhoto ? .white : Palette.ink)
                         .lineLimit(2).minimumScaleFactor(0.72)
                         .accessibilityAddTraits(.isHeader)
                     if showDates {
                         Text(trip.dateRange).font(.footnote.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(hasPhoto ? .white.opacity(0.87) : Palette.muted)
                     }
                 }
                 .padding(20)
@@ -154,7 +191,7 @@ struct TripCover: View {
             .overlay(alignment: .topLeading) {
                 if trip.isExample {
                     Label("示例旅行", systemImage: "sparkle")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
                         .padding(.horizontal, 11).padding(.vertical, 7)
                         .glassEffect(.regular, in: .capsule)
                         .padding(14)
@@ -166,20 +203,20 @@ struct TripCover: View {
                 }
             }
         }
-        .frame(height: 226)
+        .frame(height: height)
         .clipShape(.rect(cornerRadius: 28))
         .overlay {
             RoundedRectangle(cornerRadius: 28)
-                .strokeBorder(.white.opacity(0.17))
+                .strokeBorder(Palette.edge)
                 .allowsHitTesting(false)
         }
     }
 
     private var coverColors: [Color] {
         switch trip.coverTheme ?? .coast {
-        case .coast: [Palette.background, Palette.panel, Palette.aqua.opacity(0.85)]
-        case .sunset: [Palette.background, Palette.violet.opacity(0.42), Palette.amber.opacity(0.85)]
-        case .forest: [Palette.background, Color(red: 0.15, green: 0.31, blue: 0.22), Palette.mint.opacity(0.62)]
+        case .coast: [.white, Palette.ice, Palette.lilac]
+        case .sunset: [.white, Palette.peach, Palette.blush]
+        case .forest: [.white, Color(red: 0.82, green: 0.94, blue: 0.89), Palette.ice]
         }
     }
 
@@ -194,11 +231,163 @@ struct TripCover: View {
                                startPoint: .bottomLeading, endPoint: .topTrailing)
                 Image(systemName: "globe.asia.australia")
                     .font(.system(size: 170, weight: .ultraLight))
-                    .foregroundStyle(Palette.mint.opacity(0.24))
+                    .foregroundStyle(Palette.accent.opacity(0.20))
                     .rotationEffect(.degrees(-19))
                     .padding(.trailing, -10)
             }
         }
+    }
+}
+
+
+struct WizardArtwork: View {
+    let step: Int
+    let reduceMotion: Bool
+
+    private static let tones: [Color] = [
+        Palette.accent, Palette.aqua, Palette.violet,
+        Color(red: 0.68, green: 0.27, blue: 0.38), Palette.aqua, Palette.accent
+    ]
+
+    private var tint: Color { Self.tones[min(max(step, 0), Self.tones.count - 1)] }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .trim(from: 0.03, to: 0.71)
+                .stroke(AngularGradient(colors: [.clear, tint.opacity(0.18), tint.opacity(0.55)],
+                                        center: .center), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                .rotationEffect(.degrees(reduceMotion ? -90 : Double(step) * 84 - 90))
+                .padding(4)
+            WizardGlyph(phase: Double(step))
+                .stroke(LinearGradient(colors: [tint, Palette.violet], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
+                .frame(width: 37, height: 37)
+        }
+        .frame(width: 66, height: 66)
+        .glassEffect(.regular.tint(tint.opacity(0.12)), in: .circle)
+        .transaction { if reduceMotion { $0.animation = nil } }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct WizardGlyph: Shape {
+    var phase: Double
+
+    var animatableData: Double {
+        get { phase }
+        set { phase = newValue }
+    }
+
+    private static let outlines: [[[(Double, Double)]]] = [
+        [
+            [(9,9),(23,9),(26,11),(27,14),(27,25),(25,28),(7,28),(5,26),(5,12),(7,10),(9,9)],
+            [(11,9),(11,5),(13,3),(19,3),(21,5),(21,9)],
+            [(11,12),(11,25)], [(21,12),(21,25)]
+        ],
+        [
+            [(4,8),(12,5),(20,8),(28,5),(28,23),(20,27),(12,24),(4,27),(4,8)],
+            [(12,5),(12,24)],
+            [(20,8),(20,27)],
+            [(7,20),(10,15),(14,19),(20,13),(24,14),(25,10)]
+        ],
+        [
+            [(16,3),(18,4),(19,12),(28,18),(28,21),(19,18),(19,23),(22,26),(22,28),
+             (16,26),(10,28),(10,26),(13,23),(13,18),(4,21),(4,18),(13,12),(14,4),(16,3)],
+            [(16,6),(16,9)], [(9,15),(12,13)], [(20,13),(23,15)]
+        ],
+        [
+            [(8,7),(24,7),(27,9),(27,25),(25,27),(7,27),(5,25),(5,9),(8,7)],
+            [(5,13),(27,13)],
+            [(11,4),(11,9)], [(21,4),(21,9)]
+        ],
+        [
+            [(8,4),(24,4),(26,6),(26,26),(24,28),(8,28),(6,26),(6,6),(8,4)],
+            [(10,12),(12,14),(15,10),(18,10),(22,10)],
+            [(10,20),(12,22),(15,18),(18,18),(22,18)],
+            [(17,23),(22,23)]
+        ],
+        [
+            (0...24).map { index in
+                let angle = Double(index) / 24 * 2 * Double.pi - Double.pi / 2
+                return (16 + 12 * cos(angle), 16 + 12 * sin(angle))
+            },
+            [(10,16),(14,20),(22,12)],
+            [(7,9),(7,9)], [(25,23),(25,23)]
+        ]
+    ]
+
+    private static let samples: [[[CGPoint]]] = outlines.map { icon in
+        icon.map { stroke in
+            resample(stroke.map { CGPoint(x: $0.0, y: $0.1) })
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let bounded = min(max(phase, 0), Double(Self.samples.count - 1))
+        let first = Int(bounded)
+        let next = min(first + 1, Self.samples.count - 1)
+        let mix = CGFloat(bounded - Double(first))
+        let scale = min(rect.width, rect.height) / 32
+        var path = Path()
+        for (start, end) in zip(Self.samples[first], Self.samples[next]) {
+            for (index, pair) in zip(start, end).enumerated() {
+                let (a, b) = pair
+                let point = CGPoint(x: rect.midX + (a.x + (b.x - a.x) * mix - 16) * scale,
+                                    y: rect.midY + (a.y + (b.y - a.y) * mix - 16) * scale)
+                if index == 0 { path.move(to: point) }
+                else { path.addLine(to: point) }
+            }
+        }
+        return path
+    }
+
+    private static func resample(_ points: [CGPoint]) -> [CGPoint] {
+        let distances = zip(points, points.dropFirst()).map { a, b in hypot(a.x - b.x, a.y - b.y) }
+        let length = distances.reduce(0, +)
+        guard length > 0, let first = points.first else {
+            return Array(repeating: points.first ?? .zero, count: 36)
+        }
+        var index = 0
+        var prefix: CGFloat = 0
+        return (0..<36).map { sample in
+            let target = length * CGFloat(sample) / 35
+            while index + 1 < distances.count && target > prefix + distances[index] {
+                prefix += distances[index]
+                index += 1
+            }
+            let from = points[index]
+            let to = points[index + 1]
+            let mix = distances[index] == 0 ? 0 : (target - prefix) / distances[index]
+            if sample == 0 { return first }
+            return CGPoint(x: from.x + (to.x - from.x) * mix, y: from.y + (to.y - from.y) * mix)
+        }
+    }
+}
+
+private struct StepDeparture: ViewModifier {
+    var offset: CGFloat
+    var scale: CGFloat
+    var blur: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(scale, anchor: .top)
+            .offset(x: offset)
+            .blur(radius: blur)
+    }
+}
+
+extension AnyTransition {
+    static func travelStep(direction: CGFloat, reduceMotion: Bool, distance: CGFloat = 74) -> Self {
+        if reduceMotion { return .opacity }
+        let still = StepDeparture(offset: 0, scale: 1, blur: 0)
+        let entrance = AnyTransition.modifier(active: StepDeparture(offset: direction * distance, scale: 0.966, blur: 7),
+                                              identity: still)
+        let exit = AnyTransition.modifier(active: StepDeparture(offset: -direction * distance * 0.54, scale: 0.987, blur: 4),
+                                          identity: still)
+        return .asymmetric(insertion: entrance.combined(with: .opacity),
+                           removal: exit.combined(with: .opacity))
     }
 }
 

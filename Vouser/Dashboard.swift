@@ -3,6 +3,7 @@ import SwiftUI
 struct Dashboard: View {
     @Environment(TripStore.self) private var store
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let trip: Trip
     var addTrip: () -> Void
     var showOptions: () -> Void
@@ -10,6 +11,7 @@ struct Dashboard: View {
     var addStop: (TravelDay) -> Void
     var openStop: (UUID) -> Void
     @State private var selectedDay: TravelDay?
+    @State private var dayDirection: CGFloat = 1
 
     var body: some View {
         TimelineView(.everyMinute) { clock in
@@ -34,7 +36,7 @@ struct Dashboard: View {
                     if let plan = trip.overview, !plan.origin.label.isEmpty, !plan.destination.label.isEmpty {
                         HStack(spacing: 8) {
                             Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                                .foregroundStyle(Palette.mint).accessibilityHidden(true)
+                                .foregroundStyle(Palette.accent).accessibilityHidden(true)
                             Text("\(plan.origin.label) → \(plan.destination.label)")
                                 .font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink)
                             Spacer()
@@ -50,7 +52,12 @@ struct Dashboard: View {
                     VStack(alignment: .leading, spacing: 12) {
                         sectionHeader(current: current, today: today)
                         dayPicker(current: current, today: today)
-                        itinerary(for: current, nextID: next?.id)
+                        ZStack(alignment: .top) {
+                            itinerary(for: current, nextID: next?.id)
+                                .id(current)
+                                .transition(.travelStep(direction: dayDirection, reduceMotion: reduceMotion, distance: 24))
+                        }
+                        .clipped()
                     }
                 }
                 .padding(.horizontal, 20)
@@ -68,14 +75,14 @@ struct Dashboard: View {
             HStack {
                 Label("下一站", systemImage: "location.north.circle.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Palette.mint)
+                    .foregroundStyle(Palette.accent)
                 Spacer()
                 if let when = stop.start {
                     Text(when.travelText(stop.day == today ? "HH:mm" : "M月d日 HH:mm", in: stop.zone))
                         .font(.system(.subheadline, design: .monospaced, weight: .semibold))
-                        .foregroundStyle(Palette.mint)
+                        .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(Palette.mint.opacity(0.12), in: Capsule())
+                        .background(Palette.accent.opacity(0.12), in: Capsule())
                 }
             }
             Button {
@@ -121,11 +128,11 @@ struct Dashboard: View {
         .padding(15)
         .background {
             RoundedRectangle(cornerRadius: 23)
-                .fill(LinearGradient(colors: [Color(red: 0.10, green: 0.23, blue: 0.23), Palette.panel],
+                .fill(LinearGradient(colors: [Palette.ice.opacity(0.78), Palette.panel],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 23).strokeBorder(Palette.mint.opacity(0.22))
+            RoundedRectangle(cornerRadius: 23).strokeBorder(Palette.accent.opacity(0.22))
                 .allowsHitTesting(false)
         }
     }
@@ -154,7 +161,11 @@ struct Dashboard: View {
                     ForEach(trip.days) { day in
                         let selected = day == current
                         Button {
-                            selectedDay = day
+                            guard day != current else { return }
+                            dayDirection = day > current ? 1 : -1
+                            withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .spring(duration: 0.43, bounce: 0.08)) {
+                                selectedDay = day
+                            }
                         } label: {
                             VStack(spacing: 4) {
                                 Text(day == today ? "今天" : day.display("EEE"))
@@ -166,7 +177,7 @@ struct Dashboard: View {
                             .padding(.horizontal, 10)
                             .frame(minWidth: 62, minHeight: 50)
                             .foregroundStyle(selected ? Palette.background : Palette.ink)
-                            .background(selected ? Palette.mint : Palette.panel, in: .rect(cornerRadius: 13))
+                            .background(selected ? Palette.accent : Palette.panel, in: .rect(cornerRadius: 13))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 13).strokeBorder(Palette.edge)
                                     .allowsHitTesting(false)
@@ -213,7 +224,7 @@ struct Dashboard: View {
                     HStack(spacing: 10) {
                         Text(stop.start == nil ? "–" : stop.timeLabel)
                             .font(.system(.caption, design: .monospaced, weight: .semibold))
-                            .foregroundStyle(stop.id == nextID ? Palette.mint : Palette.muted)
+                            .foregroundStyle(stop.id == nextID ? Palette.accent : Palette.muted)
                             .frame(minWidth: 41, alignment: .leading)
                         KindIcon(kind: stop.kind, size: 34, icon: stop.displayIcon)
                         VStack(alignment: .leading, spacing: 3) {
