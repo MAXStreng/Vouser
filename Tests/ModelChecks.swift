@@ -128,6 +128,55 @@ enum ModelChecks {
         precondition(customTripRoundTrip.stops.first?.reminders.first?.customLeadTime == true)
         precondition(customTripRoundTrip.stops.first?.reminders.first?.minutesBefore == 45)
         precondition(oldTrip.stops.flatMap(\.reminders).allSatisfy { $0.customLeadTime == nil })
+        let sampleLookup = """
+        {"features":[
+            {"geometry":{"type":"Point","coordinates":[139.7658,35.6820]},
+             "properties":{"name":"東京駅","city":"東京","country":"Japan"}},
+            {"geometry":{"type":"Polygon","coordinates":[[[2,48],[3,49],[2,48]]]},
+             "properties":{"name":"Unsupported geometry"}},
+            {"geometry":{"type":"Point","coordinates":[190,35]},"properties":{"name":"Invalid"}}
+        ]}
+        """
+        let search = try JSONDecoder().decode(PhotonPlaceResults.self, from: Data(sampleLookup.utf8)).places
+        precondition(search.count == 1 && search.first?.label == "東京駅")
+        precondition(search.first?.latitude == 35.682 && search.first?.longitude == 139.7658)
+        precondition(search.first?.source == .openStreetMap)
+        precondition(search.first?.address == "東京, Japan")
+        if case .point(let place) = PlaceCoordinateInput.parse("48.85826， 2.2945", name: "Eiffel Tower") {
+            precondition(place.name == "Eiffel Tower" && place.latitude == 48.85826 && place.longitude == 2.2945)
+        } else { preconditionFailure("A coordinate pair should select a local pin") }
+        if case .outOfRange = PlaceCoordinateInput.parse("91, 2") {} else {
+            preconditionFailure("Invalid numeric coordinates should not be sent to place search")
+        }
+        if case .text = PlaceCoordinateInput.parse("Tokyo, Japan") {} else {
+            preconditionFailure("Place names should be searched normally")
+        }
+        let sample = Trip.tokyoExample(now: now)
+        var pinnedEarly = Trip(title: "先置顶", start: day, end: day, zoneID: tokyo)
+        var pinnedLater = Trip(title: "后置顶", start: day.adding(2), end: day.adding(2), zoneID: tokyo)
+        pinnedEarly.pinnedAt = now
+        pinnedLater.pinnedAt = now.addingTimeInterval(60)
+        let unpinnedEarly = Trip(title: "最早行程", start: day.adding(-1), end: day, zoneID: tokyo)
+        let ordered = [sample, pinnedEarly, unpinnedEarly, pinnedLater].sorted(by: Trip.comesBeforeInList)
+        precondition(ordered.map(\.id) == [pinnedLater.id, pinnedEarly.id, unpinnedEarly.id, sample.id])
+        let reopened = try JSONDecoder().decode(Trip.self, from: JSONEncoder().encode(pinnedLater))
+        precondition(reopened.pinnedAt == pinnedLater.pinnedAt)
+        pinnedLater.pinnedAt = nil
+        let unpinned = [pinnedLater, unpinnedEarly].sorted(by: Trip.comesBeforeInList)
+        precondition(unpinned.first?.id == unpinnedEarly.id)
+        precondition(oldTrip.pinnedAt == nil)
+        var returned = try JSONDecoder().decode(Trip.self, from: JSONEncoder().encode(customTrip))
+        let activeReminders = ReminderRequest.upcoming(in: [returned], after: now)
+        precondition(returned.schedulesAlerts && !activeReminders.isEmpty)
+        returned.returnedAt = now
+        let archived = try JSONDecoder().decode(Trip.self, from: JSONEncoder().encode(returned))
+        precondition(archived.isHistorical && archived.returnedAt == now && !archived.schedulesAlerts)
+        precondition(ReminderRequest.upcoming(in: [archived], after: now).isEmpty)
+        returned.returnedAt = nil
+        precondition(returned.id == archived.id && returned.schedulesAlerts && !returned.isHistorical)
+        precondition(returned.start == archived.start && returned.end == archived.end)
+        precondition(ReminderRequest.upcoming(in: [returned], after: now) == activeReminders)
+        precondition(!oldTrip.isHistorical)
         print("Vouser model checks passed")
     }
 }

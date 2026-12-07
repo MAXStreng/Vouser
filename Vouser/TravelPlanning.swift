@@ -49,11 +49,16 @@ enum TravelMode: String, Codable, CaseIterable, Identifiable {
 }
 
 struct TravelPlace: Codable, Equatable, Hashable {
+    enum Source: String, Codable, Hashable {
+        case openStreetMap
+    }
+
     var name = ""
     var address = ""
     var latitude: Double?
     var longitude: Double?
     var zoneID: String?
+    var source: Source?
 
     var label: String { name.trimmed.isEmpty ? address.trimmed : name.trimmed }
     var query: String { address.trimmed.isEmpty ? name.trimmed : address.trimmed }
@@ -78,6 +83,82 @@ struct TravelPlace: Codable, Equatable, Hashable {
         let a = pow(sin(dy / 2), 2)
             + cos(from.latitude * radians) * cos(to.latitude * radians) * pow(sin(dx / 2), 2)
         return 12_742 * asin(sqrt(min(1, max(0, a))))
+    }
+}
+
+
+enum PlaceCoordinateInput {
+    case text, outOfRange, point(TravelPlace)
+
+    static func parse(_ text: String, name: String = "") -> Self {
+        let pieces = text.replacingOccurrences(of: "，", with: ",")
+            .split(separator: ",", omittingEmptySubsequences: false)
+        guard pieces.count == 2,
+              let latitude = Double(String(pieces[0]).trimmed),
+              let longitude = Double(String(pieces[1]).trimmed) else { return .text }
+        let label = "\(latitude), \(longitude)"
+        let place = TravelPlace(name: name.trimmed.isEmpty ? "坐标地点" : name,
+                                address: label, latitude: latitude, longitude: longitude)
+        return place.coordinates == nil ? .outOfRange : .point(place)
+    }
+}
+
+struct PhotonPlaceResults: Decodable {
+    let features: [Feature]
+
+    var places: [TravelPlace] {
+        features.compactMap(\.place)
+    }
+
+    struct Feature: Decodable {
+        let geometry: Geometry?
+        let properties: Properties?
+
+        private enum CodingKeys: String, CodingKey { case geometry, properties }
+
+        init(from decoder: Decoder) throws {
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            geometry = try? data.decode(Geometry.self, forKey: .geometry)
+            properties = try? data.decode(Properties.self, forKey: .properties)
+        }
+
+        var place: TravelPlace? {
+            guard let geometry, geometry.type == "Point", geometry.coordinates.count == 2,
+                  let properties else { return nil }
+
+            let street = [properties.housenumber, properties.street].compactMap { $0?.trimmed }
+                .filter { !$0.isEmpty }.joined(separator: " ")
+            let variants = [properties.name, street, properties.district, properties.city, properties.locality,
+                            properties.county, properties.state, properties.country]
+            guard let name = variants.compactMap({ $0?.trimmed }).first(where: { !$0.isEmpty }) else { return nil }
+            var seen = Set([name.lowercased()])
+            let address = Array(variants.dropFirst()) + [properties.postcode]
+            let components = address.compactMap { $0?.trimmed }.filter {
+                !$0.isEmpty && seen.insert($0.lowercased()).inserted
+            }
+            let place = TravelPlace(name: name, address: components.joined(separator: ", "),
+                                    latitude: geometry.coordinates[1], longitude: geometry.coordinates[0],
+                                    source: .openStreetMap)
+            return place.coordinates == nil ? nil : place
+        }
+    }
+
+    struct Geometry: Decodable {
+        let type: String
+        let coordinates: [Double]
+    }
+
+    struct Properties: Decodable {
+        let name: String?
+        let housenumber: String?
+        let street: String?
+        let district: String?
+        let city: String?
+        let locality: String?
+        let county: String?
+        let state: String?
+        let country: String?
+        let postcode: String?
     }
 }
 

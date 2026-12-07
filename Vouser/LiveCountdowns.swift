@@ -47,7 +47,7 @@ final class LiveCountdowns {
     private func reconcile(_ trips: [Trip]) async {
         isEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
         let now = Date.now
-        let plans = trips.filter { !$0.isExample }.flatMap(\.stops).compactMap { stop -> CountdownPlan? in
+        let plans = trips.filter(\.schedulesAlerts).flatMap(\.stops).compactMap { stop -> CountdownPlan? in
             guard let launch = stop.liveActivationDate, let start = stop.start, start > now else { return nil }
             let state = TripCountdownAttributes.ContentState(
                 title: String(stop.title.prefix(80)),

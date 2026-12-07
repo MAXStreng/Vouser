@@ -53,9 +53,12 @@ struct Dashboard: View {
                         sectionHeader(current: current, today: today)
                         dayPicker(current: current, today: today)
                         ZStack(alignment: .top) {
-                            itinerary(for: current, nextID: next?.id)
+                            itinerary(for: current, nextID: next?.id, now: now)
                                 .id(current)
-                                .transition(.travelStep(direction: dayDirection, reduceMotion: reduceMotion, distance: 24))
+                                .transition(.asymmetric(
+                                    insertion: reduceMotion ? .opacity : .offset(x: dayDirection * 24).combined(with: .opacity),
+                                    removal: .identity
+                                ))
                         }
                         .clipped()
                     }
@@ -197,27 +200,32 @@ struct Dashboard: View {
         }
     }
 
-    @ViewBuilder private func itinerary(for day: TravelDay, nextID: UUID?) -> some View {
+    private func itinerary(for day: TravelDay, nextID: UUID?, now: Date) -> some View {
         let timed = trip.stops(on: day, timed: true)
         let unscheduled = trip.stops(on: day, timed: false)
-        if timed.isEmpty && unscheduled.isEmpty {
-            EmptyTravelState(icon: "calendar.badge.plus", title: "这一天还没有行程",
-                             message: "点按上方的加号，添加一个地点或预约。")
-        } else {
-            if !timed.isEmpty { stopGroup(timed, nextID: nextID) }
-            if !unscheduled.isEmpty {
-                Text("待安排")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.muted)
-                    .padding(.top, 5)
-                    .accessibilityAddTraits(.isHeader)
-                stopGroup(unscheduled, nextID: nil)
+        return VStack(alignment: .leading, spacing: 12) {
+            if timed.isEmpty && unscheduled.isEmpty {
+                EmptyTravelState(icon: "calendar.badge.plus", title: "这一天还没有行程",
+                                 message: "点按上方的加号，添加一个地点或预约。")
+            } else {
+                if !timed.isEmpty { stopGroup(timed, nextID: nextID, now: now) }
+                if !unscheduled.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("待安排")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.muted)
+                            .accessibilityAddTraits(.isHeader)
+                        stopGroup(unscheduled, nextID: nil, now: now)
+                    }
+                    .padding(.top, timed.isEmpty ? 0 : 5)
+                }
             }
         }
     }
 
-    private func stopGroup(_ stops: [Stop], nextID: UUID?) -> some View {
+    private func stopGroup(_ stops: [Stop], nextID: UUID?, now: Date) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(stops.enumerated()), id: \.element.id) { index, stop in
+                let hasPassed = stop.start.map { $0 < now } ?? false
                 Button {
                     openStop(stop.id)
                 } label: {
@@ -225,7 +233,20 @@ struct Dashboard: View {
                         Text(stop.start == nil ? "–" : stop.timeLabel)
                             .font(.system(.caption, design: .monospaced, weight: .semibold))
                             .foregroundStyle(stop.id == nextID ? Palette.accent : Palette.muted)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .overlay {
+                                if hasPassed {
+                                    Capsule()
+                                        .fill(Palette.muted)
+                                        .frame(height: 1.5)
+                                        .padding(.horizontal, -1.5)
+                                        .allowsHitTesting(false)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                             .frame(minWidth: 41, alignment: .leading)
+                            .accessibilityLabel(stop.timeLabel)
+                            .accessibilityValue(hasPassed ? "开始时间已过" : "")
                         KindIcon(kind: stop.kind, size: 34, icon: stop.displayIcon)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(stop.title).font(.subheadline.weight(.semibold))

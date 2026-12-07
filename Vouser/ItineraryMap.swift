@@ -91,6 +91,10 @@ struct ItineraryMap: View {
                 VStack(alignment: .leading, spacing: 16) {
                     heading
                     map
+                    if pins.contains(where: { $0.place.source == .openStreetMap })
+                        || (pins.isEmpty && trip.overview?.destination.source == .openStreetMap) {
+                        OpenStreetMapCredit()
+                    }
                     if let selectedPin { routePanel(selectedPin) }
                     stopsPanel
                 }
@@ -108,7 +112,7 @@ struct ItineraryMap: View {
         .onChange(of: mode) { _, _ in resetRoute() }
         .onDisappear { resetRoute() }
         .sheet(item: $choosingPlace) { stop in
-            PlaceSearchSheet(initialQuery: stop.mapQuery, context: trip.destination) { place in
+            PlaceSearchSheet(initialQuery: stop.mapQuery, initialName: stop.navigablePlace.name, context: trip.destination) { place in
                 guard var latest = store.trip(trip.id),
                       var item = latest.stops.first(where: { $0.id == stop.id }) else { return }
                 if var journey = item.journey {

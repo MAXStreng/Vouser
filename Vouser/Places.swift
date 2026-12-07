@@ -66,22 +66,102 @@ struct PlaceEditor: View {
                   systemImage: place.coordinates != nil ? "mappin.circle.fill" : "magnifyingglass")
         }
         .sheet(isPresented: $searching) {
-            PlaceSearchSheet(initialQuery: place.query, context: searchContext) { place = $0 }
+            PlaceSearchSheet(initialQuery: place.query, initialName: place.name, context: searchContext) { place = $0 }
         }
+        if place.source == .openStreetMap { OpenStreetMapCredit() }
     }
 
     private func clearCoordinates() {
         place.latitude = nil
         place.longitude = nil
         place.zoneID = nil
+        place.source = nil
+    }
+}
+
+private enum PlaceLookupProvider: String, CaseIterable, Identifiable {
+    case apple
+    case worldwide
+
+    var id: Self { self }
+    var label: String { self == .apple ? "Apple 地图" : "全球地点" }
+}
+
+struct OpenStreetMapCredit: View {
+    var body: some View {
+        if let attribution = URL(string: "https://www.openstreetmap.org/copyright") {
+            Link("© OpenStreetMap contributors", destination: attribution)
+                .font(.caption2)
+        }
+    }
+}
+
+private actor WorldwidePlaceSearch {
+    static let shared = WorldwidePlaceSearch()
+
+    private struct CachedSearch {
+        let date: Date
+        let places: [TravelPlace]
+    }
+
+    enum SearchError: Error {
+        case unavailable, rateLimited
+    }
+
+    private var nextRequest = Date.distantPast
+    private var cache: [URL: CachedSearch] = [:]
+    private let session: URLSession = {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.httpShouldSetCookies = false
+        return URLSession(configuration: settings)
+    }()
+
+    func find(_ keyword: String, region: String) async throws -> [TravelPlace] {
+        let configured = Bundle.main.object(forInfoDictionaryKey: "VouserPhotonSearchURL") as? String
+        let endpoint = configured.flatMap { URLComponents(string: $0) }
+            ?? URLComponents(string: "https://photon.komoot.io/api")
+        guard var url = endpoint, url.scheme == "https", url.host != nil else { throw SearchError.unavailable }
+        url.queryItems = [
+            URLQueryItem(name: "q", value: keyword),
+            URLQueryItem(name: "limit", value: "8")
+        ]
+        if !region.isEmpty { url.queryItems?.append(URLQueryItem(name: "countrycode", value: region)) }
+        guard let address = url.url else { throw SearchError.unavailable }
+
+        let now = Date.now
+        cache = cache.filter { now.timeIntervalSince($0.value.date) < 600 }
+        if let cached = cache[address] { return cached.places }
+        try Task.checkCancellation()
+        let reserved = max(now, nextRequest)
+        nextRequest = reserved.addingTimeInterval(1.1)
+        if reserved > now { try await Task.sleep(for: .seconds(reserved.timeIntervalSince(now))) }
+        try Task.checkCancellation()
+
+        var request = URLRequest(url: address, timeoutInterval: 12)
+        request.setValue("Vouser iOS (+https://github.com/MAXStreng/Vouser)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/geo+json, application/json", forHTTPHeaderField: "Accept")
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw SearchError.unavailable }
+        if http.statusCode == 429 { throw SearchError.rateLimited }
+        guard (200..<300).contains(http.statusCode) else { throw SearchError.unavailable }
+        let places = try JSONDecoder().decode(PhotonPlaceResults.self, from: data).places
+        if cache.count >= 32, let oldest = cache.min(by: { $0.value.date < $1.value.date })?.key {
+            cache.removeValue(forKey: oldest)
+        }
+        cache[address] = CachedSearch(date: .now, places: places)
+        return places
     }
 }
 
 struct PlaceSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("placeLookupProvider") private var provider = PlaceLookupProvider.apple
     let context: String
+    let initialName: String
     let selected: (TravelPlace) -> Void
     @State private var query: String
+    @State private var region = ""
     @State private var candidates: [TravelPlace] = []
     @State private var choice: TravelPlace?
     @State private var searching = false
@@ -89,8 +169,10 @@ struct PlaceSearchSheet: View {
     @State private var position: MapCameraPosition = .automatic
     @State private var searchTask: Task<Void, Never>?
 
-    init(initialQuery: String, context: String = "", selected: @escaping (TravelPlace) -> Void) {
+    init(initialQuery: String, initialName: String = "", context: String = "",
+         selected: @escaping (TravelPlace) -> Void) {
         _query = State(initialValue: initialQuery)
+        self.initialName = initialName
         self.context = context
         self.selected = selected
     }
@@ -99,23 +181,54 @@ struct PlaceSearchSheet: View {
         NavigationStack {
             List {
                 Section {
+                    Picker("搜索来源", selection: $provider) {
+                        ForEach(PlaceLookupProvider.allCases) { source in
+                            Text(source.label).tag(source)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    if provider == .worldwide {
+                        NavigationLink {
+                            PlaceRegionSelector(selection: $region)
+                        } label: {
+                            LabeledContent("国家或地区", value: PlaceRegionSelector.label(region))
+                        }
+                    }
                     HStack {
-                        TextField("地名、车站、机场或地址", text: $query)
+                        TextField("地点、地址或经纬度", text: $query)
                             .submitLabel(.search)
                             .onSubmit(search)
-                        Button("搜索", action: search).disabled(query.trimmed.isEmpty)
+                        Button("搜索", action: search).disabled(query.trimmed.isEmpty || searching)
                     }
-                    if searching { ProgressView("正在搜索 Apple 地图") }
+                    if searching { ProgressView("正在搜索\(provider.label)") }
                     if let error { Text(error).foregroundStyle(.secondary) }
+                } footer: {
+                    if provider == .worldwide {
+                        Text("全球搜索由 Photon 提供，可试当地语言或英文。也可输入「纬度, 经度」。")
+                        OpenStreetMapCredit()
+                    } else {
+                        Text("搜索海外地点时，可以切换到「全球地点」。")
+                    }
                 }
                 if let choice, let coordinate = choice.coordinate {
-                    Section("地图预览") {
+                    Section {
                         Map(position: $position) { Marker(choice.label, coordinate: coordinate) }
                             .frame(height: 145)
                             .clipShape(.rect(cornerRadius: 12))
+                        if choice.source == .openStreetMap {
+                            Text(choice.mapsDestination)
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
                         Button("使用 \(choice.label)", systemImage: "checkmark.circle.fill") {
                             selected(choice)
                             dismiss()
+                        }
+                    } header: {
+                        Text("地图预览")
+                    } footer: {
+                        if choice.source == .openStreetMap {
+                            Text("已找到坐标。保存后可在行程中核对当地时区。")
                         }
                     }
                 }
@@ -132,6 +245,7 @@ struct PlaceSearchSheet: View {
                                     }
                                 }
                             }
+                            .accessibilityAddTraits(choice == candidate ? .isSelected : [])
                         }
                     }
                 }
@@ -143,37 +257,70 @@ struct PlaceSearchSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }
-            .task {
-                if !query.trimmed.isEmpty { search() }
-            }
-            .onDisappear { searchTask?.cancel() }
         }
+        .task {
+            if provider == .apple && !query.trimmed.isEmpty { search() }
+        }
+        .onChange(of: provider) { _, _ in resetSearch() }
+        .onChange(of: region) { _, _ in resetSearch() }
+        .onChange(of: query) { _, _ in resetSearch() }
+        .onDisappear { searchTask?.cancel() }
+    }
+
+    private func resetSearch() {
+        searchTask?.cancel()
+        candidates = []
+        choice = nil
+        error = nil
+        searching = false
     }
 
     private func search() {
         let keyword = query.trimmed
         guard !keyword.isEmpty else { return }
-        searchTask?.cancel()
-        candidates = []
-        choice = nil
-        error = nil
+        resetSearch()
+        switch PlaceCoordinateInput.parse(keyword, name: initialName) {
+        case .point(let place):
+            show(place)
+            return
+        case .outOfRange:
+            error = "坐标请按「纬度, 经度」输入。纬度须在 −90 至 90，经度须在 −180 至 180。"
+            return
+        case .text:
+            break
+        }
+
+        let source = provider
+        let scope = region
         searching = true
         searchTask = Task {
-            let request = MKLocalSearch.Request()
-            request.naturalLanguageQuery = context.isEmpty || keyword.localizedCaseInsensitiveContains(context)
-                ? keyword : "\(keyword) \(context)"
             do {
-                let result = try await MKLocalSearch(request: request).start()
+                let results: [TravelPlace]
+                switch source {
+                case .apple:
+                    let request = MKLocalSearch.Request()
+                    request.naturalLanguageQuery = context.isEmpty || keyword.localizedCaseInsensitiveContains(context)
+                        ? keyword : "\(keyword) \(context)"
+                    let response = try await MKLocalSearch(request: request).start()
+                    results = response.mapItems.map(TravelPlace.init(mapItem:))
+                case .worldwide:
+                    results = try await WorldwidePlaceSearch.shared.find(keyword, region: scope)
+                }
                 guard !Task.isCancelled else { return }
                 var seen: Set<TravelPlace> = []
-                candidates = result.mapItems.map(TravelPlace.init(mapItem:)).filter {
-                    !$0.label.isEmpty && seen.insert($0).inserted
+                candidates = results.filter { !$0.label.isEmpty && $0.coordinate != nil && seen.insert($0).inserted }
+                if let first = candidates.first {
+                    show(first)
+                } else {
+                    error = source == .apple ? "Apple 地图没有找到地点。海外地点可以改用「全球地点」。"
+                                             : "没有找到地点。可试当地语言、英文，或直接输入经纬度。"
                 }
-                if let first = candidates.first { show(first) }
-                else { error = "没有找到地点。可以换个关键词，或保留手动填写的地址。" }
+            } catch WorldwidePlaceSearch.SearchError.rateLimited {
+                if !Task.isCancelled { error = "全球搜索请求较多，请稍候再试，或直接输入经纬度。" }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = "暂时无法搜索地图。请检查网络，或保留手动填写的地址。"
+                self.error = source == .apple ? "暂时无法搜索 Apple 地图。可切换到「全球地点」。"
+                                              : "暂时无法连接全球搜索。可稍后重试，或直接输入经纬度。"
             }
             if !Task.isCancelled { searching = false }
         }
@@ -184,6 +331,50 @@ struct PlaceSearchSheet: View {
         if let coordinate = place.coordinate {
             position = .region(MKCoordinateRegion(center: coordinate,
                                                   latitudinalMeters: 2_700, longitudinalMeters: 2_700))
+        }
+    }
+}
+
+private struct PlaceRegionSelector: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var selection: String
+    @State private var query = ""
+    private static let regionLocale = Locale(identifier: "zh_Hans")
+    private static let regions = Locale.Region.isoRegions.map(\.identifier).filter {
+        $0.utf8.count == 2 && $0.utf8.allSatisfy { (65...90).contains($0) }
+    }.sorted { label($0).localizedCompare(label($1)) == .orderedAscending }
+
+    static func label(_ code: String) -> String {
+        code.isEmpty ? "不限" : regionLocale.localizedString(forRegionCode: code) ?? code
+    }
+
+    var body: some View {
+        List {
+            if query.trimmed.isEmpty { row("") }
+            ForEach(Self.regions.filter { code in
+                let key = query.trimmed
+                return key.isEmpty || Self.label(code).localizedCaseInsensitiveContains(key)
+                    || code.localizedCaseInsensitiveContains(key)
+                    || (Locale(identifier: "en").localizedString(forRegionCode: code)?.localizedCaseInsensitiveContains(key) ?? false)
+            }, id: \.self) { code in
+                row(code)
+            }
+        }
+        .searchable(text: $query, prompt: "搜索国家、地区或代码")
+        .navigationTitle("国家或地区")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ code: String) -> some View {
+        Button {
+            selection = code
+            dismiss()
+        } label: {
+            HStack {
+                Text(Self.label(code)).foregroundStyle(.primary)
+                Spacer()
+                if selection == code { Image(systemName: "checkmark").foregroundStyle(Palette.accent) }
+            }
         }
     }
 }

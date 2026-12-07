@@ -47,7 +47,7 @@ final class TripStore {
             updated.append(trip)
         }
         guard persist(updated) else { return false }
-        syncNotifications(requestPermission: requestPermission && !trip.isExample)
+        syncNotifications(requestPermission: requestPermission && trip.schedulesAlerts)
         live.update(trips)
         return true
     }

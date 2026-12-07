@@ -217,8 +217,24 @@ struct Trip: Codable, Identifiable {
     var isExample = false
     var stops: [Stop] = []
     var checklist: [ChecklistItem] = []
+    var pinnedAt: Date?
+    var returnedAt: Date?
 
+    var isHistorical: Bool { returnedAt != nil }
+    var schedulesAlerts: Bool { !isExample && !isHistorical }
     var zone: TimeZone { zoneID.travelZone }
+
+    static func comesBeforeInList(_ first: Trip, _ second: Trip) -> Bool {
+        switch (first.pinnedAt, second.pinnedAt) {
+        case (let a?, let b?) where a != b: return a > b
+        case (_?, nil): return true
+        case (nil, _?): return false
+        default: break
+        }
+        if first.isExample != second.isExample { return !first.isExample }
+        if first.start != second.start { return first.start < second.start }
+        return first.id.uuidString < second.id.uuidString
+    }
 
     var days: [TravelDay] {
         var values: [TravelDay] = []
@@ -291,7 +307,7 @@ struct ReminderRequest: Equatable {
 
     static func upcoming(in trips: [Trip], after now: Date) -> [Self] {
         var result: [Self] = []
-        for trip in trips where !trip.isExample {
+        for trip in trips where trip.schedulesAlerts {
             for stop in trip.stops {
                 for reminder in stop.reminders {
                     guard let date = reminder.fireDate(for: stop), date > now else { continue }

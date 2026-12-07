@@ -23,8 +23,10 @@ struct StopDetail: View {
                         VStack(alignment: .leading, spacing: 20) {
                             header(stop)
                             location(stop)
-                            reminders(stop, example: trip.isExample)
-                            booking(stop)
+                            if !trip.isHistorical { reminders(stop, example: trip.isExample) }
+                            if !trip.isHistorical || !stop.bookingCode.trimmed.isEmpty || !stop.tickets.isEmpty {
+                                booking(stop, allowsEditing: !trip.isHistorical)
+                            }
                             if !stop.notes.trimmed.isEmpty {
                                 VStack(alignment: .leading, spacing: 9) {
                                     sectionTitle("备注", icon: "text.alignleft")
@@ -43,18 +45,20 @@ struct StopDetail: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Button("编辑行程", systemImage: "pencil") { edit() }
-                            let order = trip.stops(on: stop.day, timed: stop.start != nil)
-                            if let index = order.firstIndex(where: { $0.id == stop.id }) {
-                                Button("上移", systemImage: "arrow.up") { move(by: -1) }.disabled(index == 0)
-                                Button("下移", systemImage: "arrow.down") { move(by: 1) }
-                                    .disabled(index == order.count - 1)
+                    if !trip.isHistorical {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                Button("编辑行程", systemImage: "pencil") { edit() }
+                                let order = trip.stops(on: stop.day, timed: stop.start != nil)
+                                if let index = order.firstIndex(where: { $0.id == stop.id }) {
+                                    Button("上移", systemImage: "arrow.up") { move(by: -1) }.disabled(index == 0)
+                                    Button("下移", systemImage: "arrow.down") { move(by: 1) }
+                                        .disabled(index == order.count - 1)
+                                }
+                                Button("删除行程", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                            } label: {
+                                Label("行程选项", systemImage: "ellipsis").labelStyle(.iconOnly)
                             }
-                            Button("删除行程", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                        } label: {
-                            Label("行程选项", systemImage: "ellipsis").labelStyle(.iconOnly)
                         }
                     }
                 }
@@ -152,6 +156,9 @@ struct StopDetail: View {
                 if !journey.boarding.isEmpty { LabeledContent("登乘信息", value: journey.boarding) }
                 endpoint("出发地点", place: journey.origin)
                 endpoint("到达地点", place: journey.destination)
+                if journey.origin.source == .openStreetMap || journey.destination.source == .openStreetMap {
+                    OpenStreetMapCredit()
+                }
             }
             .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
         } else if let url = stop.navigationURL {
@@ -166,6 +173,7 @@ struct StopDetail: View {
                 Button("在 Apple 地图中导航", systemImage: "location.fill") { openURL(url) }
                     .buttonStyle(.glassProminent)
                     .padding(.top, 4)
+                if stop.navigablePlace.source == .openStreetMap { OpenStreetMapCredit() }
             }
             .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
         }
@@ -190,7 +198,7 @@ struct StopDetail: View {
         }
     }
 
-    private func booking(_ stop: Stop) -> some View {
+    private func booking(_ stop: Stop, allowsEditing: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("订单与票券", icon: "ticket")
             if !stop.bookingCode.trimmed.isEmpty {
@@ -223,7 +231,7 @@ struct StopDetail: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("离线打开票券")
             }
-            if stop.tickets.isEmpty {
+            if allowsEditing && stop.tickets.isEmpty {
                 Button("添加票券", systemImage: "photo.badge.plus") { edit() }
                     .buttonStyle(.glass)
             }
