@@ -411,7 +411,7 @@ private struct ItineraryTripMenu: View {
                                     Button { select(trip) } label: {
                                         HStack(spacing: 10) {
                                             Image(systemName: trip.id == current ? "checkmark.circle.fill" : "suitcase.rolling")
-                                                .foregroundStyle(trip.id == current ? Palette.accent : Palette.muted)
+                                                .foregroundStyle(trip.id == current ? Palette.success : Palette.muted)
                                                 .frame(width: 24)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(trip.title).font(.subheadline.weight(.semibold)).lineLimit(1)

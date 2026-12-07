@@ -6,6 +6,7 @@ import WidgetKit
 struct VouserCountdownWidget: Widget {
     private let accent = Color(red: 0.28, green: 0.31, blue: 0.75)
     private let islandAccent = Color(red: 0.79, green: 0.83, blue: 1)
+    private let islandSuccess = Color(red: 0.48, green: 0.91, blue: 0.65)
     private let ink = Color(red: 0.11, green: 0.13, blue: 0.23)
     private let background = Color(red: 0.96, green: 0.96, blue: 1)
 
@@ -58,7 +59,7 @@ struct VouserCountdownWidget: Widget {
             } minimal: {
                 Image(systemName: context.isStale ? "checkmark" : context.state.icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(islandAccent)
+                    .foregroundStyle(context.isStale ? islandSuccess : islandAccent)
                     .accessibilityLabel(statusText(context))
             }
             .widgetURL(context.attributes.detailURL)

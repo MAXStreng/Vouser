@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct TripsPage: View {
     let trips: [Trip]
@@ -487,8 +488,19 @@ struct ChecklistPage: View {
                         Button {
                             withAnimation(motion) { scope = choice }
                         } label: {
-                            if choice == scope { Label(choice.label, systemImage: "checkmark") }
-                            else { Text(choice.label) }
+                            if choice == scope {
+                                Label {
+                                    Text(choice.label)
+                                } icon: {
+                                    if let checkmark = UIImage(systemName: "checkmark") {
+                                        Image(uiImage: checkmark.withTintColor(UIColor(Palette.success),
+                                                                               renderingMode: .alwaysOriginal))
+                                            .renderingMode(.original)
+                                    }
+                                }
+                            } else {
+                                Text(choice.label)
+                            }
                         }
                     }
                 } label: {
@@ -549,7 +561,7 @@ struct ChecklistPage: View {
         HStack(spacing: 12) {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.success)
                 .symbolEffect(.bounce, value: reduceMotion ? 0 : finishedFeedback)
                 .accessibilityHidden(true)
             Text("这趟旅行的清单已全部完成。")
@@ -661,7 +673,7 @@ struct ChecklistPage: View {
         ZStack {
             if checked {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: size, weight: .semibold)).foregroundStyle(Palette.accent)
+                    .font(.system(size: size, weight: .semibold)).foregroundStyle(Palette.success)
                     .transition(.scale(scale: 0.72).combined(with: .opacity))
             } else {
                 Circle()

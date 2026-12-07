@@ -146,7 +146,7 @@ private struct ZonePicker: View {
                             Text(identifier).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if selection == identifier { Image(systemName: "checkmark").foregroundStyle(Palette.accent) }
+                        if selection == identifier { Image(systemName: "checkmark").foregroundStyle(Palette.success) }
                     }
                 }
             }

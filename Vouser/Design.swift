@@ -8,6 +8,8 @@ enum Palette {
     static let ink = Color(red: 0.095, green: 0.11, blue: 0.20)
     static let muted = Color(red: 0.33, green: 0.36, blue: 0.47)
     static let accent = Color(red: 0.25, green: 0.27, blue: 0.73)
+    static let success = Color(red: 0.12, green: 0.47, blue: 0.29)
+    static let successOnDark = Color(red: 0.48, green: 0.91, blue: 0.65)
     static let aqua = Color(red: 0.12, green: 0.40, blue: 0.68)
     static let amber = Color(red: 0.60, green: 0.31, blue: 0.10)
     static let violet = Color(red: 0.46, green: 0.26, blue: 0.68)
@@ -211,16 +213,24 @@ struct TripCover: View {
                     if let progress {
                         HStack(spacing: 9) {
                             Text("旅行进度").font(.caption.weight(.semibold))
-                            ProgressView(value: progress)
-                                .progressViewStyle(.linear)
-                                .tint(Palette.accent)
+                            GeometryReader { track in
+                                Capsule()
+                                    .fill(Palette.accent.opacity(0.16))
+                                    .overlay(alignment: .leading) {
+                                        Capsule()
+                                            .fill(.linearGradient(colors: [Palette.accent, Palette.aqua],
+                                                                  startPoint: .leading, endPoint: .trailing))
+                                            .frame(width: track.size.width * CGFloat(progress))
+                                    }
+                            }
+                            .frame(height: 8)
                             Text("\(Int(progress * 100))%")
                                 .font(.caption.monospacedDigit().weight(.semibold))
                         }
                         .foregroundStyle(Palette.ink)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
-                        .background(Palette.panel, in: Capsule())
+                        .glassEffect(.regular, in: .capsule)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("旅行进度")
                         .accessibilityValue("\(Int(progress * 100))%")
@@ -248,7 +258,12 @@ struct TripCover: View {
         HStack(spacing: 10) {
             Label("\(trip.stops.count) 项行程", systemImage: "calendar")
             if isCurrent {
-                Label("当前显示", systemImage: "checkmark.circle.fill")
+                Label {
+                    Text("当前显示")
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(hasPhoto ? Palette.successOnDark : Palette.success)
+                }
             } else if let returned = trip.returnedAt {
                 Label("\(returned.travelText("M月d日", in: trip.zone)) 归档", systemImage: "archivebox")
             } else if trip.pinnedAt != nil {

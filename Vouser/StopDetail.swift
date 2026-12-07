@@ -209,9 +209,16 @@ struct StopDetail: View {
                             .foregroundStyle(Palette.ink).textSelection(.enabled)
                     }
                     Spacer()
-                    Button(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "document.on.document") {
+                    Button {
                         UIPasteboard.general.string = stop.bookingCode
                         copied = true
+                    } label: {
+                        Label {
+                            Text(copied ? "已复制" : "复制")
+                        } icon: {
+                            Image(systemName: copied ? "checkmark" : "document.on.document")
+                                .foregroundStyle(copied ? Palette.success : Palette.accent)
+                        }
                     }
                     .buttonStyle(.glass)
                 }

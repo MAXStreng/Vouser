@@ -220,9 +220,15 @@ struct PlaceSearchSheet: View {
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                         }
-                        Button("使用 \(choice.label)", systemImage: "checkmark.circle.fill") {
+                        Button {
                             selected(choice)
                             dismiss()
+                        } label: {
+                            Label {
+                                Text("使用 \(choice.label)")
+                            } icon: {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
+                            }
                         }
                     } header: {
                         Text("地图预览")
@@ -373,7 +379,7 @@ private struct PlaceRegionSelector: View {
             HStack {
                 Text(Self.label(code)).foregroundStyle(.primary)
                 Spacer()
-                if selection == code { Image(systemName: "checkmark").foregroundStyle(Palette.accent) }
+                if selection == code { Image(systemName: "checkmark").foregroundStyle(Palette.success) }
             }
         }
     }
