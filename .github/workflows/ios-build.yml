@@ -37,6 +37,8 @@ jobs:
           package="$RUNNER_TEMP/vouser-ipa"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
           xcrun lipo "$app/Vouser" -verify_arch arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$app/Info.plist")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Info.plist")" = vouser
           extension="$app/PlugIns/VouserLive.appex"
           test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$extension/Info.plist")" = com.apple.widgetkit-extension
           xcrun lipo "$extension/VouserLive" -verify_arch arm64

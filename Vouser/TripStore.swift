@@ -164,7 +164,8 @@ final class TripStore {
                let trigger = request.trigger as? UNCalendarNotificationTrigger,
                let date = trigger.nextTriggerDate(),
                abs(date.timeIntervalSince(reminder.fireDate)) < 1,
-               request.content.title == reminder.title {
+               request.content.title == reminder.title,
+               request.content.subtitle == reminder.subtitle {
                 pending.insert(reminder.id)
                 continue
             }
@@ -181,6 +182,7 @@ final class TripStore {
 
             let content = UNMutableNotificationContent()
             content.title = reminder.title
+            content.subtitle = reminder.subtitle
             content.body = "打开 Vouser 查看行程详情。"
             content.sound = .default
             content.userInfo = ["stopID": reminder.stopID.uuidString]

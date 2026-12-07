@@ -44,6 +44,7 @@ struct ItineraryMap: View {
     @State private var routeTask: Task<Void, Never>?
     @State private var suggested: [UUID]?
     @State private var choosingPlace: Stop?
+    @State private var routeReminder: RouteReminderDraft?
 
     private var day: TravelDay {
         requestedDay.flatMap { trip.contains($0) ? $0 : nil } ?? trip.initialDay()
@@ -121,6 +122,26 @@ struct ItineraryMap: View {
                 if store.save(latest) { selection = "\(item.id)-stop" }
             }
         }
+        .sheet(item: $routeReminder) { plan in
+            RouteReminderSheet(plan: plan) { buffer in
+                guard var latest = store.trip(trip.id),
+                      var stop = latest.stops.first(where: { $0.id == plan.stopID }),
+                      let start = stop.start,
+                      start.addingTimeInterval(-Double(plan.travelMinutes + buffer) * 60) > .now else {
+                    return false
+                }
+                let label = "路线出发提醒"
+                let reminder = TripReminder(id: stop.reminders.first { $0.label == label && $0.kind == .before }?.id ?? UUID(),
+                                            label: label, minutesBefore: plan.travelMinutes + buffer)
+                if let index = stop.reminders.firstIndex(where: { $0.id == reminder.id }) {
+                    stop.reminders[index] = reminder
+                } else {
+                    stop.reminders.append(reminder)
+                }
+                latest.save(stop)
+                return store.save(latest, requestPermission: true)
+            }
+        }
         .confirmationDialog("调整待安排事项的顺序？", isPresented: Binding(
             get: { suggested != nil }, set: { if !$0 { suggested = nil } }
         ), titleVisibility: .visible) {
@@ -186,18 +207,27 @@ struct ItineraryMap: View {
             if !pin.place.address.isEmpty {
                 Text(pin.place.address).font(.caption).foregroundStyle(Palette.muted)
             }
+            Picker("路线方式", selection: $mode) {
+                ForEach(RouteMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
             if let previousPin {
                 Label("从 \(previousPin.place.label) 出发", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                     .font(.caption).foregroundStyle(Palette.muted)
-                Picker("路线方式", selection: $mode) {
-                    ForEach(RouteMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
                 if routing {
                     ProgressView("正在计算路线")
                 } else if let route {
-                    Text("\(max(1, Int((route.expectedTravelTime / 60).rounded()))) 分钟 · \(route.distance / 1000, specifier: "%.1f") 公里")
+                    let estimate = max(1, Int((route.expectedTravelTime / 60).rounded(.up)))
+                    Text("约 \(estimate) 分钟 · \(route.distance / 1000, specifier: "%.1f") 公里")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mint)
+                    if !trip.isExample, !pin.arrival,
+                       let stop = trip.stops.first(where: { $0.id == pin.stopID }),
+                       let start = stop.start, start > .now {
+                        Button("按路程设置出发提醒", systemImage: "bell.badge") {
+                            routeReminder = RouteReminderDraft(stopID: stop.id, title: stop.title,
+                                                               start: start, zone: stop.zone, travelMinutes: estimate)
+                        }.buttonStyle(.glass)
+                    }
                 } else {
                     Button("预览路线", systemImage: "map") { loadRoute(from: previousPin.place, to: pin.place) }
                         .buttonStyle(.glass)
@@ -315,3 +345,58 @@ struct ItineraryMap: View {
     }
 }
 
+
+private struct RouteReminderDraft: Identifiable {
+    var id: UUID { stopID }
+    let stopID: UUID
+    let title: String
+    let start: Date
+    let zone: TimeZone
+    let travelMinutes: Int
+}
+
+private struct RouteReminderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let plan: RouteReminderDraft
+    let save: (Int) -> Bool
+    @State private var buffer = 15
+    @State private var saveError = false
+
+    private var fireDate: Date { plan.start.addingTimeInterval(-Double(plan.travelMinutes + buffer) * 60) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("预计路程", value: "\(plan.travelMinutes) 分钟")
+                    LeadTimePicker(title: "额外预留", minutes: $buffer, presets: [0, 5, 10, 15, 20, 30, 45, 60],
+                                   isDuration: true)
+                    LabeledContent("出发提醒", value: fireDate.travelText("M月d日 HH:mm", in: plan.zone))
+                    if fireDate <= .now { Text("按此设定，预计出发时间已过。").foregroundStyle(Palette.amber) }
+                } header: {
+                    Text(plan.title)
+                } footer: {
+                    Text("提醒使用当前路线的预计耗时和预留时间。之后行程改期时，提醒会按相同提前量移动。")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background { TravelBackground() }
+            .navigationTitle("设置出发提醒")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        if save(buffer) { dismiss() }
+                        else { saveError = true }
+                    }
+                    .disabled(!(0...1440).contains(buffer) || plan.travelMinutes + buffer > 10080 || fireDate <= .now)
+                }
+            }
+            .alert("暂时无法保存提醒", isPresented: $saveError) {
+                Button("好", role: .cancel) {}
+            } message: { Text("请检查行程时间或重新计算路线。") }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

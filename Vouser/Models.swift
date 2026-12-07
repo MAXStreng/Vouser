@@ -283,6 +283,7 @@ struct ReminderRequest: Equatable {
     let id: String
     let stopID: UUID
     let title: String
+    let subtitle: String
     let fireDate: Date
 
     static func identifier(for reminder: UUID) -> String { "vouser.reminder.\(reminder.uuidString)" }
@@ -295,8 +296,8 @@ struct ReminderRequest: Equatable {
                     guard let date = reminder.fireDate(for: stop), date > now else { continue }
                     result.append(Self(
                         id: identifier(for: reminder.id), stopID: stop.id,
-                        title: reminder.label.trimmed.isEmpty ? "行程提醒" : reminder.label.trimmed,
-                        fireDate: date
+                        title: String((reminder.label.trimmed.isEmpty ? "行程提醒" : reminder.label.trimmed).prefix(60)),
+                        subtitle: String(stop.title.trimmed.prefix(60)), fireDate: date
                     ))
                 }
             }
