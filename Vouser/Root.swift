@@ -43,9 +43,7 @@ struct VouserRoot: View {
     @AppStorage("selectedTrip") private var selectedTrip = ""
     @State private var tab: VouserTab = .home
     @State private var sheet: VouserSheet?
-    @State private var tripOptions = false
     @State private var mapDay: TravelDay?
-    @State private var tripToDelete: Trip?
     @State private var tripMenuAnchor: CGRect?
     @State private var tripEntrance: UUID?
     @State private var notificationRoute = NotificationRoute.shared
@@ -79,7 +77,7 @@ struct VouserRoot: View {
                 ZStack {
                     TravelBackground()
                     if let trip = primaryTrip {
-                        Dashboard(trip: trip, addTrip: newTrip, showOptions: { tripOptions = true },
+                        Dashboard(trip: trip, addTrip: newTrip,
                                   showMap: { day in mapDay = day; tab = .map },
                                   addStop: { sheet = .stopEditor(trip.id, $0) },
                                   openStop: { sheet = .stopDetail(trip.id, $0) })
@@ -161,23 +159,6 @@ struct VouserRoot: View {
             case .stopDetail(let tripID, let stopID):
                 StopDetail(tripID: tripID, stopID: stopID)
             }
-        }
-        .confirmationDialog("旅行选项", isPresented: $tripOptions, titleVisibility: .visible) {
-            if let trip = primaryTrip {
-                Button("编辑旅行") { sheet = .tripEditor(trip.id) }
-                Button("删除旅行", role: .destructive) { tripToDelete = trip }
-            }
-            Button("查看全部旅行") { tab = .trips }
-            Button("取消", role: .cancel) {}
-        }
-        .alert("删除这趟旅行？", isPresented: Binding(
-            get: { tripToDelete != nil },
-            set: { if !$0 { tripToDelete = nil } }
-        ), presenting: tripToDelete) { trip in
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { _ = deleteTrip(trip) }
-        } message: { trip in
-            Text("「\(trip.title)」的行程、清单、票券和提醒都会从设备移除。")
         }
         .alert("本机存储", isPresented: Binding(
             get: { store.storageError != nil },

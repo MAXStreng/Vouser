@@ -676,6 +676,7 @@ struct LeadTimePicker: View {
     @Binding private var minutes: Int
     private let presets: [Int]
     private let isDuration: Bool
+    private let customTitle: String
     private let customMode: Binding<Bool>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var localCustom: Bool
@@ -684,11 +685,12 @@ struct LeadTimePicker: View {
     @FocusState private var editingMinutes: Bool
 
     init(title: String, minutes: Binding<Int>, presets: [Int] = LeadTimePicker.standardPresets,
-         isDuration: Bool = false, customMode: Binding<Bool>? = nil) {
+         isDuration: Bool = false, customTitle: String? = nil, customMode: Binding<Bool>? = nil) {
         self.title = title
         _minutes = minutes
         self.presets = presets
         self.isDuration = isDuration
+        self.customTitle = customTitle ?? (isDuration ? "自定义分钟数" : "自定义提前")
         self.customMode = customMode
         let value = minutes.wrappedValue
         _localCustom = State(initialValue: !presets.contains(value))
@@ -701,7 +703,7 @@ struct LeadTimePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Toggle(isDuration ? "自定义分钟数" : "自定义提前",
+            Toggle(customTitle,
                    isOn: Binding(get: { isCustom }, set: useCustom))
             if isCustom {
                 HStack {
@@ -711,7 +713,7 @@ struct LeadTimePicker: View {
                         .multilineTextAlignment(.trailing)
                         .keyboardType(.numberPad)
                         .focused($editingMinutes)
-                        .accessibilityLabel("自定义分钟数")
+                        .accessibilityLabel(customTitle)
                     Text("分钟").foregroundStyle(.secondary)
                 }
                 .transition(.opacity)

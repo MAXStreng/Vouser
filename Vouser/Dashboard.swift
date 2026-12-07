@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct Dashboard: View {
     @Environment(TripStore.self) private var store
@@ -6,11 +7,14 @@ struct Dashboard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let trip: Trip
     var addTrip: () -> Void
-    var showOptions: () -> Void
     var showMap: (TravelDay) -> Void
     var addStop: (TravelDay) -> Void
     var openStop: (UUID) -> Void
     @State private var selectedDay: TravelDay?
+    @State private var browsedStopID: UUID?
+    @State private var stationDirection: CGFloat = 1
+    @State private var stationWidth: CGFloat = 0
+    @State private var reorderingStop: Stop?
     @State private var dayDirection: CGFloat = 1
     @State private var dateScroll = ScrollPosition(idType: TravelDay.self)
     @State private var itineraryHeight: CGFloat = 0
@@ -23,6 +27,9 @@ struct Dashboard: View {
             let today = trip.today(at: now)
             let current = selectedDay.flatMap { trip.contains($0) ? $0 : nil } ?? trip.initialDay(at: now)
             let next = trip.nextStop(after: now)
+            let stations = trip.stops.filter { $0.start != nil }.sorted {
+                ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 21) {
                     HStack(spacing: 11) {
@@ -36,7 +43,7 @@ struct Dashboard: View {
                         GlassIconButton(icon: "plus", title: "新建旅行", action: addTrip)
                     }
 
-                    TripCover(trip: trip, menu: showOptions)
+                    TripCover(trip: trip, progress: trip.progress(at: now))
                     if let plan = trip.overview, !plan.origin.label.isEmpty, !plan.destination.label.isEmpty {
                         HStack(spacing: 8) {
                             Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
@@ -49,8 +56,8 @@ struct Dashboard: View {
                         .padding(.horizontal, 4)
                     }
 
-                    if let next {
-                        nextCard(next, now: now, today: today)
+                    if !stations.isEmpty {
+                        stationBrowser(stations, next: next, now: now, today: today)
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -89,12 +96,106 @@ struct Dashboard: View {
             }
             .scrollIndicators(.hidden)
         }
+        .confirmationDialog("调整行程位置", isPresented: Binding(
+            get: { reorderingStop != nil },
+            set: { if !$0 { reorderingStop = nil } }
+        ), presenting: reorderingStop) { stop in
+            let ordered = trip.stops(on: stop.day, timed: stop.start != nil)
+            if stop.id != ordered.first?.id {
+                Button("上移", systemImage: "arrow.up") { move(stop.id, by: -1) }
+            }
+            if stop.id != ordered.last?.id {
+                Button("下移", systemImage: "arrow.down") { move(stop.id, by: 1) }
+            }
+        }
     }
 
-    private func nextCard(_ stop: Stop, now: Date, today: TravelDay) -> some View {
+    private func stationBrowser(_ stops: [Stop], next: Stop?, now: Date, today: TravelDay) -> some View {
+        let anchor = next.flatMap { next in stops.firstIndex { $0.id == next.id } } ?? stops.count
+        let selected = stops.firstIndex { $0.id == browsedStopID } ?? min(anchor, stops.count - 1)
+        let stop = stops[selected]
+        let label = selected == anchor ? "下一站" : selected < anchor ? "上一站" : "后续行程"
+        let slide = AnyTransition.asymmetric(
+            insertion: .offset(x: stationDirection * stationWidth),
+            removal: .offset(x: -stationDirection * stationWidth)
+        )
+
+        return VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                nextCard(stop, label: label, now: now, today: today)
+                    .id(stop.id)
+                    .transition(reduceMotion ? .identity : slide)
+            }
+            if stops.count > 1 {
+                HStack(spacing: 0) {
+                    stationArrow("查看上一站", icon: "chevron.left", enabled: selected > 0) {
+                        browse(stops, from: selected, by: -1)
+                    }
+                    Text("\(selected + 1) / \(stops.count)")
+                        .font(.caption2.monospacedDigit()).foregroundStyle(Palette.muted)
+                        .accessibilityHidden(true)
+                    stationArrow("查看下一站", icon: "chevron.right", enabled: selected + 1 < stops.count) {
+                        browse(stops, from: selected, by: 1)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .background {
+            RoundedRectangle(cornerRadius: 23)
+                .fill(LinearGradient(colors: [Palette.ice.opacity(0.78), Palette.panel],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 23).strokeBorder(Palette.accent.opacity(0.22))
+                .allowsHitTesting(false)
+        }
+        .contentShape(.rect(cornerRadius: 23))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stationWidth = $0 }
+        .gesture(HorizontalCardPan(enabled: stops.count > 1) { pan in
+            guard pan.state == .ended else { return }
+            let travel = pan.translation(in: pan.view).x
+            guard abs(travel) > 32 else { return }
+            browse(stops, from: selected, by: travel < 0 ? 1 : -1)
+        })
+        .accessibilityElement(children: .contain)
+        .accessibilityValue("\(selected + 1) / \(stops.count)")
+        .accessibilityActions {
+            if selected > 0 {
+                Button("查看上一站") { browse(stops, from: selected, by: -1) }
+            }
+            if selected + 1 < stops.count {
+                Button("查看下一站") { browse(stops, from: selected, by: 1) }
+            }
+        }
+    }
+
+    private func stationArrow(_ title: String, icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, systemImage: icon, action: action)
+            .labelStyle(.iconOnly)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(enabled ? Palette.accent : Palette.muted.opacity(0.4))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+    }
+
+    private func browse(_ stops: [Stop], from index: Int, by step: Int) {
+        let destination = index + step
+        guard stops.indices.contains(destination) else { return }
+        stationDirection = CGFloat(step)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
+            browsedStopID = stops[destination].id
+        }
+    }
+
+    private func nextCard(_ stop: Stop, label: String, now: Date, today: TravelDay) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
-                Label("下一站", systemImage: "location.north.circle.fill")
+                Label(label, systemImage: "location.north.circle.fill")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Palette.accent)
                 Spacer()
@@ -147,15 +248,6 @@ struct Dashboard: View {
             }
         }
         .padding(15)
-        .background {
-            RoundedRectangle(cornerRadius: 23)
-                .fill(LinearGradient(colors: [Palette.ice.opacity(0.78), Palette.panel],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 23).strokeBorder(Palette.accent.opacity(0.22))
-                .allowsHitTesting(false)
-        }
     }
 
     private func sectionHeader(current: TravelDay, today: TravelDay) -> some View {
@@ -291,13 +383,18 @@ struct Dashboard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    Button("上移", systemImage: "arrow.up") { move(stop.id, by: -1) }.disabled(index == 0)
-                    Button("下移", systemImage: "arrow.down") { move(stop.id, by: 1) }
-                        .disabled(index == stops.count - 1)
+                .overlay(alignment: .bottom) {
+                    if index < stops.count - 1 {
+                        Divider().overlay(Palette.edge).padding(.leading, 53)
+                            .allowsHitTesting(false)
+                    }
                 }
-                if index < stops.count - 1 {
-                    Divider().overlay(Palette.edge).padding(.leading, 53)
+                .gesture(CardHold(enabled: stops.count > 1) { hold in
+                    if hold.state == .began { reorderingStop = stop }
+                })
+                .accessibilityActions {
+                    if index > 0 { Button("上移") { move(stop.id, by: -1) } }
+                    if index + 1 < stops.count { Button("下移") { move(stop.id, by: 1) } }
                 }
             }
         }
@@ -307,7 +404,7 @@ struct Dashboard: View {
     private func move(_ id: UUID, by step: Int) {
         guard var latest = store.trip(trip.id) else { return }
         latest.moveStop(id, by: step)
-        store.save(latest)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.38)) { store.save(latest) }
     }
 }
 

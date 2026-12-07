@@ -156,7 +156,7 @@ struct EmptyTravelState: View {
 
 struct TripCover: View {
     let trip: Trip
-    var menu: (() -> Void)?
+    var progress: Double?
     var showDates = true
     var height: CGFloat = 226
     var showsTripInfo = false
@@ -207,18 +207,32 @@ struct TripCover: View {
                 .padding(20)
             }
             .overlay(alignment: .topLeading) {
-                if trip.isExample {
-                    Label("示例旅行", systemImage: "sparkle")
-                        .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
-                        .padding(.horizontal, 11).padding(.vertical, 7)
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(14)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let progress {
+                        HStack(spacing: 9) {
+                            Text("旅行进度").font(.caption.weight(.semibold))
+                            ProgressView(value: progress)
+                                .progressViewStyle(.linear)
+                                .tint(Palette.accent)
+                            Text("\(Int(progress * 100))%")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                        }
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(Palette.panel, in: Capsule())
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("旅行进度")
+                        .accessibilityValue("\(Int(progress * 100))%")
+                    }
+                    if trip.isExample {
+                        Label("示例旅行", systemImage: "sparkle")
+                            .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
+                            .padding(.horizontal, 11).padding(.vertical, 7)
+                            .glassEffect(.regular, in: .capsule)
+                    }
                 }
-            }
-            .overlay(alignment: .topTrailing) {
-                if let menu {
-                    GlassIconButton(icon: "ellipsis", title: "旅行选项", action: menu).padding(13)
-                }
+                .padding(14)
             }
         }
         .frame(height: height)
@@ -429,3 +443,60 @@ extension AnyTransition {
     }
 }
 
+
+// UIKit rejects vertical movement before this gesture begins, leaving the enclosing scroll view in control.
+struct HorizontalCardPan: UIGestureRecognizerRepresentable {
+    var enabled = true
+    var action: (UIPanGestureRecognizer) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Delegate { Delegate() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        pan.isEnabled = enabled
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        if recognizer.isEnabled != enabled { recognizer.isEnabled = enabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        action(recognizer)
+    }
+
+    final class Delegate: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y) * 1.2
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView else { return false }
+            return other === scroll.panGestureRecognizer
+        }
+    }
+}
+
+struct CardHold: UIGestureRecognizerRepresentable {
+    var enabled = true
+    var action: (UILongPressGestureRecognizer) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let hold = UILongPressGestureRecognizer()
+        hold.isEnabled = enabled
+        return hold
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        if recognizer.isEnabled != enabled { recognizer.isEnabled = enabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        action(recognizer)
+    }
+}

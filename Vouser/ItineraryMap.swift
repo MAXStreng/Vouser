@@ -374,7 +374,7 @@ private struct RouteReminderSheet: View {
                 Section {
                     LabeledContent("预计路程", value: "\(plan.travelMinutes) 分钟")
                     LeadTimePicker(title: "额外预留", minutes: $buffer, presets: [0, 5, 10, 15, 20, 30, 45, 60],
-                                   isDuration: true)
+                                   isDuration: true, customTitle: "自定义提前通知时间")
                     LabeledContent("出发提醒", value: fireDate.travelText("M月d日 HH:mm", in: plan.zone))
                     if fireDate <= .now { Text("按此设定，预计出发时间已过。").foregroundStyle(Palette.amber) }
                 } header: {

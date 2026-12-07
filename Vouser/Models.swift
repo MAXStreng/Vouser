@@ -350,6 +350,15 @@ struct Trip: Codable, Identifiable {
         start == end ? start.display("M月d日") : "\(start.display("M月d日")) – \(end.display("M月d日"))"
     }
 
+    func progress(at now: Date) -> Double {
+        let calendar = TravelDay.calendar(zone)
+        let departure = calendar.startOfDay(for: start.date(in: zone))
+        let finish = calendar.startOfDay(for: end.adding(1).date(in: zone))
+        let duration = finish.timeIntervalSince(departure)
+        guard duration > 0 else { return now < departure ? 0 : 1 }
+        return min(1, max(0, now.timeIntervalSince(departure) / duration))
+    }
+
     func contains(_ day: TravelDay) -> Bool { day >= start && day <= end }
 
     func today(at now: Date = .now) -> TravelDay { TravelDay(now, in: zone) }

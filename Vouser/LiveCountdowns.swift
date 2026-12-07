@@ -6,47 +6,67 @@ import Observation
 @Observable
 final class LiveCountdowns {
     private(set) var isEnabled = true
-    private(set) var activeStopIDs: Set<UUID> = []
+    private(set) var runningStopIDs: Set<UUID> = []
+    private(set) var scheduledStopIDs: Set<UUID> = []
     private(set) var failedStopIDs: Set<UUID> = []
+    private(set) var queuedStopIDs: Set<UUID> = []
+
+    private typealias Countdown = Activity<TripCountdownAttributes>
 
     @ObservationIgnored private var frontmost = false
-    @ObservationIgnored private var requestedTrips: [Trip]?
+    @ObservationIgnored private var latestTrips: [Trip] = []
+    @ObservationIgnored private var needsSync = false
     @ObservationIgnored private var sync: Task<Void, Never>?
-    @ObservationIgnored private let key = "VouserLiveCountdownRegistrations"
+    @ObservationIgnored private var wakeUp: Task<Void, Never>?
+    @ObservationIgnored private var preferredStopID: UUID?
+    @ObservationIgnored private var retryStopID: UUID?
+    @ObservationIgnored private var tracked: [String: Countdown] = [:]
+    @ObservationIgnored private var observers: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var dismissed: [UUID: Date] = [:]
 
     func update(_ trips: [Trip], frontmost: Bool? = nil) {
+        latestTrips = trips
         if let frontmost { self.frontmost = frontmost }
-        guard self.frontmost else { return }
-        requestedTrips = trips
+        guard self.frontmost else {
+            wakeUp?.cancel()
+            wakeUp = nil
+            return
+        }
+        needsSync = true
         guard sync == nil else { return }
         sync = Task {
-            while let data = requestedTrips, self.frontmost {
-                requestedTrips = nil
-                await reconcile(data)
+            while needsSync && self.frontmost {
+                needsSync = false
+                await reconcile(latestTrips)
             }
             sync = nil
         }
     }
 
     func retry(_ stop: Stop, in trips: [Trip]) {
-        var records = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
-        records.removeValue(forKey: stop.id.uuidString)
-        UserDefaults.standard.set(records, forKey: key)
+        preferredStopID = stop.id
+        retryStopID = stop.id
+        dismissed.removeValue(forKey: stop.id)
         update(trips)
     }
 
-    func status(for stop: Stop, at now: Date = .now) -> String {
+    func status(for stop: Stop, at now: Date) -> String {
         guard isEnabled else { return "系统已关闭实时活动" }
         guard let launch = stop.liveActivationDate, let start = stop.start else { return "需要开始时间" }
         if start <= now { return "已到开始时间" }
-        if activeStopIDs.contains(stop.id) { return launch > now ? "已预约" : "倒计时已在运行" }
-        if failedStopIDs.contains(stop.id) { return "未开启，可重试" }
-        return "等待安排"
+        if runningStopIDs.contains(stop.id) { return "倒计时已在运行" }
+        if scheduledStopIDs.contains(stop.id) { return launch > now ? "已预约" : "等待系统启动" }
+        if failedStopIDs.contains(stop.id) { return "开启失败，可重试" }
+        if queuedStopIDs.contains(stop.id) { return "排队等候" }
+        return "尚未开启"
     }
 
     private func reconcile(_ trips: [Trip]) async {
+        wakeUp?.cancel()
         isEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
         let now = Date.now
+        let retry = retryStopID
+        retryStopID = nil
         let plans = trips.filter(\.schedulesAlerts).flatMap(\.stops).compactMap { stop -> CountdownPlan? in
             guard let launch = stop.liveActivationDate, let start = stop.start, start > now else { return nil }
             let state = TripCountdownAttributes.ContentState(
@@ -56,60 +76,124 @@ final class LiveCountdowns {
                 timeLabel: start.travelText("HH:mm", in: stop.zone), isTransport: stop.isTransport
             )
             return CountdownPlan(id: stop.id, state: state)
-        }.sorted { lhs, rhs in
-            lhs.state.windowStart == rhs.state.windowStart ? lhs.id.uuidString < rhs.id.uuidString
-                : lhs.state.windowStart < rhs.state.windowStart
         }
-        let chosen = Dictionary(uniqueKeysWithValues: plans.prefix(4).map { ($0.id, $0) })
-        var records = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
-        let knownStopIDs = Set(plans.map { $0.id.uuidString })
-        records = records.filter { knownStopIDs.contains($0.key) }
+        dismissed = dismissed.filter { id, date in plans.contains { $0.id == id && $0.state.eventTime == date } }
+        let available = plans.filter { dismissed[$0.id] == nil }.sorted { lhs, rhs in
+            if lhs.id == preferredStopID { return rhs.id != preferredStopID }
+            if rhs.id == preferredStopID { return false }
+            let left = lhs.state.windowStart <= now ? now : lhs.state.windowStart
+            let right = rhs.state.windowStart <= now ? now : rhs.state.windowStart
+            if left != right { return left < right }
+            if lhs.state.eventTime != rhs.state.eventTime { return lhs.state.eventTime < rhs.state.eventTime }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+        let selected = Array(available.prefix(4))
+        let chosen = Dictionary(uniqueKeysWithValues: selected.map { ($0.id, $0) })
+        queuedStopIDs = Set(available.dropFirst(selected.count).map(\.id))
+        let activities = tracked.merging(Dictionary(uniqueKeysWithValues: Countdown.activities.map { ($0.id, $0) })) {
+            _, systemActivity in systemActivity
+        }
         var managed: Set<UUID> = []
 
-        for activity in Activity<TripCountdownAttributes>.activities {
+        for activity in activities.values {
             let id = activity.attributes.stopID
-            guard isEnabled, let wanted = chosen[id] else {
-                await activity.end(nil, dismissalPolicy: .immediate)
-                records.removeValue(forKey: id.uuidString)
+            let previous = activity.content.state
+            let state = activity.activityState
+            if state == .dismissed || state == .ended {
+                forget(activity)
+                if id != retry { dismissed[id] = previous.eventTime }
                 continue
             }
-
-            let previous = activity.content.state
-            if previous.windowStart == wanted.state.windowStart && previous.eventTime == wanted.state.eventTime {
-                if previous != wanted.state { await activity.update(wanted.content) }
-                managed.insert(id)
-                records[id.uuidString] = wanted.signature
-            } else {
+            guard isEnabled, let wanted = chosen[id], id != retry, !managed.contains(id),
+                  previous.windowStart == wanted.state.windowStart, previous.eventTime == wanted.state.eventTime,
+                  state != .pending || previous.windowStart.addingTimeInterval(5) > now else {
+                forget(activity)
                 await activity.end(nil, dismissalPolicy: .immediate)
-                records.removeValue(forKey: id.uuidString)
+                continue
             }
+            if previous != wanted.state { await activity.update(wanted.content) }
+            managed.insert(id)
+            observe(activity)
         }
 
-        failedStopIDs = []
+        var failures: Set<UUID> = []
         if isEnabled && frontmost {
-            for plan in plans.prefix(4) where !managed.contains(plan.id) && records[plan.id.uuidString] != plan.signature {
+            for plan in selected where !managed.contains(plan.id) && dismissed[plan.id] == nil {
                 guard plan.state.eventTime > .now else { continue }
                 do {
                     let attributes = TripCountdownAttributes(stopID: plan.id)
-                    if plan.state.windowStart > Date.now.addingTimeInterval(1) {
-                        _ = try Activity.request(attributes: attributes, content: plan.content, pushType: nil,
-                                                 style: .standard, alertConfiguration: AlertConfiguration(
-                                                    title: "Vouser 行程提醒",
-                                                    body: "下一项安排即将开始。",
-                                                    sound: .default
-                                                 ), start: plan.state.windowStart)
+                    let activity: Countdown
+                    if plan.state.windowStart > .now {
+                        do {
+                            activity = try Countdown.request(
+                                attributes: attributes, content: plan.content, pushType: nil, style: .standard,
+                                alertConfiguration: AlertConfiguration(
+                                    title: "Vouser 行程提醒", body: "下一项安排即将开始。", sound: .default
+                                ),
+                                start: plan.state.windowStart
+                            )
+                        } catch {
+                            // The start time can pass between checking the clock and making the request.
+                            guard plan.state.windowStart <= .now, plan.state.eventTime > .now else { throw error }
+                            activity = try Countdown.request(attributes: attributes, content: plan.content, pushType: nil)
+                        }
                     } else {
-                        _ = try Activity.request(attributes: attributes, content: plan.content, pushType: nil)
+                        activity = try Countdown.request(attributes: attributes, content: plan.content, pushType: nil)
                     }
-                    managed.insert(plan.id)
-                    records[plan.id.uuidString] = plan.signature
+                    observe(activity)
                 } catch {
-                    failedStopIDs.insert(plan.id)
+                    failures.insert(plan.id)
                 }
             }
         }
-        UserDefaults.standard.set(records, forKey: key)
-        activeStopIDs = managed
+        failedStopIDs = failures
+        refreshStates()
+        guard isEnabled && frontmost else { return }
+        let currentTime = Date.now
+        let boundary = selected.flatMap { plan in
+            [plan.state.windowStart.addingTimeInterval(5), plan.state.eventTime]
+        }.filter { $0 > currentTime }.min()
+        if let boundary {
+            wakeUp = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(boundary.timeIntervalSince(currentTime))) }
+                catch { return }
+                guard let self else { return }
+                update(latestTrips)
+            }
+        }
+    }
+
+    private func observe(_ activity: Countdown) {
+        tracked[activity.id] = activity
+        guard observers[activity.id] == nil else { return }
+        observers[activity.id] = Task { [weak self] in
+            for await state in activity.activityStateUpdates {
+                guard let self, !Task.isCancelled else { return }
+                if state == .dismissed || state == .ended {
+                    let id = activity.attributes.stopID
+                    if self.retryStopID != id {
+                        self.dismissed[id] = activity.content.state.eventTime
+                    }
+                    self.forget(activity)
+                    self.refreshStates()
+                    self.update(self.latestTrips)
+                    return
+                }
+                self.refreshStates()
+            }
+        }
+    }
+
+    private func forget(_ activity: Countdown) {
+        observers.removeValue(forKey: activity.id)?.cancel()
+        tracked.removeValue(forKey: activity.id)
+    }
+
+    private func refreshStates() {
+        scheduledStopIDs = Set(tracked.values.filter { $0.activityState == .pending }.map(\.attributes.stopID))
+        runningStopIDs = Set(tracked.values.filter {
+            $0.activityState == .active || $0.activityState == .stale
+        }.map(\.attributes.stopID))
     }
 
     private struct CountdownPlan {
@@ -119,10 +203,5 @@ final class LiveCountdowns {
         var content: ActivityContent<TripCountdownAttributes.ContentState> {
             ActivityContent(state: state, staleDate: state.eventTime, relevanceScore: state.isTransport ? 85 : 70)
         }
-
-        var signature: String {
-            "\(state.windowStart.timeIntervalSince1970)|\(state.eventTime.timeIntervalSince1970)"
-        }
     }
 }
-

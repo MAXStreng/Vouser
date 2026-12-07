@@ -2,7 +2,7 @@ name: Build Vouser for iOS
 
 on:
   push:
-    branches: [main, 'build/vouser-1.4']
+    branches: [main, 'build/vouser-1.5']
   workflow_dispatch:
 
 permissions:
@@ -50,43 +50,15 @@ jobs:
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Vouser.app"
           cd "$package"
-          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-Unsigned.ipa"
-          unzip -tq "$RUNNER_TEMP/Vouser-Unsigned.ipa"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-1.5-Unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Vouser-1.5-Unsigned.ipa"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/Vouser-Unsigned.ipa
+          path: ${{ runner.temp }}/Vouser-1.5-Unsigned.ipa
           archive: false
           if-no-files-found: error
-
-      - name: Build iOS simulator app
-        run: |
-          set -o pipefail
-          xcodebuild -project Vouser.xcodeproj -scheme Vouser -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/vouser-build" \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/vouser-xcodebuild.log"
-
-      - name: Package simulator app
-        run: |
-          ditto -c -k --keepParent \
-            "$RUNNER_TEMP/vouser-build/Build/Products/Debug-iphonesimulator/Vouser.app" \
-            "$RUNNER_TEMP/Vouser-Simulator.zip"
-
-      - name: Upload simulator app
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ runner.temp }}/Vouser-Simulator.zip
-          archive: false
-          if-no-files-found: error
-
-      - name: Upload Xcode log on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: vouser-xcodebuild-log
-          path: ${{ runner.temp }}/vouser-xcodebuild.log
-          if-no-files-found: ignore
 
       - name: Upload device build log on failure
         if: failure()

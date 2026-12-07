@@ -262,7 +262,10 @@ struct StopDetail: View {
                 HStack {
                     Label("实时活动", systemImage: "timer").font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text(store.live.status(for: stop)).font(.caption).foregroundStyle(Palette.accent)
+                    TimelineView(.periodic(from: .now, by: 1)) { clock in
+                        Text(store.live.status(for: stop, at: clock.date))
+                            .font(.caption).foregroundStyle(Palette.accent)
+                    }
                 }
                 Text("开始前 \(lead) 分钟 · \(activation.travelText("M月d日 HH:mm", in: stop.zone))")
                     .font(.caption).foregroundStyle(Palette.muted)
@@ -270,10 +273,16 @@ struct StopDetail: View {
                     Button("打开 App 设置", systemImage: "gear") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }.buttonStyle(.glass)
-                } else if !store.live.activeStopIDs.contains(stop.id), (stop.start ?? .distantPast) > .now {
-                    Button("重新开启实时活动", systemImage: "arrow.clockwise") {
-                        store.live.retry(stop, in: store.trips)
-                    }.buttonStyle(.glass)
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { clock in
+                        if !store.live.runningStopIDs.contains(stop.id),
+                           (!store.live.scheduledStopIDs.contains(stop.id) || activation <= clock.date),
+                           (stop.start ?? .distantPast) > clock.date {
+                            Button("重新开启实时活动", systemImage: "arrow.clockwise") {
+                                store.live.retry(stop, in: store.trips)
+                            }.buttonStyle(.glass)
+                        }
+                    }
                 }
             }
             Button(stop.reminders.isEmpty ? "添加提醒" : "编辑提醒", systemImage: "bell.badge") {
