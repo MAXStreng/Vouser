@@ -121,6 +121,7 @@ struct EmptyTravelState: View {
 struct TripCover: View {
     let trip: Trip
     var menu: (() -> Void)?
+    var showDates = true
 
     var body: some View {
         GeometryReader { proxy in
@@ -143,8 +144,10 @@ struct TripCover: View {
                         .foregroundStyle(.white)
                         .lineLimit(2).minimumScaleFactor(0.72)
                         .accessibilityAddTraits(.isHeader)
-                    Text(trip.dateRange).font(.footnote.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.82))
+                    if showDates {
+                        Text(trip.dateRange).font(.footnote.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.82))
+                    }
                 }
                 .padding(20)
             }

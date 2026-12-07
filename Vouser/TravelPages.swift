@@ -215,6 +215,8 @@ private struct ChecklistEntry: View {
                     ForEach(ChecklistGroup.allCases) { Text($0.label).tag($0) }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { TravelBackground() }
             .navigationTitle(isNew ? "添加清单项目" : "编辑清单项目")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

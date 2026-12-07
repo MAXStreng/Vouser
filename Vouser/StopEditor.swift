@@ -29,13 +29,13 @@ struct StopEditor: View {
         var allowSave = false
     }
 
-    init(trip: Trip, day: TravelDay, existing: Stop? = nil, remindersFirst: Bool = false,
-         onSave: ((Stop) -> Bool)? = nil) {
+    init(trip: Trip, day: TravelDay, existing: Stop? = nil, seed: Stop? = nil,
+         remindersFirst: Bool = false, onSave: ((Stop) -> Bool)? = nil) {
         self.trip = trip
         self.existing = existing
         self.onSave = onSave
         self.remindersFirst = remindersFirst
-        let stop = existing ?? Stop(day: day, zoneID: trip.zoneID)
+        let stop = existing ?? seed ?? Stop(day: day, zoneID: trip.zoneID)
         let start = stop.start ?? Self.suggestedStart(trip: trip, day: day, zone: stop.zone)
         _draft = State(initialValue: stop)
         _place = State(initialValue: stop.mappedPlace ?? TravelPlace(name: stop.place, address: stop.address))
@@ -73,6 +73,8 @@ struct StopEditor: View {
                 if !remindersFirst { reminderSection }
                 bookingSection
             }
+            .scrollContentBackground(.hidden)
+            .background { TravelBackground() }
             .navigationTitle(existing == nil ? "添加行程" : "编辑行程")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -161,7 +163,7 @@ struct StopEditor: View {
                     }
                 } else {
                     Toggle("设置预计时长", isOn: $useDuration)
-                    if useDuration { LeadTimePicker(title: "预计时长", minutes: $duration, presets: [15, 30, 60, 90, 120, 180, 240]) }
+                    if useDuration { LeadTimePicker(title: "预计时长", minutes: $duration, presets: [15, 30, 60, 90, 120, 180, 240], isDuration: true) }
                 }
             } else {
                 DatePicker("行程日期", selection: unscheduledDay,
@@ -318,9 +320,16 @@ struct StopEditor: View {
 
     private static func suggestedStart(trip: Trip, day: TravelDay, zone: TimeZone) -> Date {
         let morning = day.at(hour: 9, in: zone)
-        let latest = trip.stops(on: day, timed: true).compactMap(\.start).max()
-        let candidate = (latest ?? morning.addingTimeInterval(-3600)).addingTimeInterval(3600)
-        return TravelDay(candidate, in: zone) == day ? candidate : day.at(hour: 18, in: zone)
+        let nextSlots = trip.stops(on: day, timed: true).compactMap { stop in
+            stop.scheduledEnd?.addingTimeInterval(15 * 60) ?? stop.start?.addingTimeInterval(60 * 60)
+        }
+        var candidate = max(morning, nextSlots.max() ?? morning)
+        let now = Date.now
+        if TravelDay(now, in: zone) == day && candidate <= now {
+            let halfHour = floor(now.timeIntervalSince1970 / 1_800) + 1
+            candidate = Date(timeIntervalSince1970: halfHour * 1_800)
+        }
+        return min(candidate, day.at(hour: 23, minute: 55, in: zone))
     }
 
     private func preparedStop() -> Stop {

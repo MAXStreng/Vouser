@@ -16,6 +16,7 @@ struct TripWizard: View {
         let id = UUID()
         let day: TravelDay
         let stop: Stop?
+        var seed: Stop? = nil
     }
 
     private enum Step: Int, CaseIterable {
@@ -108,7 +109,7 @@ struct TripWizard: View {
                 Text(warning ?? "")
             }
             .sheet(item: $editing) { event in
-                StopEditor(trip: draft.finishedTrip(), day: event.day, existing: event.stop) { stop in
+                StopEditor(trip: draft.finishedTrip(), day: event.day, existing: event.stop, seed: event.seed) { stop in
                     draft.trip.save(stop)
                     return store.saveWizardDraft(draft)
                 }
@@ -256,13 +257,13 @@ struct TripWizard: View {
                 if draft.planTransportTime {
                     Section("出发提醒") {
                         Toggle("发送出发通知", isOn: $draft.transportReminderOn)
-                        if draft.transportReminderOn || draft.enableLive {
-                            LeadTimePicker(title: "出发前", minutes: $draft.transportReminderMinutes)
+                        if draft.transportReminderOn {
+                            LeadTimePicker(title: "通知提前", minutes: $draft.transportReminderMinutes)
                         }
                         Toggle("用实时活动显示倒计时", isOn: $draft.enableLive)
-                        if draft.enableLive && draft.transportReminderMinutes > 180 {
-                            Text("实时活动会在出发前 180 分钟开始。")
-                                .font(.caption).foregroundStyle(.secondary)
+                        if draft.enableLive {
+                            LeadTimePicker(title: "倒计时提前", minutes: $draft.transportLiveMinutes,
+                                           presets: [5, 15, 30, 45, 60, 90, 120, 180])
                         }
                     }
                 }
@@ -302,6 +303,10 @@ struct TripWizard: View {
                 }
                 Button("添加当天安排", systemImage: "plus.circle.fill") {
                     editing = EventSheet(day: day, stop: nil)
+                }
+                if day == draft.trip.end, let outgoing = draft.transportStop?.journey,
+                   !items.contains(where: { $0.journey?.destination.label == outgoing.origin.label }) {
+                    Button("添加返程", systemImage: "arrow.turn.up.left") { addReturn(outgoing, on: day) }
                 }
                 if items.isEmpty, draft.transportStop?.day != day {
                     Text("可以跳过，创建后再补行程。").font(.caption).foregroundStyle(.secondary)
@@ -357,6 +362,16 @@ struct TripWizard: View {
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: .bottom)
         }
+    }
+
+    private func addReturn(_ outgoing: JourneySegment, on day: TravelDay) {
+        var stop = Stop(day: day, zoneID: draft.destinationZone.identifier)
+        stop.kind = outgoing.mode.stopKind
+        stop.title = "返程"
+        stop.start = day.at(hour: 17, in: draft.destinationZone)
+        stop.arrivalZoneID = draft.originZone.identifier
+        stop.journey = JourneySegment(mode: outgoing.mode, origin: outgoing.destination, destination: outgoing.origin)
+        editing = EventSheet(day: day, stop: nil, seed: stop)
     }
 
     private func summaryRow(_ stop: Stop) -> some View {
@@ -446,10 +461,13 @@ struct TripWizard: View {
             warning = "当地到达日期晚于旅行结束日，请延长旅行日期或核对到达时间。"
         case .dates where draft.trip.stops.contains(where: { !draft.trip.contains($0.day) }):
             warning = "新日期范围外还有安排。请先恢复原日期并移动这些事项。"
-        case .dates where (draft.transportReminderOn || draft.enableLive)
+        case .dates where draft.transportReminderOn
             && draft.selectedMode != nil && draft.planTransportTime
             && !(1...10080).contains(draft.transportReminderMinutes):
             warning = "请输入 1 至 10080 分钟的提前提醒时间。"
+        case .dates where draft.enableLive && draft.selectedMode != nil && draft.planTransportTime
+            && !(1...180).contains(draft.transportLiveMinutes):
+            warning = "实时活动请设置为开始前 1 至 180 分钟。"
         default:
             return true
         }
@@ -486,14 +504,16 @@ struct LeadTimePicker: View {
     var title: String
     @Binding var minutes: Int
     var presets = [5, 15, 30, 45, 60, 90, 120, 180, 1440]
+    var isDuration = false
 
     var body: some View {
         Menu {
             ForEach(presets, id: \.self) { value in
-                Button(value == 1440 ? "提前 1 天" : "提前 \(value) 分钟") { minutes = value }
+                let choice = value == 1440 ? "1 天" : "\(value) 分钟"
+                Button(isDuration ? choice : "提前 " + choice) { minutes = value }
             }
         } label: {
-            LabeledContent("常用提前时间", value: "\(minutes) 分钟")
+            LabeledContent(isDuration ? "常用时长" : "常用提前时间", value: "\(minutes) 分钟")
         }
         HStack {
             Text(title)

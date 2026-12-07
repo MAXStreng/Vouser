@@ -39,6 +39,8 @@ struct TripEditor: View {
                 .environment(\.timeZone, .gmt)
 
             }
+            .scrollContentBackground(.hidden)
+            .background { TravelBackground() }
             .navigationTitle("编辑旅行")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -149,6 +151,8 @@ private struct ZonePicker: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background { TravelBackground() }
         .searchable(text: $query, prompt: "搜索城市或时区")
         .navigationTitle("选择时区")
         .navigationBarTitleDisplayMode(.inline)

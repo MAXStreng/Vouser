@@ -136,6 +136,8 @@ struct PlaceSearchSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { TravelBackground() }
             .navigationTitle("选择地图位置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -207,7 +209,7 @@ struct CoverEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TripCover(trip: trip)
+            TripCover(trip: trip, showDates: false)
             HStack(spacing: 8) {
                 ForEach(CoverTheme.allCases) { theme in
                     Button {

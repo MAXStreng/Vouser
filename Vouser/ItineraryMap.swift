@@ -168,7 +168,7 @@ struct ItineraryMap: View {
                 Marker(place.label, coordinate: coordinate).tint(Palette.aqua)
             }
         }
-        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .automatic))
+        .mapStyle(.standard(elevation: .flat))
         .mapControls { MapCompass(); MapScaleView() }
         .frame(height: 295)
         .clipShape(.rect(cornerRadius: 22))
@@ -227,7 +227,7 @@ struct ItineraryMap: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text("当天地点").font(.headline).foregroundStyle(Palette.ink)
             if order != current {
-                Button("建议待安排路线", systemImage: "arrow.trianglehead.branch") { suggested = order }
+                Button("建议待安排路线", systemImage: "arrow.triangle.branch") { suggested = order }
                     .buttonStyle(.glass)
             }
             if dayStops.isEmpty {
@@ -270,7 +270,7 @@ struct ItineraryMap: View {
             let bounds = points.map { point -> MKMapRect in
                 let point = MKMapPoint(point)
                 return MKMapRect(x: point.x, y: point.y, width: 1, height: 1)
-            }.reduce(.null) { $0.union($1) }
+            }.reduce(MKMapRect.null) { $0.union($1) }
             position = .rect(bounds.insetBy(dx: -max(8_000, bounds.width * 0.22),
                                            dy: -max(8_000, bounds.height * 0.22)))
         } else if let point = points.first ?? trip.overview?.destination.coordinate {

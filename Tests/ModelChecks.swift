@@ -79,6 +79,7 @@ enum ModelChecks {
         wizard.arrival = wizard.trip.start.adding(1).at(hour: 17, in: tokyo.travelZone)
         wizard.transportReminderMinutes = 240
         wizard.enableLive = true
+        wizard.transportLiveMinutes = 180
         let persisted = try JSONDecoder().decode(TripWizardDraft.self, from: JSONEncoder().encode(wizard))
         let created = persisted.finishedTrip()
         precondition(created.title == "冬日东京" && created.destination == "东京")
