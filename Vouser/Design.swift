@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum Palette {
     static let background = Color(red: 0.035, green: 0.070, blue: 0.079)
@@ -17,6 +18,7 @@ enum Palette {
         case .hotel: violet
         case .dining: amber
         case .sight, .custom: mint
+        case .event: violet
         }
     }
 }
@@ -81,9 +83,10 @@ struct GlassIconButton: View {
 struct KindIcon: View {
     let kind: StopKind
     var size: CGFloat = 38
+    var icon: String? = nil
 
     var body: some View {
-        Image(systemName: kind.icon)
+        Image(systemName: icon ?? kind.icon)
             .font(.system(size: size * 0.42, weight: .semibold))
             .frame(width: size, height: size)
             .foregroundStyle(Palette.kind(kind))
@@ -131,9 +134,11 @@ struct TripCover: View {
                     .init(color: .black.opacity(0.87), location: 1)
                 ], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(trip.destination, systemImage: "location.fill")
-                        .font(.subheadline.weight(.medium)).foregroundStyle(Palette.mint)
-                    Text(trip.title)
+                    if !trip.destination.isEmpty {
+                        Label(trip.destination, systemImage: "location.fill")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(Palette.mint)
+                    }
+                    Text(trip.title.trimmed.isEmpty ? "你的旅行" : trip.title)
                         .font(.system(.largeTitle, design: .rounded, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(2).minimumScaleFactor(0.72)
@@ -167,12 +172,22 @@ struct TripCover: View {
         }
     }
 
+    private var coverColors: [Color] {
+        switch trip.coverTheme ?? .coast {
+        case .coast: [Palette.background, Palette.panel, Palette.aqua.opacity(0.85)]
+        case .sunset: [Palette.background, Palette.violet.opacity(0.42), Palette.amber.opacity(0.85)]
+        case .forest: [Palette.background, Color(red: 0.15, green: 0.31, blue: 0.22), Palette.mint.opacity(0.62)]
+        }
+    }
+
     @ViewBuilder private var cover: some View {
-        if let name = trip.cover {
+        if let data = trip.coverImage, let photo = UIImage(data: data) {
+            Image(uiImage: photo).resizable().scaledToFill()
+        } else if let name = trip.cover {
             Image(name).resizable().scaledToFill()
         } else {
             ZStack(alignment: .trailing) {
-                LinearGradient(colors: [Palette.background, Palette.panel, Palette.aqua.opacity(0.85)],
+                LinearGradient(colors: coverColors,
                                startPoint: .bottomLeading, endPoint: .topTrailing)
                 Image(systemName: "globe.asia.australia")
                     .font(.system(size: 170, weight: .ultraLight))

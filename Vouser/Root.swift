@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum VouserTab: Hashable { case home, trips, checklist }
+private enum VouserTab: Hashable { case home, trips, map, checklist }
 
 private enum VouserSheet: Identifiable {
     case tripEditor(UUID?)
@@ -22,6 +22,7 @@ struct VouserRoot: View {
     @State private var tab: VouserTab = .home
     @State private var sheet: VouserSheet?
     @State private var tripOptions = false
+    @State private var mapDay: TravelDay?
     @State private var deleteConfirm = false
     @State private var notificationRoute = NotificationRoute.shared
 
@@ -41,6 +42,7 @@ struct VouserRoot: View {
                     TravelBackground()
                     if let trip = primaryTrip {
                         Dashboard(trip: trip, addTrip: newTrip, showOptions: { tripOptions = true },
+                                  showMap: { day in mapDay = day; tab = .map },
                                   addStop: { sheet = .stopEditor(trip.id, $0) },
                                   openStop: { sheet = .stopDetail(trip.id, $0) })
                             .id(trip.id)
@@ -66,6 +68,22 @@ struct VouserRoot: View {
                 }
             }
 
+            Tab("地图", systemImage: "map", value: VouserTab.map) {
+                if let trip = primaryTrip {
+                    ItineraryMap(trip: trip, requestedDay: $mapDay) { stop in
+                        sheet = .stopDetail(trip.id, stop)
+                    }
+                    .id(trip.id)
+                } else {
+                    ZStack {
+                        TravelBackground()
+                        EmptyTravelState(icon: "map", title: "还没有可查看的地点",
+                                         message: "创建旅行并添加地点后，即可在这里查看地图。")
+                            .padding(22)
+                    }
+                }
+            }
+
             Tab("清单", systemImage: "checklist", value: VouserTab.checklist) {
                 if let trip = primaryTrip {
                     ChecklistPage(trip: trip).id(trip.id)
@@ -82,9 +100,10 @@ struct VouserRoot: View {
         .sheet(item: $sheet) { route in
             switch route {
             case .tripEditor(let id):
-                TripEditor(existing: id.flatMap { store.trip($0) }) { trip in
-                    selectedTrip = trip.id.uuidString
-                    tab = .home
+                if let id, let trip = store.trip(id) {
+                    TripEditor(existing: trip, saved: selectTrip)
+                } else {
+                    TripWizard(draft: store.wizardDraft() ?? TripWizardDraft(), saved: selectTrip)
                 }
             case .stopEditor(let id, let day):
                 if let trip = store.trip(id) { StopEditor(trip: trip, day: day) }
@@ -116,6 +135,12 @@ struct VouserRoot: View {
         } message: {
             Text(store.storageError ?? "")
         }
+        .onChange(of: primaryTrip?.id) { _, _ in mapDay = nil }
+        .onOpenURL { url in
+            guard url.scheme == "vouser", url.host == "stop",
+                  let id = UUID(uuidString: url.lastPathComponent) else { return }
+            notificationRoute.stopID = id
+        }
         .onChange(of: notificationRoute.stopID, initial: true) { _, stopID in
             guard let stopID else { return }
             notificationRoute.stopID = nil
@@ -128,5 +153,10 @@ struct VouserRoot: View {
     }
 
     private func newTrip() { sheet = .tripEditor(nil) }
+
+    private func selectTrip(_ trip: Trip) {
+        selectedTrip = trip.id.uuidString
+        tab = .home
+    }
 }
 

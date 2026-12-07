@@ -10,6 +10,7 @@ final class TripStore {
     private(set) var pendingReminderIDs: Set<String> = []
     private(set) var reminderSyncFailed = false
     var storageError: String?
+    let live = LiveCountdowns()
 
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private var canWrite = true
@@ -47,6 +48,7 @@ final class TripStore {
         }
         guard persist(updated) else { return false }
         syncNotifications(requestPermission: requestPermission && !trip.isExample)
+        live.update(trips)
         return true
     }
 
@@ -54,6 +56,7 @@ final class TripStore {
     func delete(_ id: UUID) -> Bool {
         guard persist(trips.filter { $0.id != id }) else { return false }
         syncNotifications()
+        live.update(trips)
         return true
     }
 
@@ -73,6 +76,39 @@ final class TripStore {
             storageError = "保存失败，请检查设备是否有可用空间后重试。"
             return false
         }
+    }
+
+    private var draftURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("draft.json") }
+
+    func wizardDraft() -> TripWizardDraft? {
+        guard let data = try? Data(contentsOf: draftURL) else { return nil }
+        return try? JSONDecoder().decode(TripWizardDraft.self, from: data)
+    }
+
+    @discardableResult
+    func saveWizardDraft(_ draft: TripWizardDraft) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: draftURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(draft).write(to: draftURL, options: .atomic)
+            return true
+        } catch {
+            storageError = "无法保存旅行草稿，请检查设备空间。"
+            return false
+        }
+    }
+
+    func clearWizardDraft() {
+        if FileManager.default.fileExists(atPath: draftURL.path) {
+            do { try FileManager.default.removeItem(at: draftURL) }
+            catch { storageError = "无法移除旅行草稿。" }
+        }
+    }
+
+    func setForeground(_ active: Bool) {
+        guard canWrite else { return }
+        live.update(trips, frontmost: active)
+        if active { syncNotifications() }
     }
 
     func syncNotifications(requestPermission: Bool = false) {

@@ -9,6 +9,7 @@ struct StopDetail: View {
     let tripID: UUID
     let stopID: UUID
     @State private var isEditing = false
+    @State private var remindersFirst = false
     @State private var confirmDelete = false
     @State private var ticket: Ticket?
     @State private var copied = false
@@ -22,8 +23,8 @@ struct StopDetail: View {
                         VStack(alignment: .leading, spacing: 20) {
                             header(stop)
                             location(stop)
+                            reminders(stop, example: trip.isExample)
                             booking(stop)
-                            if !stop.reminders.isEmpty { reminders(stop, example: trip.isExample) }
                             if !stop.notes.trimmed.isEmpty {
                                 VStack(alignment: .leading, spacing: 9) {
                                     sectionTitle("备注", icon: "text.alignleft")
@@ -44,7 +45,7 @@ struct StopDetail: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button("编辑行程", systemImage: "pencil") { isEditing = true }
+                            Button("编辑行程", systemImage: "pencil") { edit() }
                             let order = trip.stops(on: stop.day, timed: stop.start != nil)
                             if let index = order.firstIndex(where: { $0.id == stop.id }) {
                                 Button("上移", systemImage: "arrow.up") { move(by: -1) }.disabled(index == 0)
@@ -57,7 +58,9 @@ struct StopDetail: View {
                         }
                     }
                 }
-                .sheet(isPresented: $isEditing) { StopEditor(trip: trip, day: stop.day, existing: stop) }
+                .sheet(isPresented: $isEditing) {
+                    StopEditor(trip: trip, day: stop.day, existing: stop, remindersFirst: remindersFirst)
+                }
                 .sheet(item: $ticket) { TicketPreview(ticket: $0) }
                 .alert("删除这项行程？", isPresented: $confirmDelete) {
                     Button("取消", role: .cancel) {}
@@ -82,21 +85,21 @@ struct StopDetail: View {
     private func header(_ stop: Stop) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                KindIcon(kind: stop.kind, size: 44)
+                KindIcon(kind: stop.kind, size: 44, icon: stop.displayIcon)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(stop.kind.label).font(.caption.weight(.semibold)).foregroundStyle(Palette.kind(stop.kind))
+                    Text(stop.displayKind).font(.caption.weight(.semibold)).foregroundStyle(Palette.kind(stop.kind))
                     Text(stop.title).font(.title.bold()).foregroundStyle(Palette.ink)
                         .accessibilityAddTraits(.isHeader)
                 }
             }
             Divider()
-            if stop.kind == .flight && stop.start != nil {
+            if stop.isTransport && stop.start != nil {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 12) {
                         departure(stop)
                         if let arrival = stop.arrivalLabel {
                             Spacer(minLength: 6)
-                            Image(systemName: "airplane").foregroundStyle(Palette.muted).accessibilityHidden(true)
+                            Image(systemName: stop.displayIcon).foregroundStyle(Palette.muted).accessibilityHidden(true)
                             Spacer(minLength: 6)
                             clock("到达", time: arrival, zone: stop.arrivalZoneID)
                         }
@@ -114,6 +117,10 @@ struct StopDetail: View {
                 if stop.start != nil {
                     Label("\(stop.timeLabel) · \(stop.zoneID.zoneLabel)", systemImage: "clock")
                         .foregroundStyle(Palette.mint)
+                    if let end = stop.scheduledEnd {
+                        Text("预计结束 \(end.travelText("M月d日 HH:mm", in: stop.zone))")
+                            .font(.caption).foregroundStyle(Palette.muted)
+                    }
                 } else {
                     Label("待安排", systemImage: "clock").foregroundStyle(Palette.muted)
                 }
@@ -136,7 +143,18 @@ struct StopDetail: View {
     }
 
     @ViewBuilder private func location(_ stop: Stop) -> some View {
-        if let url = stop.navigationURL {
+        if let journey = stop.journey {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle("交通路线", icon: journey.mode.icon)
+                if !journey.service.isEmpty {
+                    LabeledContent(journey.mode.serviceLabel ?? "班次", value: journey.service)
+                }
+                if !journey.boarding.isEmpty { LabeledContent("登乘信息", value: journey.boarding) }
+                endpoint("出发地点", place: journey.origin)
+                endpoint("到达地点", place: journey.destination)
+            }
+            .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+        } else if let url = stop.navigationURL {
             VStack(alignment: .leading, spacing: 9) {
                 sectionTitle("地点", icon: "mappin")
                 if !stop.place.trimmed.isEmpty {
@@ -150,6 +168,25 @@ struct StopDetail: View {
                     .padding(.top, 4)
             }
             .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+        }
+    }
+
+    @ViewBuilder private func endpoint(_ label: String, place: TravelPlace) -> some View {
+        if !place.label.isEmpty {
+            HStack(spacing: 9) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label).font(.caption).foregroundStyle(Palette.muted)
+                    Text(place.label).font(.subheadline.weight(.semibold))
+                    if !place.address.isEmpty && place.address != place.label {
+                        Text(place.address).font(.caption).foregroundStyle(Palette.muted).textSelection(.enabled)
+                    }
+                }
+                Spacer(minLength: 4)
+                if let url = place.directionsURL() {
+                    Button("导航到\(label)", systemImage: "location") { openURL(url) }
+                        .labelStyle(.iconOnly).buttonStyle(.glass)
+                }
+            }
         }
     }
 
@@ -187,7 +224,7 @@ struct StopDetail: View {
                 .accessibilityHint("离线打开票券")
             }
             if stop.tickets.isEmpty {
-                Button("添加票券", systemImage: "photo.badge.plus") { isEditing = true }
+                Button("添加票券", systemImage: "photo.badge.plus") { edit() }
                     .buttonStyle(.glass)
             }
         }
@@ -212,7 +249,29 @@ struct StopDetail: View {
                         .font(.caption.weight(.medium)).foregroundStyle(Palette.mint)
                 }
             }
-            if !example && store.authorization == .denied {
+            if !example, let lead = stop.liveLeadMinutes, let activation = stop.liveActivationDate {
+                Divider()
+                HStack {
+                    Label("实时活动", systemImage: "timer").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(store.live.status(for: stop)).font(.caption).foregroundStyle(Palette.mint)
+                }
+                Text("开始前 \(lead) 分钟 · \(activation.travelText("M月d日 HH:mm", in: stop.zone))")
+                    .font(.caption).foregroundStyle(Palette.muted)
+                if !store.live.isEnabled {
+                    Button("打开 App 设置", systemImage: "gear") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }.buttonStyle(.glass)
+                } else if !store.live.activeStopIDs.contains(stop.id), (stop.start ?? .distantPast) > .now {
+                    Button("重新开启实时活动", systemImage: "arrow.clockwise") {
+                        store.live.retry(stop, in: store.trips)
+                    }.buttonStyle(.glass)
+                }
+            }
+            Button(stop.reminders.isEmpty ? "添加提醒" : "编辑提醒", systemImage: "bell.badge") {
+                edit(reminders: true)
+            }.buttonStyle(.glass)
+            if !example && !stop.reminders.isEmpty && store.authorization == .denied {
                 Button("打开通知设置", systemImage: "gear") {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                 }
@@ -229,6 +288,11 @@ struct StopDetail: View {
         Label(label, systemImage: icon)
             .font(.headline).foregroundStyle(Palette.ink)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private func edit(reminders: Bool = false) {
+        remindersFirst = reminders
+        isEditing = true
     }
 
     private func move(by step: Int) {

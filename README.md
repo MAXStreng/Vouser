@@ -8,6 +8,14 @@ Vouser 是一款使用 Apple 原生 Liquid Glass 的旅行行程 App。iPhone �
 
 首次启动带有一趟东京示例旅行。示例提醒只用于展示。点首页右上的加号创建自己的旅行，保存第一条提醒时，系统会请求通知权限。
 
+## 规划旅行
+
+创建旅行按名称与封面、始发地和目的地、交通方式、日期和班次时间、分日安排、确认六步进行。可以保存草稿，也可以在旅行创建后继续补安排。交通支持飞机、铁路、驾车、巴士、轮渡和步行，可保存车次、航班号、登乘信息和两地时间。对有时长或到达时间的事项，保存时会提示与其他已定时间的事项是否重叠。
+
+地图按天显示地点。搜索 Apple 地图后确认准确位置，点按图钉查看与上一站的路线，也可以打开 Apple 地图。待安排事项的排序建议基于地点间的直线距离。地图搜索和路线预览需要联网。
+
+本地通知支持多条提前提醒和固定时刻提醒。每项有开始时间的安排可以单独预约锁屏与灵动岛倒计时。实时活动使用 iOS 26 的本地预约，优先预约最近的四项，并受系统实时活动设置限制。班次以手动录入的时间为准，倒计时不会从运营商获取延误或站台变更。
+
 ## 验收
 
 - 建立三天旅行，添加含具体时间的活动和待安排活动。长按事项或打开详情菜单可调整顺序。
@@ -19,7 +27,7 @@ Vouser 是一款使用 Apple 原生 Liquid Glass 的旅行行程 App。iPhone �
 运行模型检查：
 
 ```sh
-xcrun swiftc Vouser/Models.swift Vouser/SampleTrip.swift Tests/ModelChecks.swift -o /tmp/vouser-model-checks
+xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Tests/ModelChecks.swift -o /tmp/vouser-model-checks
 /tmp/vouser-model-checks
 ```
 

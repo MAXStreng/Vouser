@@ -1,0 +1,254 @@
+import Foundation
+
+enum TravelMode: String, Codable, CaseIterable, Identifiable {
+    case driving, rail, flight, coach, ferry, walking
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .driving: "驾车"
+        case .rail: "铁路"
+        case .flight: "飞机"
+        case .coach: "巴士"
+        case .ferry: "轮渡"
+        case .walking: "步行"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .driving: "car.fill"
+        case .rail: "tram.fill"
+        case .flight: "airplane"
+        case .coach: "bus.fill"
+        case .ferry: "ferry.fill"
+        case .walking: "figure.walk"
+        }
+    }
+
+    var serviceLabel: String? {
+        switch self {
+        case .rail: "车次"
+        case .flight: "航班号"
+        case .coach, .ferry: "班次"
+        case .driving, .walking: nil
+        }
+    }
+
+    var suggestedLead: Int {
+        switch self {
+        case .flight: 120
+        case .rail: 45
+        case .coach, .ferry: 30
+        case .driving, .walking: 15
+        }
+    }
+
+    var stopKind: StopKind { self == .flight ? .flight : .transit }
+}
+
+struct TravelPlace: Codable, Equatable, Hashable {
+    var name = ""
+    var address = ""
+    var latitude: Double?
+    var longitude: Double?
+    var zoneID: String?
+
+    var label: String { name.trimmed.isEmpty ? address.trimmed : name.trimmed }
+    var query: String { address.trimmed.isEmpty ? name.trimmed : address.trimmed }
+    var coordinates: (latitude: Double, longitude: Double)? {
+        guard let latitude, let longitude, (-90...90).contains(latitude), (-180...180).contains(longitude) else {
+            return nil
+        }
+        return (latitude, longitude)
+    }
+    var mapsDestination: String {
+        if let point = coordinates {
+            return "\(point.latitude),\(point.longitude)"
+        }
+        return query
+    }
+
+    func approximateDistance(to place: Self) -> Double? {
+        guard let from = coordinates, let to = place.coordinates else { return nil }
+        let radians = Double.pi / 180
+        let dy = (to.latitude - from.latitude) * radians
+        let dx = (to.longitude - from.longitude) * radians
+        let a = pow(sin(dy / 2), 2)
+            + cos(from.latitude * radians) * cos(to.latitude * radians) * pow(sin(dx / 2), 2)
+        return 12_742 * asin(sqrt(min(1, max(0, a))))
+    }
+}
+
+enum CoverTheme: String, Codable, CaseIterable, Identifiable {
+    case coast, sunset, forest
+
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .coast: "海岸"
+        case .sunset: "日落"
+        case .forest: "山林"
+        }
+    }
+}
+
+struct TripOverview: Codable {
+    var origin = TravelPlace()
+    var destination = TravelPlace()
+    var originZoneID: String
+    var notes = ""
+}
+
+struct JourneySegment: Codable {
+    var mode: TravelMode
+    var origin = TravelPlace()
+    var destination = TravelPlace()
+    var service = ""
+    var boarding = ""
+}
+
+extension Stop {
+    var isTransport: Bool { journey != nil || kind == .flight }
+    var displayIcon: String { journey?.mode.icon ?? kind.icon }
+    var displayKind: String { journey?.mode.label ?? kind.label }
+    var scheduledEnd: Date? {
+        if let arrival, isTransport { return arrival }
+        guard let start, let durationMinutes else { return nil }
+        return start.addingTimeInterval(TimeInterval(durationMinutes) * 60)
+    }
+
+    var navigablePlace: TravelPlace {
+        if let journey, !journey.origin.query.isEmpty { return journey.origin }
+        return mappedPlace ?? TravelPlace(name: place, address: address, zoneID: zoneID)
+    }
+
+    var routeText: String? {
+        guard let journey, !journey.origin.label.isEmpty, !journey.destination.label.isEmpty else { return nil }
+        return "\(journey.origin.label) → \(journey.destination.label)"
+    }
+
+    func conflicts(with other: Stop) -> Bool {
+        guard id != other.id, let start, let otherStart = other.start else { return false }
+        if start == otherStart { return true }
+        if start < otherStart { return (scheduledEnd ?? start) > otherStart }
+        return (other.scheduledEnd ?? otherStart) > start
+    }
+
+    var liveActivationDate: Date? {
+        guard let start, let liveLeadMinutes, liveLeadMinutes > 0 else { return nil }
+        return start.addingTimeInterval(-TimeInterval(liveLeadMinutes) * 60)
+    }
+}
+
+extension Trip {
+    func conflicts(with stop: Stop) -> [Stop] { stops.filter { $0.conflicts(with: stop) } }
+
+    func suggestedUntimedOrder(on day: TravelDay) -> [UUID] {
+        let timed = stops(on: day, timed: true).filter { $0.navigablePlace.coordinates != nil }
+        let untimed = stops(on: day, timed: false)
+        var remaining = untimed.filter { $0.navigablePlace.coordinates != nil }
+        guard remaining.count > 1 else { return untimed.map(\.id) }
+        let start = timed.last?.navigablePlace ?? overview?.destination
+        var anchor: TravelPlace
+        var ordered: [UUID] = []
+        if let start, start.coordinates != nil {
+            anchor = start
+        } else {
+            let first = remaining.removeFirst()
+            anchor = first.navigablePlace
+            ordered.append(first.id)
+        }
+        while !remaining.isEmpty {
+            let best = remaining.indices.min { left, right in
+                let a = anchor.approximateDistance(to: remaining[left].navigablePlace) ?? .infinity
+                let b = anchor.approximateDistance(to: remaining[right].navigablePlace) ?? .infinity
+                return a == b ? left < right : a < b
+            }!
+            let stop = remaining.remove(at: best)
+            ordered.append(stop.id)
+            anchor = stop.navigablePlace
+        }
+        var result = ordered.makeIterator()
+        return untimed.map { stop in
+            stop.navigablePlace.coordinates == nil ? stop.id : (result.next() ?? stop.id)
+        }
+    }
+
+    mutating func applyUntimedOrder(_ ids: [UUID], on day: TravelDay) {
+        let indices = stops.indices.filter { stops[$0].day == day && stops[$0].start == nil }
+        let existing = Dictionary(uniqueKeysWithValues: indices.map { (stops[$0].id, stops[$0]) })
+        guard ids.count == indices.count, Set(ids) == Set(existing.keys) else { return }
+        for (index, id) in zip(indices, ids) {
+            if let stop = existing[id] { stops[index] = stop }
+        }
+    }
+}
+
+struct TripWizardDraft: Codable {
+    var trip: Trip
+    var step = 0
+    var selectedMode: TravelMode?
+    var segmentID = UUID()
+    var service = ""
+    var boarding = ""
+    var boardingOrigin: TravelPlace?
+    var boardingDestination: TravelPlace?
+    var departure: Date
+    var arrival: Date?
+    var planTransportTime = true
+    var transportReminderOn = true
+    var transportReminderMinutes = 45
+    var transportReminderID = UUID()
+    var enableLive = false
+    var includeChecklist = true
+
+    init(now: Date = .now, zone: TimeZone = .current) {
+        let firstDay = TravelDay(now, in: zone).adding(1)
+        trip = Trip(start: firstDay, end: firstDay.adding(2), zoneID: zone.identifier)
+        trip.overview = TripOverview(originZoneID: zone.identifier)
+        departure = firstDay.at(hour: 9, in: zone)
+    }
+
+    var origin: TravelPlace { trip.overview?.origin ?? TravelPlace() }
+    var destination: TravelPlace { trip.overview?.destination ?? TravelPlace(name: trip.destination) }
+    var originZone: TimeZone { (boardingOrigin?.zoneID ?? trip.overview?.originZoneID ?? trip.zoneID).travelZone }
+    var destinationZone: TimeZone { boardingDestination?.zoneID?.travelZone ?? trip.zone }
+    var transportStop: Stop? {
+        guard let mode = selectedMode else { return nil }
+        let from = boardingOrigin ?? origin
+        let to = boardingDestination ?? destination
+        let day = planTransportTime ? TravelDay(departure, in: originZone) : trip.start
+        var stop = Stop(day: day, zoneID: originZone.identifier)
+        stop.id = segmentID
+        stop.kind = mode.stopKind
+        stop.title = service.trimmed.isEmpty ? "\(mode.label)前往\(destination.label)" : "\(mode.label) \(service.trimmed)"
+        stop.start = planTransportTime ? departure : nil
+        stop.arrival = planTransportTime ? arrival : nil
+        stop.arrivalZoneID = destinationZone.identifier
+        stop.journey = JourneySegment(mode: mode, origin: from, destination: to, service: service.trimmed,
+                                      boarding: boarding.trimmed)
+        stop.place = from.label
+        stop.address = from.address
+        if planTransportTime, transportReminderOn {
+            stop.reminders = [TripReminder(id: transportReminderID, label: "交通出发提醒", minutesBefore: transportReminderMinutes)]
+        }
+        if planTransportTime, enableLive { stop.liveLeadMinutes = min(transportReminderMinutes, 180) }
+        return stop
+    }
+
+    func finishedTrip() -> Trip {
+        var result = trip
+        result.title = trip.title.trimmed
+        result.destination = destination.label
+        if let transportStop { result.save(transportStop) }
+        if includeChecklist, result.checklist.isEmpty {
+            result.checklist = ChecklistGroup.allCases.flatMap { group in
+                (ChecklistItem.titles[group] ?? []).map { ChecklistItem(title: $0, group: group) }
+            }
+        }
+        return result
+    }
+}
+

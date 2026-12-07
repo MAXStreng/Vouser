@@ -6,6 +6,7 @@ struct Dashboard: View {
     let trip: Trip
     var addTrip: () -> Void
     var showOptions: () -> Void
+    var showMap: (TravelDay) -> Void
     var addStop: (TravelDay) -> Void
     var openStop: (UUID) -> Void
     @State private var selectedDay: TravelDay?
@@ -30,6 +31,17 @@ struct Dashboard: View {
                     }
 
                     TripCover(trip: trip, menu: showOptions)
+                    if let plan = trip.overview, !plan.origin.label.isEmpty, !plan.destination.label.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                                .foregroundStyle(Palette.mint).accessibilityHidden(true)
+                            Text("\(plan.origin.label) → \(plan.destination.label)")
+                                .font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink)
+                            Spacer()
+                            Button("地图", systemImage: "map") { showMap(current) }.buttonStyle(.glass)
+                        }
+                        .padding(.horizontal, 4)
+                    }
 
                     if let next {
                         nextCard(next, now: now, today: today)
@@ -70,11 +82,11 @@ struct Dashboard: View {
                 openStop(stop.id)
             } label: {
                 HStack(spacing: 12) {
-                    KindIcon(kind: stop.kind, size: 42)
+                    KindIcon(kind: stop.kind, size: 42, icon: stop.displayIcon)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(stop.title).font(.title3.bold()).foregroundStyle(Palette.ink)
-                        if !stop.mapQuery.isEmpty {
-                            Text(stop.mapQuery)
+                        if let place = stop.routeText ?? (stop.mapQuery.isEmpty ? nil : stop.mapQuery) {
+                            Text(place)
                                 .font(.caption).foregroundStyle(Palette.muted)
                                 .lineLimit(2)
                         }
@@ -128,6 +140,9 @@ struct Dashboard: View {
                     .font(.footnote).foregroundStyle(Palette.muted)
             }
             Spacer()
+            if trip.overview == nil {
+                GlassIconButton(icon: "map", title: "打开当天地图") { showMap(current) }
+            }
             GlassIconButton(icon: "plus", title: "添加行程") { addStop(current) }
         }
     }
@@ -200,7 +215,7 @@ struct Dashboard: View {
                             .font(.system(.caption, design: .monospaced, weight: .semibold))
                             .foregroundStyle(stop.id == nextID ? Palette.mint : Palette.muted)
                             .frame(minWidth: 41, alignment: .leading)
-                        KindIcon(kind: stop.kind, size: 34)
+                        KindIcon(kind: stop.kind, size: 34, icon: stop.displayIcon)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(stop.title).font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Palette.ink)
@@ -246,14 +261,5 @@ struct Dashboard: View {
 }
 
 extension Stop {
-    var navigationURL: URL? {
-        guard !mapQuery.isEmpty else { return nil }
-        var url = URLComponents()
-        url.scheme = "https"
-        url.host = "maps.apple.com"
-        url.path = "/directions"
-        url.queryItems = [URLQueryItem(name: "destination", value: mapQuery)]
-        return url.url
-    }
+    var navigationURL: URL? { navigablePlace.directionsURL() }
 }
-

@@ -43,7 +43,7 @@ struct VouserApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Palette.mint)
                 .onChange(of: scenePhase, initial: true) { _, phase in
-                    if phase == .active { store.syncNotifications() }
+                    store.setForeground(phase == .active)
                 }
         }
     }

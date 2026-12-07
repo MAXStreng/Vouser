@@ -66,6 +66,59 @@ enum ModelChecks {
                                    in: losAngeles.travelZone)
         let afterTransition = transition.at(hour: 9, in: losAngeles.travelZone)
         precondition(TravelDay.calendar(losAngeles.travelZone).component(.hour, from: afterTransition) == 9)
+        var wizard = TripWizardDraft(now: now, zone: losAngeles.travelZone)
+        wizard.trip.title = "  冬日东京  "
+        wizard.trip.zoneID = tokyo
+        wizard.trip.overview?.origin = TravelPlace(name: "洛杉矶", zoneID: losAngeles)
+        wizard.trip.overview?.destination = TravelPlace(name: "东京", zoneID: tokyo)
+        wizard.boardingOrigin = TravelPlace(name: "洛杉矶国际机场", latitude: 33.94, longitude: -118.41, zoneID: losAngeles)
+        wizard.boardingDestination = TravelPlace(name: "羽田机场", latitude: 35.55, longitude: 139.78, zoneID: tokyo)
+        wizard.selectedMode = .flight
+        wizard.service = " NH105 "
+        wizard.departure = wizard.trip.start.at(hour: 12, in: losAngeles.travelZone)
+        wizard.arrival = wizard.trip.start.adding(1).at(hour: 17, in: tokyo.travelZone)
+        wizard.transportReminderMinutes = 240
+        wizard.enableLive = true
+        let persisted = try JSONDecoder().decode(TripWizardDraft.self, from: JSONEncoder().encode(wizard))
+        let created = persisted.finishedTrip()
+        precondition(created.title == "冬日东京" && created.destination == "东京")
+        let first = created.stops[0]
+        precondition(first.id == wizard.segmentID && first.journey?.service == "NH105")
+        precondition(first.navigablePlace.latitude == 33.94)
+        precondition(first.arrivalLabel?.contains("日") == true)
+        precondition(first.liveActivationDate == wizard.departure.addingTimeInterval(-3 * 3600))
+        precondition(first.reminders.first?.fireDate(for: first) == wizard.departure.addingTimeInterval(-4 * 3600))
+
+        var conflict = Stop(day: first.day, zoneID: first.zoneID)
+        conflict.start = first.start?.addingTimeInterval(3600)
+        precondition(created.conflicts(with: conflict).map(\.id) == [first.id])
+        conflict.start = first.arrival
+        precondition(created.conflicts(with: conflict).isEmpty)
+        wizard.planTransportTime = false
+        precondition(wizard.finishedTrip().stops.first?.start == nil)
+        precondition(wizard.finishedTrip().stops.first?.reminders.isEmpty == true)
+
+        var mapTrip = Trip(start: day, end: day, zoneID: tokyo)
+        mapTrip.overview = TripOverview(destination: TravelPlace(name: "起点", latitude: 35.0, longitude: 139.0), originZoneID: tokyo)
+        var far = Stop(day: day, zoneID: tokyo)
+        far.mappedPlace = TravelPlace(name: "远", latitude: 35.5, longitude: 139.0)
+        var near = Stop(day: day, zoneID: tokyo)
+        near.mappedPlace = TravelPlace(name: "近", latitude: 35.1, longitude: 139.0)
+        mapTrip.stops = [far, unscheduled, near]
+        let suggestion = mapTrip.suggestedUntimedOrder(on: day)
+        precondition(suggestion == [near.id, unscheduled.id, far.id])
+        mapTrip.applyUntimedOrder(suggestion, on: day)
+        precondition(mapTrip.stops.map(\.id) == suggestion)
+
+        var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as! [String: Any]
+        for key in ["coverImage", "coverTheme", "overview"] { legacy.removeValue(forKey: key) }
+        legacy["stops"] = (legacy["stops"] as! [[String: Any]]).map { oldStop in
+            var stop = oldStop
+            for key in ["mappedPlace", "journey", "durationMinutes", "liveLeadMinutes"] { stop.removeValue(forKey: key) }
+            return stop
+        }
+        let oldTrip = try JSONDecoder().decode(Trip.self, from: JSONSerialization.data(withJSONObject: legacy))
+        precondition(oldTrip.id == decoded.id && oldTrip.stops.count == decoded.stops.count)
         print("Vouser model checks passed")
     }
 }

@@ -66,7 +66,7 @@ extension String {
 }
 
 enum StopKind: String, Codable, CaseIterable, Identifiable {
-    case flight, hotel, transit, sight, dining, custom
+    case flight, hotel, transit, sight, dining, event, custom
 
     var id: Self { self }
 
@@ -77,6 +77,7 @@ enum StopKind: String, Codable, CaseIterable, Identifiable {
         case .transit: "交通"
         case .sight: "景点"
         case .dining: "餐厅"
+        case .event: "活动 / 事件"
         case .custom: "自定义"
         }
     }
@@ -88,6 +89,7 @@ enum StopKind: String, Codable, CaseIterable, Identifiable {
         case .transit: "tram.fill"
         case .sight: "camera.fill"
         case .dining: "fork.knife"
+        case .event: "calendar.badge.clock"
         case .custom: "flag.fill"
         }
     }
@@ -135,6 +137,10 @@ struct Stop: Codable, Identifiable {
     var notes = ""
     var tickets: [Ticket] = []
     var reminders: [TripReminder] = []
+    var mappedPlace: TravelPlace?
+    var journey: JourneySegment?
+    var durationMinutes: Int?
+    var liveLeadMinutes: Int?
 
     init(day: TravelDay, zoneID: String) {
         self.day = day
@@ -144,11 +150,11 @@ struct Stop: Codable, Identifiable {
 
     var zone: TimeZone { zoneID.travelZone }
     var arrivalZone: TimeZone { arrivalZoneID.travelZone }
-    var mapQuery: String { address.trimmed.isEmpty ? place.trimmed : address.trimmed }
+    var mapQuery: String { navigablePlace.query }
     var timeLabel: String { start?.travelText("HH:mm", in: zone) ?? "待安排" }
 
     var arrivalLabel: String? {
-        guard kind == .flight, let arrival else { return nil }
+        guard isTransport, let arrival else { return nil }
         let format = TravelDay(arrival, in: arrivalZone) == day ? "HH:mm" : "M月d日 HH:mm"
         return arrival.travelText(format, in: arrivalZone)
     }
@@ -204,6 +210,9 @@ struct Trip: Codable, Identifiable {
     var end: TravelDay
     var zoneID: String
     var cover: String?
+    var coverImage: Data?
+    var coverTheme: CoverTheme?
+    var overview: TripOverview?
     var isExample = false
     var stops: [Stop] = []
     var checklist: [ChecklistItem] = []

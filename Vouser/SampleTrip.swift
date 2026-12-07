@@ -8,6 +8,17 @@ extension Trip {
                         start: today, end: today.adding(2), zoneID: zone,
                         cover: "TokyoCover", isExample: true)
 
+        trip.overview = TripOverview(
+            origin: TravelPlace(name: "东京站", latitude: 35.68124, longitude: 139.76713, zoneID: zone),
+            destination: TravelPlace(name: "东京", latitude: 35.68124, longitude: 139.76713, zoneID: zone),
+            originZoneID: zone
+        )
+        let points: [String: (Double, Double)] = [
+            "浅草寺": (35.71477, 139.79667), "表参道": (35.66521, 139.71239),
+            "东京塔": (35.65858, 139.74543), "明治神宫": (35.67640, 139.69933),
+            "涩谷站": (35.65803, 139.70164)
+        ]
+
         func stop(_ title: String, _ kind: StopKind, _ day: Int, _ hour: Int,
                   _ minute: Int, _ place: String, _ address: String) -> Stop {
             let date = today.adding(day)
@@ -17,6 +28,10 @@ extension Trip {
             item.start = date.at(hour: hour, minute: minute, in: zone.travelZone)
             item.place = place
             item.address = address
+            if let point = points[place] {
+                item.mappedPlace = TravelPlace(name: place, address: address, latitude: point.0,
+                                               longitude: point.1, zoneID: zone)
+            }
             return item
         }
 
@@ -28,6 +43,8 @@ extension Trip {
         var unscheduled = Stop(day: today, zoneID: zone)
         unscheduled.title = "逛代官山书店"
         unscheduled.place = "代官山 T-SITE"
+        unscheduled.mappedPlace = TravelPlace(name: unscheduled.place, latitude: 35.64887,
+                                               longitude: 139.69969, zoneID: zone)
         trip.stops = [
             stop("浅草寺晨间散步", .sight, 0, 9, 30, "浅草寺", "2 Chome-3-1 Asakusa, Taito City, Tokyo"),
             lunch,

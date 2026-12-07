@@ -37,6 +37,9 @@ jobs:
           package="$RUNNER_TEMP/vouser-ipa"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
           xcrun lipo "$app/Vouser" -verify_arch arm64
+          extension="$app/PlugIns/VouserLive.appex"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$extension/Info.plist")" = com.apple.widgetkit-extension
+          xcrun lipo "$extension/VouserLive" -verify_arch arm64
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Vouser.app"
           cd "$package"
@@ -52,7 +55,7 @@ jobs:
 
       - name: Run model checks
         run: |
-          xcrun swiftc Vouser/Models.swift Vouser/SampleTrip.swift Tests/ModelChecks.swift -o "$RUNNER_TEMP/vouser-model-checks"
+          xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Tests/ModelChecks.swift -o "$RUNNER_TEMP/vouser-model-checks"
           "$RUNNER_TEMP/vouser-model-checks"
 
       - name: Build iOS simulator app
