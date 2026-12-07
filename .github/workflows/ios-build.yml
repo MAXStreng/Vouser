@@ -81,7 +81,7 @@ jobs:
           app="$RUNNER_TEMP/vouser-device-build/Build/Products/Release-iphoneos/Vouser.app"
           package="$RUNNER_TEMP/vouser-ipa"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
-          xcrun lipo -verify_arch arm64 "$app/Vouser"
+          xcrun lipo "$app/Vouser" -verify_arch arm64
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Vouser.app"
           cd "$package"
