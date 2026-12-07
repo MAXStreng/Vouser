@@ -1,0 +1,172 @@
+import Foundation
+import Observation
+import UserNotifications
+
+@MainActor
+@Observable
+final class TripStore {
+    private(set) var trips: [Trip] = []
+    private(set) var authorization: UNAuthorizationStatus = .notDetermined
+    private(set) var pendingReminderIDs: Set<String> = []
+    private(set) var reminderSyncFailed = false
+    var storageError: String?
+
+    @ObservationIgnored private let fileURL: URL
+    @ObservationIgnored private var canWrite = true
+    @ObservationIgnored private var notificationTask: Task<Void, Never>?
+    @ObservationIgnored private var needsSync = false
+    @ObservationIgnored private var shouldRequestPermission = false
+
+    init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        fileURL = support.appendingPathComponent("Vouser/trips.json")
+        do {
+            trips = try JSONDecoder().decode([Trip].self, from: Data(contentsOf: fileURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            trips = [Trip.tokyoExample()]
+            persist(trips)
+        } catch {
+            canWrite = false
+            storageError = "无法读取本机行程，原文件已保留。"
+        }
+    }
+
+    func trip(_ id: UUID) -> Trip? { trips.first { $0.id == id } }
+
+    func trip(containing stopID: UUID) -> Trip? {
+        trips.first { $0.stops.contains { $0.id == stopID } }
+    }
+
+    @discardableResult
+    func save(_ trip: Trip, requestPermission: Bool = false) -> Bool {
+        var updated = trips
+        if let index = updated.firstIndex(where: { $0.id == trip.id }) {
+            updated[index] = trip
+        } else {
+            updated.append(trip)
+        }
+        guard persist(updated) else { return false }
+        syncNotifications(requestPermission: requestPermission && !trip.isExample)
+        return true
+    }
+
+    @discardableResult
+    func delete(_ id: UUID) -> Bool {
+        guard persist(trips.filter { $0.id != id }) else { return false }
+        syncNotifications()
+        return true
+    }
+
+    @discardableResult
+    private func persist(_ value: [Trip]) -> Bool {
+        guard canWrite else {
+            storageError = "本机行程暂时无法写入，原文件已保留。"
+            return false
+        }
+        do {
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(value).write(to: fileURL, options: .atomic)
+            trips = value
+            return true
+        } catch {
+            storageError = "保存失败，请检查设备是否有可用空间后重试。"
+            return false
+        }
+    }
+
+    func syncNotifications(requestPermission: Bool = false) {
+        // A failed read leaves the operating system's existing reminders intact.
+        guard canWrite else { return }
+        needsSync = true
+        shouldRequestPermission = shouldRequestPermission || requestPermission
+        guard notificationTask == nil else { return }
+        notificationTask = Task {
+            while needsSync {
+                needsSync = false
+                let ask = shouldRequestPermission
+                shouldRequestPermission = false
+                await reconcileNotifications(requestPermission: ask)
+            }
+            notificationTask = nil
+        }
+    }
+
+    private func reconcileNotifications(requestPermission: Bool) async {
+        let center = UNUserNotificationCenter.current()
+        var settings = await center.notificationSettings()
+        reminderSyncFailed = false
+        if requestPermission && settings.authorizationStatus == .notDetermined {
+            do {
+                _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+            } catch {
+                reminderSyncFailed = true
+            }
+            settings = await center.notificationSettings()
+        }
+        authorization = settings.authorizationStatus
+        let registered = await center.pendingNotificationRequests().filter {
+            $0.identifier.hasPrefix("vouser.reminder.")
+        }
+        guard authorization == .authorized || authorization == .provisional || authorization == .ephemeral else {
+            center.removePendingNotificationRequests(withIdentifiers: registered.map(\.identifier))
+            pendingReminderIDs = []
+            return
+        }
+
+        // iOS keeps a limited queue. Leave room and schedule the soonest reminders first.
+        let requested = Array(ReminderRequest.upcoming(in: trips, after: .now).prefix(60))
+        let keep = Set(requested.map(\.id))
+        let expired = registered.map(\.identifier).filter { !keep.contains($0) }
+        center.removePendingNotificationRequests(withIdentifiers: expired)
+        let previous = Dictionary(uniqueKeysWithValues: registered.map { ($0.identifier, $0) })
+
+        var pending: Set<String> = []
+        let utc = TravelDay.calendar(.gmt)
+        for reminder in requested {
+            if let request = previous[reminder.id],
+               let trigger = request.trigger as? UNCalendarNotificationTrigger,
+               let date = trigger.nextTriggerDate(),
+               abs(date.timeIntervalSince(reminder.fireDate)) < 1,
+               request.content.title == reminder.title {
+                pending.insert(reminder.id)
+                continue
+            }
+
+            var parts = utc.dateComponents([.year, .month, .day, .hour, .minute, .second],
+                                           from: reminder.fireDate)
+            parts.timeZone = .gmt
+            parts.calendar = utc
+            let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+            guard trigger.nextTriggerDate() != nil else {
+                center.removePendingNotificationRequests(withIdentifiers: [reminder.id])
+                continue
+            }
+
+            let content = UNMutableNotificationContent()
+            content.title = reminder.title
+            content.body = "打开 Vouser 查看行程详情。"
+            content.sound = .default
+            content.userInfo = ["stopID": reminder.stopID.uuidString]
+            do {
+                try await center.add(UNNotificationRequest(identifier: reminder.id,
+                                                           content: content, trigger: trigger))
+                pending.insert(reminder.id)
+            } catch {
+                center.removePendingNotificationRequests(withIdentifiers: [reminder.id])
+                reminderSyncFailed = true
+            }
+        }
+        pendingReminderIDs = pending
+    }
+
+    func reminderStatus(_ reminder: TripReminder, for stop: Stop, example: Bool) -> String {
+        if example { return "示例" }
+        guard let date = reminder.fireDate(for: stop) else { return "等待安排时间" }
+        if date <= .now { return "已过提醒时间" }
+        if authorization == .denied { return "系统通知已关闭" }
+        let id = ReminderRequest.identifier(for: reminder.id)
+        return pendingReminderIDs.contains(id) ? "已安排" : "尚未安排"
+    }
+}
+

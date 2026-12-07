@@ -1,0 +1,277 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+
+struct StopDetail: View {
+    @Environment(TripStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let tripID: UUID
+    let stopID: UUID
+    @State private var isEditing = false
+    @State private var confirmDelete = false
+    @State private var ticket: Ticket?
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            if let trip = store.trip(tripID), let stop = trip.stops.first(where: { $0.id == stopID }) {
+                ZStack {
+                    TravelBackground()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            header(stop)
+                            location(stop)
+                            booking(stop)
+                            if !stop.reminders.isEmpty { reminders(stop, example: trip.isExample) }
+                            if !stop.notes.trimmed.isEmpty {
+                                VStack(alignment: .leading, spacing: 9) {
+                                    sectionTitle("备注", icon: "text.alignleft")
+                                    Text(stop.notes).foregroundStyle(Palette.ink).textSelection(.enabled)
+                                }
+                                .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+                            }
+                        }
+                        .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 28)
+                        .frame(maxWidth: 640).frame(maxWidth: .infinity)
+                    }
+                }
+                .navigationTitle("行程详情")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("编辑行程", systemImage: "pencil") { isEditing = true }
+                            let order = trip.stops(on: stop.day, timed: stop.start != nil)
+                            if let index = order.firstIndex(where: { $0.id == stop.id }) {
+                                Button("上移", systemImage: "arrow.up") { move(by: -1) }.disabled(index == 0)
+                                Button("下移", systemImage: "arrow.down") { move(by: 1) }
+                                    .disabled(index == order.count - 1)
+                            }
+                            Button("删除行程", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                        } label: {
+                            Label("行程选项", systemImage: "ellipsis").labelStyle(.iconOnly)
+                        }
+                    }
+                }
+                .sheet(isPresented: $isEditing) { StopEditor(trip: trip, day: stop.day, existing: stop) }
+                .sheet(item: $ticket) { TicketPreview(ticket: $0) }
+                .alert("删除这项行程？", isPresented: $confirmDelete) {
+                    Button("取消", role: .cancel) {}
+                    Button("删除", role: .destructive) {
+                        guard var latest = store.trip(tripID) else { return }
+                        latest.stops.removeAll { $0.id == stop.id }
+                        if store.save(latest) { dismiss() }
+                    }
+                } message: {
+                    Text("已保存的票券和提醒会一起移除。")
+                }
+                .onChange(of: stop.bookingCode) { _, _ in copied = false }
+            } else {
+                ContentUnavailableView("此行程已移除", systemImage: "calendar.badge.exclamationmark")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    }
+            }
+        }
+    }
+
+    private func header(_ stop: Stop) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                KindIcon(kind: stop.kind, size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(stop.kind.label).font(.caption.weight(.semibold)).foregroundStyle(Palette.kind(stop.kind))
+                    Text(stop.title).font(.title.bold()).foregroundStyle(Palette.ink)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+            Divider()
+            if stop.kind == .flight && stop.start != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        departure(stop)
+                        if let arrival = stop.arrivalLabel {
+                            Spacer(minLength: 6)
+                            Image(systemName: "airplane").foregroundStyle(Palette.muted).accessibilityHidden(true)
+                            Spacer(minLength: 6)
+                            clock("到达", time: arrival, zone: stop.arrivalZoneID)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        departure(stop)
+                        if let arrival = stop.arrivalLabel {
+                            clock("到达", time: arrival, zone: stop.arrivalZoneID)
+                        }
+                    }
+                }
+            } else {
+                Label(stop.day.display("M月d日 EEEE"), systemImage: "calendar")
+                    .foregroundStyle(Palette.muted)
+                if stop.start != nil {
+                    Label("\(stop.timeLabel) · \(stop.zoneID.zoneLabel)", systemImage: "clock")
+                        .foregroundStyle(Palette.mint)
+                } else {
+                    Label("待安排", systemImage: "clock").foregroundStyle(Palette.muted)
+                }
+            }
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+    }
+
+    private func departure(_ stop: Stop) -> some View {
+        clock("出发", time: "\(stop.day.display("M月d日")) \(stop.timeLabel)", zone: stop.zoneID)
+    }
+
+    private func clock(_ title: String, time: String, zone: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(Palette.muted)
+            Text(time).font(.system(.headline, design: .rounded)).foregroundStyle(Palette.ink)
+            Text(zone.zoneLabel).font(.caption).foregroundStyle(Palette.mint)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder private func location(_ stop: Stop) -> some View {
+        if let url = stop.navigationURL {
+            VStack(alignment: .leading, spacing: 9) {
+                sectionTitle("地点", icon: "mappin")
+                if !stop.place.trimmed.isEmpty {
+                    Text(stop.place).font(.body.weight(.medium)).foregroundStyle(Palette.ink)
+                }
+                if !stop.address.trimmed.isEmpty {
+                    Text(stop.address).font(.subheadline).foregroundStyle(Palette.muted).textSelection(.enabled)
+                }
+                Button("在 Apple 地图中导航", systemImage: "location.fill") { openURL(url) }
+                    .buttonStyle(.glassProminent)
+                    .padding(.top, 4)
+            }
+            .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+        }
+    }
+
+    private func booking(_ stop: Stop) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("订单与票券", icon: "ticket")
+            if !stop.bookingCode.trimmed.isEmpty {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("预订编号").font(.caption).foregroundStyle(Palette.muted)
+                        Text(stop.bookingCode).font(.system(.body, design: .monospaced, weight: .medium))
+                            .foregroundStyle(Palette.ink).textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "document.on.document") {
+                        UIPasteboard.general.string = stop.bookingCode
+                        copied = true
+                    }
+                    .buttonStyle(.glass)
+                }
+            }
+            ForEach(stop.tickets) { current in
+                Button {
+                    ticket = current
+                } label: {
+                    HStack {
+                        Label(current.title, systemImage: "doc.richtext")
+                        Spacer()
+                        Image(systemName: "arrow.up.right").font(.caption)
+                    }
+                    .foregroundStyle(Palette.ink)
+                    .padding(12).background(Palette.mint.opacity(0.09), in: .rect(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("离线打开票券")
+            }
+            if stop.tickets.isEmpty {
+                Button("添加票券", systemImage: "photo.badge.plus") { isEditing = true }
+                    .buttonStyle(.glass)
+            }
+        }
+        .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+    }
+
+    private func reminders(_ stop: Stop, example: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            sectionTitle("提醒", icon: "bell")
+            ForEach(stop.reminders) { reminder in
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(reminder.label.trimmed.isEmpty ? "行程提醒" : reminder.label)
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                        if let date = reminder.fireDate(for: stop) {
+                            Text("\(reminder.kind.label) · \(date.travelText("M月d日 HH:mm", in: stop.zone))")
+                                .font(.caption).foregroundStyle(Palette.muted)
+                        }
+                    }
+                    Spacer()
+                    Text(store.reminderStatus(reminder, for: stop, example: example))
+                        .font(.caption.weight(.medium)).foregroundStyle(Palette.mint)
+                }
+            }
+            if !example && store.authorization == .denied {
+                Button("打开通知设置", systemImage: "gear") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
+                .buttonStyle(.glass)
+            } else if !example && store.reminderSyncFailed {
+                Button("重新安排提醒", systemImage: "arrow.clockwise") { store.syncNotifications(requestPermission: true) }
+                    .buttonStyle(.glass)
+            }
+        }
+        .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+    }
+
+    private func sectionTitle(_ label: String, icon: String) -> some View {
+        Label(label, systemImage: icon)
+            .font(.headline).foregroundStyle(Palette.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func move(by step: Int) {
+        guard var latest = store.trip(tripID) else { return }
+        latest.moveStop(stopID, by: step)
+        store.save(latest)
+    }
+}
+
+private struct TicketPreview: View {
+    @Environment(\.dismiss) private var dismiss
+    let ticket: Ticket
+    @State private var zoom: CGFloat = 1
+    @GestureState private var magnification: CGFloat = 1
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { proxy in
+                if let image = UIImage(data: ticket.image) {
+                    let scale = min(max(zoom * magnification, 1), 4)
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(uiImage: image)
+                            .resizable().scaledToFit()
+                            .frame(width: max(proxy.size.width - 24, 1) * scale,
+                                   height: max(proxy.size.height - 24, 1) * scale)
+                            .padding(12)
+                            .accessibilityLabel(ticket.title)
+                            .onTapGesture(count: 2) { zoom = zoom == 1 ? 2 : 1 }
+                    }
+                    .simultaneousGesture(MagnifyGesture()
+                        .updating($magnification) { value, state, _ in state = value.magnification }
+                        .onEnded { value in zoom = min(max(zoom * value.magnification, 1), 4) })
+                } else {
+                    ContentUnavailableView("无法读取票券", systemImage: "ticket")
+                }
+            }
+            .background(.black)
+            .navigationTitle(ticket.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
+        }
+    }
+}
+

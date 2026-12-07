@@ -1,0 +1,58 @@
+name: Build Vouser for iOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Show Xcode and SDKs
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Run model checks
+        run: |
+          xcrun swiftc Vouser/Models.swift Vouser/SampleTrip.swift Tests/ModelChecks.swift -o "$RUNNER_TEMP/vouser-model-checks"
+          "$RUNNER_TEMP/vouser-model-checks"
+
+      - name: Build iOS simulator app
+        run: |
+          set -o pipefail
+          xcodebuild -project Vouser.xcodeproj -scheme Vouser -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/vouser-build" \
+            CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/vouser-xcodebuild.log"
+
+      - name: Package simulator app
+        run: |
+          ditto -c -k --keepParent \
+            "$RUNNER_TEMP/vouser-build/Build/Products/Debug-iphonesimulator/Vouser.app" \
+            "$RUNNER_TEMP/Vouser-Simulator.zip"
+
+      - name: Upload simulator app
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/Vouser-Simulator.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload Xcode log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vouser-xcodebuild-log
+          path: ${{ runner.temp }}/vouser-xcodebuild.log
+          if-no-files-found: ignore

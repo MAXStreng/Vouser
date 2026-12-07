@@ -1,0 +1,275 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		A7830000000000000000000C = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Dashboard.swift;
+			sourceTree = "<group>";
+		};
+		A7830000000000000000000D = {
+			isa = PBXBuildFile;
+			fileRef = A7830000000000000000000C;
+		};
+		A7830000000000000000000E = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Design.swift;
+			sourceTree = "<group>";
+		};
+		A7830000000000000000000F = {
+			isa = PBXBuildFile;
+			fileRef = A7830000000000000000000E;
+		};
+		A78300000000000000000010 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Editors.swift;
+			sourceTree = "<group>";
+		};
+		A78300000000000000000011 = {
+			isa = PBXBuildFile;
+			fileRef = A78300000000000000000010;
+		};
+		A78300000000000000000012 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Models.swift;
+			sourceTree = "<group>";
+		};
+		A78300000000000000000013 = {
+			isa = PBXBuildFile;
+			fileRef = A78300000000000000000012;
+		};
+		A78300000000000000000014 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Root.swift;
+			sourceTree = "<group>";
+		};
+		A78300000000000000000015 = {
+			isa = PBXBuildFile;
+			fileRef = A78300000000000000000014;
+		};
+		A78300000000000000000016 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SampleTrip.swift;
+			sourceTree = "<group>";
+		};
+		A78300000000000000000017 = {
+			isa = PBXBuildFile;
+			fileRef = A78300000000000000000016;
+		};
+		A78300000000000000000018 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = StopDetail.swift;
+			sourceTree = "<group>";
+		};
+		A78300000000000000000019 = {
+			isa = PBXBuildFile;
+			fileRef = A78300000000000000000018;
+		};
+		A7830000000000000000001A = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = TravelPages.swift;
+			sourceTree = "<group>";
+		};
+		A7830000000000000000001B = {
+			isa = PBXBuildFile;
+			fileRef = A7830000000000000000001A;
+		};
+		A7830000000000000000001C = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = TripStore.swift;
+			sourceTree = "<group>";
+		};
+		A7830000000000000000001D = {
+			isa = PBXBuildFile;
+			fileRef = A7830000000000000000001C;
+		};
+		A7830000000000000000001E = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = VouserApp.swift;
+			sourceTree = "<group>";
+		};
+		A7830000000000000000001F = {
+			isa = PBXBuildFile;
+			fileRef = A7830000000000000000001E;
+		};
+		A78300000000000000000020 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = Assets.xcassets;
+			sourceTree = "<group>";
+		};
+		A78300000000000000000021 = {
+			isa = PBXBuildFile;
+			fileRef = A78300000000000000000020;
+		};
+		A78300000000000000000005 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Vouser.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		A78300000000000000000003 = {
+			isa = PBXGroup;
+			children = (A7830000000000000000000C, A7830000000000000000000E, A78300000000000000000010, A78300000000000000000012, A78300000000000000000014, A78300000000000000000016, A78300000000000000000018, A7830000000000000000001A, A7830000000000000000001C, A7830000000000000000001E, A78300000000000000000020);
+			path = Vouser;
+			sourceTree = "<group>";
+		};
+		A78300000000000000000004 = {
+			isa = PBXGroup;
+			children = (A78300000000000000000005);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A78300000000000000000002 = {
+			isa = PBXGroup;
+			children = (A78300000000000000000003, A78300000000000000000004);
+			sourceTree = "<group>";
+		};
+		A78300000000000000000007 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A7830000000000000000000D, A7830000000000000000000F, A78300000000000000000011, A78300000000000000000013, A78300000000000000000015, A78300000000000000000017, A78300000000000000000019, A7830000000000000000001B, A7830000000000000000001D, A7830000000000000000001F);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A78300000000000000000008 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A78300000000000000000021);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A78300000000000000000009 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A78300000000000000000006 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A7830000000000000000000B;
+			buildPhases = (A78300000000000000000007, A78300000000000000000009, A78300000000000000000008);
+			buildRules = ();
+			dependencies = ();
+			name = Vouser;
+			productName = Vouser;
+			productReference = A78300000000000000000005;
+			productType = "com.apple.product-type.application";
+		};
+		A78300000000000000000001 = {
+			isa = PBXProject;
+			attributes = { LastUpgradeCheck = 2600; TargetAttributes = { A78300000000000000000006 = { CreatedOnToolsVersion = 26.0; }; }; };
+			buildConfigurationList = A7830000000000000000000A;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", en, Base);
+			mainGroup = A78300000000000000000002;
+			productRefGroup = A78300000000000000000004;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A78300000000000000000006);
+		};
+		A78300000000000000000022 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+			};
+			name = Debug;
+		};
+		A78300000000000000000023 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		A7830000000000000000000A = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A78300000000000000000022, A78300000000000000000023);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A78300000000000000000024 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Vouser;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.vouser.travel;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+			};
+			name = Debug;
+		};
+		A78300000000000000000025 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Vouser;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.vouser.travel;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+			};
+			name = Release;
+		};
+		A7830000000000000000000B = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A78300000000000000000024, A78300000000000000000025);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = A78300000000000000000001;
+}

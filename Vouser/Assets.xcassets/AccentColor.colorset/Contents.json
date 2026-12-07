@@ -1,0 +1,20 @@
+{
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "colors": [
+    {
+      "color": {
+        "components": {
+          "alpha": "1.0",
+          "blue": "0.84",
+          "green": "0.96",
+          "red": "0.63"
+        },
+        "color-space": "srgb"
+      },
+      "idiom": "universal"
+    }
+  ]
+}

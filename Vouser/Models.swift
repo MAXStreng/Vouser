@@ -1,0 +1,298 @@
+import Foundation
+
+struct TravelDay: Codable, Hashable, Comparable, Identifiable {
+    let year: Int
+    let month: Int
+    let day: Int
+
+    var id: Self { self }
+
+    init(_ date: Date, in zone: TimeZone) {
+        let parts = Self.calendar(zone).dateComponents([.year, .month, .day], from: date)
+        year = parts.year!
+        month = parts.month!
+        day = parts.day!
+    }
+
+    static func calendar(_ zone: TimeZone) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar
+    }
+
+    func date(in zone: TimeZone, hour: Int = 12) -> Date {
+        Self.calendar(zone).date(from: DateComponents(
+            year: year, month: month, day: day, hour: hour
+        ))!
+    }
+
+    func at(hour: Int, minute: Int = 0, in zone: TimeZone) -> Date {
+        var parts = Self.calendar(zone).dateComponents([.year, .month, .day], from: date(in: zone))
+        parts.hour = hour
+        parts.minute = minute
+        return Self.calendar(zone).date(from: parts)!
+    }
+
+    func adding(_ days: Int) -> Self {
+        let zone = TimeZone.gmt
+        return Self(Self.calendar(zone).date(byAdding: .day, value: days, to: date(in: zone))!, in: zone)
+    }
+
+    func display(_ format: String) -> String {
+        date(in: .gmt).travelText(format, in: .gmt)
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.year, lhs.month, lhs.day) < (rhs.year, rhs.month, rhs.day)
+    }
+}
+
+extension Date {
+    func travelText(_ format: String, in zone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_Hans_CN")
+        formatter.calendar = TravelDay.calendar(zone)
+        formatter.timeZone = zone
+        formatter.dateFormat = format
+        return formatter.string(from: self)
+    }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var travelZone: TimeZone { TimeZone(identifier: self) ?? .gmt }
+    var zoneLabel: String { split(separator: "/").last?.replacingOccurrences(of: "_", with: " ") ?? self }
+}
+
+enum StopKind: String, Codable, CaseIterable, Identifiable {
+    case flight, hotel, transit, sight, dining, custom
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .flight: "航班"
+        case .hotel: "酒店"
+        case .transit: "交通"
+        case .sight: "景点"
+        case .dining: "餐厅"
+        case .custom: "自定义"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .flight: "airplane"
+        case .hotel: "bed.double.fill"
+        case .transit: "tram.fill"
+        case .sight: "camera.fill"
+        case .dining: "fork.knife"
+        case .custom: "flag.fill"
+        }
+    }
+}
+
+enum ReminderKind: String, Codable, CaseIterable, Identifiable {
+    case before, fixed
+    var id: Self { self }
+    var label: String { self == .before ? "开始前" : "固定时间" }
+}
+
+struct TripReminder: Codable, Identifiable {
+    var id = UUID()
+    var label = "出发"
+    var kind: ReminderKind = .before
+    var minutesBefore = 45
+    var fixedDate = Date()
+
+    func fireDate(for stop: Stop) -> Date? {
+        switch kind {
+        case .before: stop.start?.addingTimeInterval(-Double(minutesBefore) * 60)
+        case .fixed: fixedDate
+        }
+    }
+}
+
+struct Ticket: Codable, Identifiable {
+    var id = UUID()
+    var title: String
+    var image: Data
+}
+
+struct Stop: Codable, Identifiable {
+    var id = UUID()
+    var title = ""
+    var kind: StopKind = .sight
+    var day: TravelDay
+    var start: Date?
+    var zoneID: String
+    var arrival: Date?
+    var arrivalZoneID: String
+    var place = ""
+    var address = ""
+    var bookingCode = ""
+    var notes = ""
+    var tickets: [Ticket] = []
+    var reminders: [TripReminder] = []
+
+    init(day: TravelDay, zoneID: String) {
+        self.day = day
+        self.zoneID = zoneID
+        arrivalZoneID = zoneID
+    }
+
+    var zone: TimeZone { zoneID.travelZone }
+    var arrivalZone: TimeZone { arrivalZoneID.travelZone }
+    var mapQuery: String { address.trimmed.isEmpty ? place.trimmed : address.trimmed }
+    var timeLabel: String { start?.travelText("HH:mm", in: zone) ?? "待安排" }
+
+    var arrivalLabel: String? {
+        guard kind == .flight, let arrival else { return nil }
+        let format = TravelDay(arrival, in: arrivalZone) == day ? "HH:mm" : "M月d日 HH:mm"
+        return arrival.travelText(format, in: arrivalZone)
+    }
+
+    func nextDepartureReminder(after now: Date) -> Date? {
+        reminders.filter { $0.label.contains("出发") }
+            .compactMap { $0.fireDate(for: self) }
+            .filter { $0 >= now && $0 <= (start ?? .distantFuture) }
+            .min()
+    }
+}
+
+enum ChecklistGroup: String, Codable, CaseIterable, Identifiable {
+    case preparation, documents, packing
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .preparation: "行前准备"
+        case .documents: "证件与资料"
+        case .packing: "打包行李"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .preparation: "list.bullet.rectangle"
+        case .documents: "doc.text"
+        case .packing: "suitcase.rolling"
+        }
+    }
+}
+
+struct ChecklistItem: Codable, Identifiable {
+    var id = UUID()
+    var title: String
+    var group: ChecklistGroup
+    var done = false
+
+    static let titles: [ChecklistGroup: [String]] = [
+        .preparation: ["确认交通和住宿", "准备境外网络", "准备当地付款方式", "保存离线地图"],
+        .documents: ["护照及签证", "机票与住宿确认单", "旅行保险"],
+        .packing: ["充电器与转换插头", "换洗衣物", "常用药品"]
+    ]
+}
+
+struct Trip: Codable, Identifiable {
+    var id = UUID()
+    var title = ""
+    var destination = ""
+    var start: TravelDay
+    var end: TravelDay
+    var zoneID: String
+    var cover: String?
+    var isExample = false
+    var stops: [Stop] = []
+    var checklist: [ChecklistItem] = []
+
+    var zone: TimeZone { zoneID.travelZone }
+
+    var days: [TravelDay] {
+        var values: [TravelDay] = []
+        var current = start
+        while current <= end {
+            values.append(current)
+            current = current.adding(1)
+        }
+        return values
+    }
+
+    var dateRange: String {
+        start == end ? start.display("M月d日") : "\(start.display("M月d日")) – \(end.display("M月d日"))"
+    }
+
+    func contains(_ day: TravelDay) -> Bool { day >= start && day <= end }
+
+    func today(at now: Date = .now) -> TravelDay { TravelDay(now, in: zone) }
+
+    func initialDay(at now: Date = .now) -> TravelDay {
+        let today = today(at: now)
+        return contains(today) ? today : start
+    }
+
+    func stops(on day: TravelDay, timed: Bool) -> [Stop] {
+        stops.filter { $0.day == day && ($0.start != nil) == timed }
+    }
+
+    func nextStop(after now: Date) -> Stop? {
+        stops.filter { ($0.start ?? .distantPast) >= now }
+            .min { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
+    }
+
+    mutating func save(_ stop: Stop) {
+        if let index = stops.firstIndex(where: { $0.id == stop.id }) {
+            if stops[index].day == stop.day && stops[index].start == stop.start {
+                stops[index] = stop
+                return
+            }
+            stops.remove(at: index)
+        }
+        if let next = stops.firstIndex(where: {
+            $0.day == stop.day && ($0.start ?? .distantFuture) > (stop.start ?? .distantFuture)
+        }) {
+            stops.insert(stop, at: next)
+        } else {
+            stops.append(stop)
+        }
+    }
+
+    mutating func moveStop(_ id: UUID, by step: Int) {
+        guard let index = stops.firstIndex(where: { $0.id == id }) else { return }
+        let stop = stops[index]
+        let group = stops.indices.filter {
+            stops[$0].day == stop.day && (stops[$0].start == nil) == (stop.start == nil)
+        }
+        guard let position = group.firstIndex(of: index), group.indices.contains(position + step) else { return }
+        stops.swapAt(index, group[position + step])
+    }
+}
+
+struct ReminderRequest: Equatable {
+    let id: String
+    let stopID: UUID
+    let title: String
+    let fireDate: Date
+
+    static func identifier(for reminder: UUID) -> String { "vouser.reminder.\(reminder.uuidString)" }
+
+    static func upcoming(in trips: [Trip], after now: Date) -> [Self] {
+        var result: [Self] = []
+        for trip in trips where !trip.isExample {
+            for stop in trip.stops {
+                for reminder in stop.reminders {
+                    guard let date = reminder.fireDate(for: stop), date > now else { continue }
+                    result.append(Self(
+                        id: identifier(for: reminder.id), stopID: stop.id,
+                        title: reminder.label.trimmed.isEmpty ? "行程提醒" : reminder.label.trimmed,
+                        fireDate: date
+                    ))
+                }
+            }
+        }
+        return result.sorted { ($0.fireDate, $0.id) < ($1.fireDate, $1.id) }
+    }
+}
+
