@@ -481,22 +481,3 @@ struct HorizontalCardPan: UIGestureRecognizerRepresentable {
         }
     }
 }
-
-struct CardHold: UIGestureRecognizerRepresentable {
-    var enabled = true
-    var action: (UILongPressGestureRecognizer) -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let hold = UILongPressGestureRecognizer()
-        hold.isEnabled = enabled
-        return hold
-    }
-
-    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
-        if recognizer.isEnabled != enabled { recognizer.isEnabled = enabled }
-    }
-
-    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
-        action(recognizer)
-    }
-}

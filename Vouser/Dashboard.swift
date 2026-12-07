@@ -14,7 +14,6 @@ struct Dashboard: View {
     @State private var browsedStopID: UUID?
     @State private var stationDirection: CGFloat = 1
     @State private var stationWidth: CGFloat = 0
-    @State private var reorderingStop: Stop?
     @State private var dayDirection: CGFloat = 1
     @State private var dateScroll = ScrollPosition(idType: TravelDay.self)
     @State private var itineraryHeight: CGFloat = 0
@@ -96,18 +95,6 @@ struct Dashboard: View {
             }
             .scrollIndicators(.hidden)
         }
-        .confirmationDialog("调整行程位置", isPresented: Binding(
-            get: { reorderingStop != nil },
-            set: { if !$0 { reorderingStop = nil } }
-        ), presenting: reorderingStop) { stop in
-            let ordered = trip.stops(on: stop.day, timed: stop.start != nil)
-            if stop.id != ordered.first?.id {
-                Button("上移", systemImage: "arrow.up") { move(stop.id, by: -1) }
-            }
-            if stop.id != ordered.last?.id {
-                Button("下移", systemImage: "arrow.down") { move(stop.id, by: 1) }
-            }
-        }
     }
 
     private func stationBrowser(_ stops: [Stop], next: Stop?, now: Date, today: TravelDay) -> some View {
@@ -120,26 +107,10 @@ struct Dashboard: View {
             removal: .offset(x: -stationDirection * stationWidth)
         )
 
-        return VStack(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                nextCard(stop, label: label, now: now, today: today)
-                    .id(stop.id)
-                    .transition(reduceMotion ? .identity : slide)
-            }
-            if stops.count > 1 {
-                HStack(spacing: 0) {
-                    stationArrow("查看上一站", icon: "chevron.left", enabled: selected > 0) {
-                        browse(stops, from: selected, by: -1)
-                    }
-                    Text("\(selected + 1) / \(stops.count)")
-                        .font(.caption2.monospacedDigit()).foregroundStyle(Palette.muted)
-                        .accessibilityHidden(true)
-                    stationArrow("查看下一站", icon: "chevron.right", enabled: selected + 1 < stops.count) {
-                        browse(stops, from: selected, by: 1)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
+        return ZStack(alignment: .topLeading) {
+            nextCard(stop, label: label, now: now, today: today)
+                .id(stop.id)
+                .transition(reduceMotion ? .identity : slide)
         }
         .frame(maxWidth: .infinity)
         .clipped()
@@ -170,17 +141,6 @@ struct Dashboard: View {
                 Button("查看下一站") { browse(stops, from: selected, by: 1) }
             }
         }
-    }
-
-    private func stationArrow(_ title: String, icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, systemImage: icon, action: action)
-            .labelStyle(.iconOnly)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(enabled ? Palette.accent : Palette.muted.opacity(0.4))
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-            .buttonStyle(.plain)
-            .disabled(!enabled)
     }
 
     private func browse(_ stops: [Stop], from index: Int, by step: Int) {
@@ -383,18 +343,14 @@ struct Dashboard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .overlay(alignment: .bottom) {
-                    if index < stops.count - 1 {
-                        Divider().overlay(Palette.edge).padding(.leading, 53)
-                            .allowsHitTesting(false)
-                    }
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
+                .contextMenu {
+                    Button("上移", systemImage: "arrow.up") { move(stop.id, by: -1) }.disabled(index == 0)
+                    Button("下移", systemImage: "arrow.down") { move(stop.id, by: 1) }
+                        .disabled(index == stops.count - 1)
                 }
-                .gesture(CardHold(enabled: stops.count > 1) { hold in
-                    if hold.state == .began { reorderingStop = stop }
-                })
-                .accessibilityActions {
-                    if index > 0 { Button("上移") { move(stop.id, by: -1) } }
-                    if index + 1 < stops.count { Button("下移") { move(stop.id, by: 1) } }
+                if index < stops.count - 1 {
+                    Divider().overlay(Palette.edge).padding(.leading, 53)
                 }
             }
         }

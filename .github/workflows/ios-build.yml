@@ -50,13 +50,13 @@ jobs:
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Vouser.app"
           cd "$package"
-          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-1.5-Unsigned.ipa"
-          unzip -tq "$RUNNER_TEMP/Vouser-1.5-Unsigned.ipa"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-1.5.1-Unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Vouser-1.5.1-Unsigned.ipa"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/Vouser-1.5-Unsigned.ipa
+          path: ${{ runner.temp }}/Vouser-1.5.1-Unsigned.ipa
           archive: false
           if-no-files-found: error
 

@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 struct TripsPage: View {
     let trips: [Trip]
@@ -21,18 +20,10 @@ struct TripsPage: View {
     @State private var viewingHistory: Trip?
     @State private var showSharePlaceholder = false
     @State private var tripToDelete: Trip?
-    @State private var revealedTrip: UUID?
-    @State private var revealOffset: CGFloat = 0
-    @State private var swipeOrigin: CGFloat = 0
-    @State private var draggedTrip: UUID?
-    @State private var settlingTrip: UUID?
-    @State private var dragStart: CGFloat = 0
-    @State private var dragOffset: CGFloat = 0
-
-    private let cardHeight: CGFloat = 226
-    private let cardSpacing: CGFloat = 22
-    private let stackedHeight: CGFloat = 140
-    private let stackedGap: CGFloat = 28
+    @State private var foldingTrip: UUID?
+    @State private var stowingTrip: UUID?
+    @State private var shrinkingTrip: UUID?
+    @State private var hiddenTrip: UUID?
 
     private enum LibraryRow: Identifiable {
         enum ID: Hashable { case empty, historyShelf, trip(UUID) }
@@ -55,41 +46,49 @@ struct TripsPage: View {
     private var isFiltering: Bool { !query.trimmed.isEmpty }
     private var isHistoryOpen: Bool { historyExpanded || isFiltering }
     private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.39) }
+    private var busy: Bool { foldingTrip != nil || stowingTrip != nil || shrinkingTrip != nil || hiddenTrip != nil }
+
     var body: some View {
         let active = trips.filter(matchesSearch)
         let archived = history.filter(matchesSearch)
         let rows = rowsForDisplay(active: active, archived: archived)
-        let stacked = isHistoryOpen ? [] : Array(archived.prefix(3).map(\.id))
 
-        return ScrollView {
-            VStack(spacing: 0) {
-                header.padding(.top, 14).padding(.bottom, 13)
-                ForEach(rows) { entry in
-                    switch entry {
-                    case .empty:
-                        emptyState.padding(.vertical, 10)
-                    case .historyShelf:
-                        historyShelf(archived).padding(.top, 19).padding(.bottom, 16)
-                    case .card(let trip):
-                        let index = stacked.firstIndex(of: trip.id)
-                        row(for: trip, stacked: index != nil, rows: rows)
-                            .padding(.top, index.map { $0 == 0 ? 0 : stackedGap - stackedHeight } ?? 10)
-                            .padding(.bottom, index == nil ? cardSpacing - 10 : 0)
-                            .zIndex(draggedTrip == trip.id || settlingTrip == trip.id ? 5 : Double(3 - (index ?? 3)))
-                    }
+        return List {
+            header
+                .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 13, trailing: 20))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+
+            ForEach(rows) { entry in
+                switch entry {
+                case .empty:
+                    emptyState
+                        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 12, trailing: 20))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(true)
+                case .historyShelf:
+                    historyShelf(archived)
+                        .listRowInsets(EdgeInsets(top: 19, leading: 20, bottom: 16, trailing: 20))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(true)
+                case .card(let trip):
+                    row(for: trip)
+                        .moveDisabled(busy || (active + archived).filter { $0.listGroup == trip.listGroup }.count < 2)
                 }
             }
-            .padding(.horizontal, 20)
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
+            .onMove { offsets, destination in
+                moveRows(rows, from: offsets, to: destination)
+            }
         }
+        .listStyle(.plain)
         .scrollDismissesKeyboard(.interactively)
+        .animation(motion, value: rows.map(\.id))
         .scrollIndicators(.hidden)
+        .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 24, for: .scrollContent)
         .background { TravelBackground() }
-        .onChange(of: rows.map(\.id)) { _, ids in
-            if let revealedTrip, !ids.contains(.trip(revealedTrip)) { closeSwipe() }
-        }
         .onChange(of: history.isEmpty) { _, isEmpty in
             if isEmpty { historyExpanded = false }
         }
@@ -101,7 +100,7 @@ struct TripsPage: View {
             set: { if !$0 { tripToDelete = nil } }
         ), presenting: tripToDelete) { trip in
             Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { withAnimation(motion) { _ = delete(trip) } }
+            Button("删除", role: .destructive) { animateDeletion(trip) }
         } message: { trip in
             Text("「\(trip.title)」的行程、清单、票券和提醒都会从设备移除。")
         }
@@ -166,31 +165,37 @@ struct TripsPage: View {
         if active.isEmpty && (!isFiltering || archived.isEmpty) { rows.append(.empty) }
         if !archived.isEmpty {
             rows.append(.historyShelf)
-            rows.append(contentsOf: (isHistoryOpen ? archived : Array(archived.prefix(3))).map(LibraryRow.card))
+            rows.append(contentsOf: archived.filter { isHistoryOpen || $0.id == foldingTrip }.map(LibraryRow.card))
         }
         return rows
     }
 
-    private func move(_ trip: Trip, by delta: Int, among rows: [LibraryRow]) {
-        var visible = rows.compactMap(\.trip).filter { $0.listGroup == trip.listGroup }.map(\.id)
-        guard let index = visible.firstIndex(of: trip.id) else { return }
-        let destination = min(max(index + delta, 0), visible.count - 1)
-        guard destination != index else { return }
-        let matching = Set(visible)
-        visible.remove(at: index)
-        visible.insert(trip.id, at: destination)
-        var replacement = visible.makeIterator()
-        let order = (trips + history).filter { $0.listGroup == trip.listGroup }.map {
-            matching.contains($0.id) ? (replacement.next() ?? $0.id) : $0.id
+    private func moveRows(_ rows: [LibraryRow], from offsets: IndexSet, to destination: Int) {
+        guard !busy, let index = offsets.first, rows.indices.contains(index),
+              let group = rows[index].trip?.listGroup,
+              offsets.allSatisfy({ rows.indices.contains($0) && rows[$0].trip?.listGroup == group }),
+              (0...rows.count).contains(destination) else { return }
+
+        var proposed = rows
+        proposed.move(fromOffsets: offsets, toOffset: destination)
+        let visibleBefore = rows.compactMap(\.trip).filter { $0.listGroup == group }.map(\.id)
+        let visibleAfter = proposed.compactMap(\.trip).filter { $0.listGroup == group }.map(\.id)
+        guard visibleBefore != visibleAfter else { return }
+        let visible = Set(visibleBefore)
+        var replacement = visibleAfter.makeIterator()
+        let order = (trips + history).filter { $0.listGroup == group }.map { trip in
+            visible.contains(trip.id) ? (replacement.next() ?? trip.id) : trip.id
         }
-        _ = reorder(order, trip.listGroup)
+        withAnimation(motion) { _ = reorder(order, group) }
     }
 
     private func historyShelf(_ archived: [Trip]) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let stack = archived.filter { $0.id != foldingTrip || $0.id == stowingTrip }
+        return VStack(alignment: .leading, spacing: 18) {
             Divider().overlay(Palette.edge)
             Button {
-                toggleHistory()
+                guard !isFiltering && !busy else { return }
+                withAnimation(motion) { historyExpanded.toggle() }
             } label: {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 10) {
@@ -209,11 +214,15 @@ struct TripsPage: View {
                                 .background(Palette.panel, in: Circle())
                         }
                     }
+                    if !isHistoryOpen && !stack.isEmpty {
+                        historyStack(stack)
+                            .transition(.offset(y: -10).combined(with: .opacity))
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isFiltering || draggedTrip != nil)
+            .disabled(isFiltering || busy)
             .accessibilityLabel("历史旅程，\(archived.count) 趟已回程")
             .accessibilityValue(isHistoryOpen ? "已展开" : "已折叠")
             .accessibilityHint(isHistoryOpen ? "收起卡片" : "展开卡片")
@@ -222,186 +231,118 @@ struct TripsPage: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func toggleHistory() {
-        guard !isFiltering && draggedTrip == nil else { return }
-        withAnimation(motion) {
-            closeSwipe()
-            historyExpanded.toggle()
+    private func historyStack(_ archived: [Trip]) -> some View {
+        let visible = Array(archived.prefix(3))
+        let gap: CGFloat = 28
+        let height: CGFloat = 140
+
+        return ZStack(alignment: .top) {
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, trip in
+                TripCover(trip: trip, showDates: false, height: height)
+                    .scaleEffect(1 - CGFloat(index) * 0.047, anchor: .top)
+                    .offset(y: CGFloat(visible.count - 1 - index) * gap)
+                    .shadow(color: Palette.ink.opacity(0.16), radius: 9, x: 0, y: 4)
+                    .zIndex(Double(visible.count - index))
+            }
         }
+        .frame(height: height + CGFloat(max(0, visible.count - 1)) * gap)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 
-    private func row(for trip: Trip, stacked: Bool, rows: [LibraryRow]) -> some View {
-        let actionsWidth: CGFloat = trip.isHistorical ? 136 : 204
-        let offset = revealedTrip == trip.id && !stacked ? revealOffset : 0
-        let group = rows.compactMap(\.trip).filter { $0.listGroup == trip.listGroup }
-        let canReorder = !stacked && group.count > 1
-        let lifted = draggedTrip == trip.id
+    private func row(for trip: Trip) -> some View {
+        let historical = trip.isHistorical
         let pinTitle = trip.pinnedAt == nil ? "置顶" : "取消置顶"
         let pinIcon = trip.pinnedAt == nil ? "pin" : "pin.slash"
 
-        return ZStack(alignment: offset > 0 ? .leading : .trailing) {
-            if offset != 0 {
-                HStack(spacing: 0) {
-                    if offset > 0 {
-                        swipeButton(trip.isHistorical ? "重游" : "已回程",
-                                    icon: trip.isHistorical ? "arrow.counterclockwise" : "archivebox",
-                                    color: Palette.aqua) { changeHistory(for: trip) }
-                    } else {
-                        swipeButton("分享", icon: "square.and.arrow.up", color: Palette.aqua) {
-                            withAnimation(motion) { closeSwipe() }
-                            showSharePlaceholder = true
-                        }
-                        if !trip.isHistorical {
-                            swipeButton(pinTitle, icon: pinIcon, color: Palette.accent) { changePin(for: trip) }
-                        }
-                        swipeButton("删除", icon: "trash", color: .red) {
-                            withAnimation(motion) { closeSwipe() }
-                            tripToDelete = trip
-                        }
-                    }
-                }
-                .frame(height: cardHeight - 14)
-                .clipShape(.rect(cornerRadius: 22))
-                .padding(.vertical, 7)
+        return ZStack(alignment: .topTrailing) {
+            Button {
+                searchFocused = false
+                if historical { viewingHistory = trip }
+                else { select(trip) }
+            } label: {
+                TripCover(trip: trip, showsTripInfo: true, isCurrent: current == trip.id)
+                    .contentShape(.rect(cornerRadius: 28))
             }
+            .buttonStyle(.plain)
 
-            ZStack(alignment: .topTrailing) {
-                Button {
-                    if stacked { toggleHistory(); return }
-                    if revealedTrip != nil {
-                        withAnimation(motion) { closeSwipe() }
-                        return
-                    }
-                    searchFocused = false
-                    if trip.isHistorical { viewingHistory = trip }
-                    else { select(trip) }
-                } label: {
-                    TripCover(trip: trip, showDates: !stacked, height: stacked ? stackedHeight : cardHeight,
-                              showsTripInfo: !stacked, isCurrent: current == trip.id)
-                        .contentShape(.rect(cornerRadius: 28))
-                }
-                .buttonStyle(.plain)
-
-                if !trip.isHistorical {
-                    GlassIconButton(icon: "pencil", title: "编辑 \(trip.title)") { edit(trip) }.padding(13)
-                }
+            if !historical {
+                GlassIconButton(icon: "pencil", title: "编辑 \(trip.title)") { edit(trip) }
+                    .padding(13)
             }
-            .contentShape(.rect(cornerRadius: 28))
-            .scaleEffect(stacked ? 0.97 : lifted && !reduceMotion ? 1.02 : 1)
-            .shadow(color: Palette.ink.opacity(lifted ? 0.22 : stacked ? 0.15 : 0),
-                    radius: lifted ? 14 : 8, x: 0, y: lifted ? 7 : 3)
-            .offset(x: offset)
-            .gesture(HorizontalCardPan(enabled: !stacked && draggedTrip == nil) { pan in
-                swipe(trip.id, pan: pan, actionsWidth: actionsWidth)
-            })
-            .gesture(CardHold(enabled: canReorder) { hold in
-                drag(trip, hold: hold, rows: rows)
-            })
         }
-        .frame(height: stacked ? stackedHeight : cardHeight)
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
-        .offset(y: lifted ? dragOffset : 0)
-        .accessibilityHidden(stacked)
-        .accessibilityActions {
-            if !stacked {
-                Button(trip.isHistorical ? "重游" : "已回程") { changeHistory(for: trip) }
-                if !trip.isHistorical { Button(pinTitle) { changePin(for: trip) } }
-                Button("删除") { tripToDelete = trip }
-                Button("分享") { showSharePlaceholder = true }
-                if trip.id != group.first?.id {
-                    Button("上移") { animateMove(trip.id) { move(trip, by: -1, among: rows) } }
+        .scaleEffect(x: stowingTrip == trip.id ? 0.94 : 1,
+                     y: shrinkingTrip == trip.id ? 0.009 : (stowingTrip == trip.id ? 0.23 : 1),
+                     anchor: stowingTrip == trip.id ? .top : .center)
+        .offset(y: stowingTrip == trip.id ? -14 : 0)
+        .opacity(hiddenTrip == trip.id || stowingTrip == trip.id ? 0 : 1)
+        .allowsHitTesting(shrinkingTrip != trip.id && hiddenTrip != trip.id && foldingTrip != trip.id)
+        .contentShape(.dragPreview, .rect(cornerRadius: 28))
+        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 12, trailing: 20))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if historical {
+                Button("重游", systemImage: "arrow.counterclockwise") {
+                    if !busy { withAnimation(motion) { restore(trip) } }
                 }
-                if trip.id != group.last?.id {
-                    Button("下移") { animateMove(trip.id) { move(trip, by: 1, among: rows) } }
+                .tint(Palette.accent)
+            } else {
+                Button("已回程", systemImage: "archivebox") { archiveAndFold(trip) }
+                    .tint(Palette.aqua)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("删除", systemImage: "trash") { if !busy { tripToDelete = trip } }
+                .tint(.red)
+            if !historical {
+                Button(pinTitle, systemImage: pinIcon) {
+                    if !busy { withAnimation(motion) { togglePin(trip) } }
                 }
+                .tint(Palette.accent)
             }
+            Button("分享", systemImage: "square.and.arrow.up") { showSharePlaceholder = true }
+                .tint(Palette.aqua)
         }
     }
 
-    private func swipeButton(_ title: String, icon: String, color: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .labelStyle(.titleAndIcon)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 68)
-                .frame(maxHeight: .infinity)
-                .background(color)
+    private func archiveAndFold(_ trip: Trip) {
+        guard !busy else { return }
+        withAnimation(motion) {
+            if archive(trip) && !isHistoryOpen && !reduceMotion { foldingTrip = trip.id }
         }
-        .buttonStyle(.plain)
+        guard foldingTrip == trip.id else { return }
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(390))
+            withAnimation(.smooth(duration: 0.28)) { stowingTrip = trip.id }
+            try? await Task.sleep(for: .milliseconds(280))
+            withAnimation(.smooth(duration: 0.32)) { foldingTrip = nil }
+            try? await Task.sleep(for: .milliseconds(320))
+            stowingTrip = nil
+        }
     }
 
-    private func swipe(_ id: UUID, pan: UIPanGestureRecognizer, actionsWidth: CGFloat) {
-        let translation = pan.translation(in: pan.view?.window).x
-        switch pan.state {
-        case .began:
-            swipeOrigin = revealedTrip == id ? revealOffset : 0
-            revealedTrip = id
-            revealOffset = swipeOrigin
-        case .changed:
-            guard revealedTrip == id else { return }
-            revealOffset = min(68, max(-actionsWidth, swipeOrigin + translation))
-        case .ended, .cancelled, .failed:
-            guard revealedTrip == id else { return }
-            withAnimation(motion) {
-                let finalOffset = swipeOrigin + translation
-                if pan.state != .ended || abs(finalOffset) < 34 { closeSwipe() }
-                else { revealOffset = finalOffset > 0 ? 68 : -actionsWidth }
+    private func animateDeletion(_ trip: Trip) {
+        guard !busy else { return }
+        if reduceMotion {
+            _ = delete(trip)
+            return
+        }
+
+        withAnimation(.easeInOut(duration: 0.26)) { shrinkingTrip = trip.id }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(260))
+            withAnimation(.easeOut(duration: 0.23)) { hiddenTrip = trip.id }
+            try? await Task.sleep(for: .milliseconds(230))
+            let removed = withAnimation(.smooth(duration: 0.39)) { delete(trip) }
+            if removed { try? await Task.sleep(for: .milliseconds(390)) }
+            withAnimation(.easeOut(duration: 0.22)) {
+                shrinkingTrip = nil
+                hiddenTrip = nil
             }
-        default: break
-        }
-    }
-
-    private func closeSwipe() {
-        revealedTrip = nil
-        revealOffset = 0
-    }
-
-    private func drag(_ trip: Trip, hold: UILongPressGestureRecognizer, rows: [LibraryRow]) {
-        let y = hold.location(in: hold.view?.window).y
-        switch hold.state {
-        case .began:
-            withAnimation(motion) {
-                closeSwipe()
-                draggedTrip = trip.id
-                dragStart = y
-            }
-        case .changed:
-            if draggedTrip == trip.id { dragOffset = y - dragStart }
-        case .ended, .cancelled, .failed:
-            guard draggedTrip == trip.id else { return }
-            let steps = Int(((y - dragStart) / (cardHeight + cardSpacing)).rounded())
-            animateMove(trip.id) {
-                if hold.state == .ended { move(trip, by: steps, among: rows) }
-                dragOffset = 0
-                draggedTrip = nil
-            }
-        default: break
-        }
-    }
-
-    private func animateMove(_ id: UUID, changes: () -> Void) {
-        settlingTrip = id
-        withAnimation(motion, completionCriteria: .removed) {
-            changes()
-        } completion: {
-            if settlingTrip == id { settlingTrip = nil }
-        }
-    }
-
-    private func changePin(for trip: Trip) {
-        animateMove(trip.id) {
-            closeSwipe()
-            togglePin(trip)
-        }
-    }
-
-    private func changeHistory(for trip: Trip) {
-        animateMove(trip.id) {
-            closeSwipe()
-            if trip.isHistorical { restore(trip) }
-            else { _ = archive(trip) }
         }
     }
 }
@@ -460,7 +401,6 @@ struct ChecklistPage: View {
     @State private var groupsOpenByDefault: Bool
     @State private var groupOverrides: [GroupID: Bool] = [:]
     @State private var editor: EditorRoute?
-    @State private var checklistOptions: ChecklistItem?
     @State private var completedFeedback = 0
     @State private var finishedFeedback = 0
     @State private var celebration: Date?
@@ -525,13 +465,6 @@ struct ChecklistPage: View {
             do { try await Task.sleep(for: .milliseconds(2800)) }
             catch { return }
             if celebration == started { celebration = nil }
-        }
-        .confirmationDialog("清单项目", isPresented: Binding(
-            get: { checklistOptions != nil },
-            set: { if !$0 { checklistOptions = nil } }
-        ), presenting: checklistOptions) { item in
-            Button("编辑", systemImage: "pencil") { editItem(item) }
-            Button("移除", systemImage: "trash", role: .destructive) { removeItem(item) }
         }
         .sheet(item: $editor) { route in
             ChecklistEntry(item: route.item, phase: route.phase) { item in
@@ -712,21 +645,15 @@ struct ChecklistPage: View {
         }
         .buttonStyle(.plain)
         .accessibilityValue(item.done ? "已完成" : "未完成")
-        .gesture(CardHold { hold in
-            if hold.state == .began { checklistOptions = item }
-        })
-        .accessibilityActions {
-            Button("编辑") { editItem(item) }
-            Button("移除") { removeItem(item) }
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
+        .contextMenu {
+            Button("编辑", systemImage: "pencil") {
+                editor = EditorRoute(item: item, phase: item.phase)
+            }
+            Button("移除", systemImage: "trash", role: .destructive) {
+                updateChecklist { $0.checklist.removeAll { $0.id == item.id } }
+            }
         }
-    }
-
-    private func editItem(_ item: ChecklistItem) {
-        editor = EditorRoute(item: item, phase: item.phase)
-    }
-
-    private func removeItem(_ item: ChecklistItem) {
-        updateChecklist { $0.checklist.removeAll { $0.id == item.id } }
     }
 
     @ViewBuilder
