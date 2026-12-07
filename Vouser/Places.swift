@@ -368,7 +368,7 @@ struct PlaceSearchSheet: View {
         request.naturalLanguageQuery = region.isEmpty ? keyword : "\(keyword) \(PlaceRegionSelector.label(region))"
         let response = try await MKLocalSearch(request: request).start()
         return response.mapItems.filter {
-            region.isEmpty || $0.addressRepresentations?.regionCode?.uppercased() == region
+            region.isEmpty || $0.placemark.isoCountryCode?.uppercased() == region
         }.map(TravelPlace.init(mapItem:))
     }
 

@@ -391,7 +391,7 @@ struct TripsPage: View {
             let destinations = Dictionary(uniqueKeysWithValues: cards.map { card in
                 if let frame = destinationFrame(for: card.id) { return (card.id, frame) }
                 let y = exitsAbove ? -card.originalFrame.height : viewport.height
-                let fallback = card.id == trip.id ? card.originalFrame.offsetBy(x: 0, y: y - card.originalFrame.minY)
+                let fallback = card.id == trip.id ? card.originalFrame.offsetBy(dx: 0, dy: y - card.originalFrame.minY)
                     : card.originalFrame
                 return (card.id, fallback)
             })

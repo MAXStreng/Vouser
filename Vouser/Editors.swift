@@ -160,7 +160,7 @@ private struct ZonePicker: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(Self.cities[identifier] ?? identifier.zoneLabel)
                                 .foregroundStyle(.primary)
-                            Text(identifier).font(.caption).foregroundStyle(.secondary)
+                            Text(zoneCode(identifier)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Text(identifier.travelZone.utcOffsetLabel(at: date))
@@ -176,5 +176,11 @@ private struct ZonePicker: View {
         .navigationTitle("选择时区")
         .navigationBarTitleDisplayMode(.inline)
     }
-}
 
+    private func zoneCode(_ identifier: String) -> String {
+        guard let abbreviation = identifier.travelZone.abbreviation(for: date),
+              abbreviation != identifier,
+              !abbreviation.hasPrefix("GMT+"), !abbreviation.hasPrefix("GMT-") else { return identifier }
+        return "\(identifier) · \(abbreviation)"
+    }
+}

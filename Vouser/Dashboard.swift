@@ -425,7 +425,7 @@ struct Dashboard: View {
     private func move(_ id: UUID, by step: Int) {
         guard var latest = store.trip(trip.id) else { return }
         latest.moveStop(id, by: step)
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.38)) { store.save(latest) }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.38)) { _ = store.save(latest) }
     }
 }
 
