@@ -245,13 +245,11 @@ struct ItineraryMap: View {
             }
         }
         .sheet(item: $scheduling) { stop in
-            let today = trip.today()
-            let target = trip.contains(today) ? today : day
-            QuickScheduleSheet(day: target, zoneID: stop.zoneID, title: stop.title) { time in
+            ScheduleStopSheet(trip: trip, stop: stop, initialDay: day) { time in
                 guard var latest = store.trip(trip.id),
                       latest.stops.contains(where: { $0.id == stop.id && $0.start == nil }) else { return }
                 latest.reschedule(stop.id, at: time)
-                if store.save(latest) { requestedDay = target }
+                if store.save(latest) { requestedDay = TravelDay(time, in: stop.zone) }
             }
         }
         .sheet(item: $choosingPlace) { stop in
@@ -464,7 +462,7 @@ struct ItineraryMap: View {
     }
 
     private func scheduleButton(_ stop: Stop) -> some View {
-        Button(trip.contains(trip.today()) ? "排入今日下午" : "排入所选日期", systemImage: "calendar.badge.plus") {
+        Button("排定日期", systemImage: "calendar.badge.plus") {
             scheduling = stop
         }
         .font(.caption).buttonStyle(.glass)
@@ -749,5 +747,169 @@ struct DailyRouteSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
+    }
+}
+
+private struct ScheduleStopSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let trip: Trip
+    let stop: Stop
+    var save: (Date) -> Void
+
+    @State private var selectedDay: TravelDay
+    @State private var selectedTime: Date
+    @State private var selectedSuggestionID: String?
+
+    private struct Suggestion: Identifiable {
+        let day: TravelDay
+        let start: Date
+        let end: Date
+        var id: String { "\(day)-\(start.timeIntervalSince1970)" }
+    }
+
+    init(trip: Trip, stop: Stop, initialDay: TravelDay, save: @escaping (Date) -> Void) {
+        self.trip = trip
+        self.stop = stop
+        self.save = save
+        let zone = stop.zone
+        let day = trip.contains(initialDay) ? initialDay : trip.initialDay()
+        let suggestions = Self.suggestions(for: trip, stop: stop)
+        _selectedDay = State(initialValue: day)
+        _selectedTime = State(initialValue: suggestions.first(where: { $0.day == day })?.start
+            ?? day.date(in: zone, hour: 15))
+    }
+
+    private var suggestions: [Suggestion] { Self.suggestions(for: trip, stop: stop) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("日期", selection: Binding(
+                        get: { selectedDay },
+                        set: { day in
+                            selectedDay = day
+                            selectedTime = day.date(in: stop.zone, hour: 15)
+                            selectedSuggestionID = nil
+                        }
+                    )) {
+                        ForEach(trip.days) { Text($0.display("M月d日 EEE")).tag($0) }
+                    }
+                } header: {
+                    Text(stop.title)
+                }
+
+                Section {
+                    if suggestions.isEmpty {
+                        Text("当前没有足够空档，请使用自定义时间。")
+                            .font(.subheadline)
+                            .foregroundStyle(Palette.muted)
+                    } else {
+                        ForEach(suggestions) { suggestion in
+                            Button {
+                                selectedSuggestionID = suggestion.id
+                                selectedDay = suggestion.day
+                                selectedTime = suggestion.start
+                            } label: {
+                                HStack(spacing: 11) {
+                                    Image(systemName: selectedSuggestionID == suggestion.id
+                                          ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(selectedSuggestionID == suggestion.id
+                                                         ? Palette.accent : Palette.muted)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("\(suggestion.day.display("M月d日")) · \(suggestion.start.travelText("HH:mm", in: stop.zone)) 起")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(Palette.ink)
+                                        Text("可开始至 \(suggestion.end.travelText("HH:mm", in: stop.zone))")
+                                            .font(.caption)
+                                            .foregroundStyle(Palette.muted)
+                                    }
+                                    Spacer(minLength: 4)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } header: {
+                    Text("空档建议")
+                } footer: {
+                    Text("按整趟旅行的空档期推荐，不会与其他已定事项重叠。")
+                }
+
+                Section("自定义时间") {
+                    DatePicker("开始时间", selection: Binding(
+                        get: { selectedTime },
+                        set: { value in
+                            selectedTime = value
+                            selectedSuggestionID = nil
+                        }
+                    ), displayedComponents: [.hourAndMinute])
+                        .environment(\.timeZone, stop.zone)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background { TravelBackground() }
+            .navigationTitle("排定日期")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("排定") {
+                        save(selectedTime)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private static func suggestions(for trip: Trip, stop: Stop, now: Date = .now) -> [Suggestion] {
+        let zone = stop.zone
+        let calendar = TravelDay.calendar(zone)
+        var result: [Suggestion] = []
+
+        for day in trip.days {
+            let dayStart = day.date(in: zone, hour: 0)
+            let dayEnd = day.adding(1).date(in: zone, hour: 0)
+            guard dayEnd > now else { continue }
+
+            let timed = trip.stops(on: day, timed: true)
+                .sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
+            var cursor = max(dayStart, day.date(in: zone, hour: 8))
+            if day == trip.today() { cursor = max(cursor, now) }
+
+            for item in timed {
+                guard let start = item.start, start < dayEnd else { continue }
+                if start > cursor {
+                    appendGap(from: cursor, to: start, day: day, stop: stop, zone: zone,
+                              calendar: calendar, now: now, into: &result)
+                }
+                cursor = max(cursor, item.scheduledEnd ?? item.start)
+            }
+            if cursor < dayEnd {
+                appendGap(from: cursor, to: dayEnd, day: day, stop: stop, zone: zone,
+                          calendar: calendar, now: now, into: &result)
+            }
+        }
+        return result.sorted {
+            if $0.day != $1.day { return $0.day < $1.day }
+            return $0.start < $1.start
+        }
+    }
+
+    private static func appendGap(from start: Date, to end: Date, day: TravelDay, stop: Stop,
+                                  zone: TimeZone, calendar: Calendar, now: Date,
+                                  into result: inout [Suggestion]) {
+        guard end > start,
+              let available = stop.availableStarts(in: DateInterval(start: start, end: end)) else { return }
+        let lower = max(available.lowerBound, now)
+        guard available.upperBound > lower else { return }
+        let minute = calendar.component(.minute, from: lower)
+        let add = (5 - minute % 5) % 5
+        let proposed = calendar.date(byAdding: .minute, value: add, to: lower) ?? lower
+        guard proposed <= available.upperBound else { return }
+        result.append(Suggestion(day: day, start: proposed, end: available.upperBound))
     }
 }
