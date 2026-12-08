@@ -578,7 +578,7 @@ struct Dashboard: View {
 
     private func connector(from current: Stop, to next: Stop, now: Date, unscheduled: [Stop]) -> some View {
         let interval = gapInterval(from: current, to: next)
-        InterStopConnectorView(
+        return InterStopConnectorView(
             current: current,
             next: next,
             gap: gapMinutes(from: current, to: next),
