@@ -308,6 +308,28 @@ extension Stop {
 extension Trip {
     func conflicts(with stop: Stop) -> [Stop] { stops.filter { $0.conflicts(with: stop) } }
 
+    func gaps(in window: DateInterval) -> [DateInterval] {
+        let occupied = stops.compactMap { stop -> DateInterval? in
+            guard let start = stop.start, start < window.end else { return nil }
+            let end = max(stop.scheduledEnd ?? start, start.addingTimeInterval(60))
+            guard end > window.start else { return nil }
+            return DateInterval(start: max(start, window.start), end: min(end, window.end))
+        }.sorted { $0.start < $1.start }
+
+        var gaps: [DateInterval] = []
+        var cursor = window.start
+        for interval in occupied {
+            if cursor < interval.start {
+                gaps.append(DateInterval(start: cursor, end: interval.start))
+            }
+            cursor = max(cursor, interval.end)
+        }
+        if cursor < window.end {
+            gaps.append(DateInterval(start: cursor, end: window.end))
+        }
+        return gaps
+    }
+
     func suggestedUntimedOrder(on day: TravelDay) -> [UUID] {
         let timed = stops(on: day, timed: true).filter { $0.navigablePlace.coordinates != nil }
         let untimed = stops(on: day, timed: false)

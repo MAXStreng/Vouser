@@ -722,54 +722,31 @@ extension Stop {
 
 @MainActor
 @Observable
-final class InterStopTransitStore {
-    struct Estimate: Equatable {
-        let profile: String
+private final class InterStopTransitStore {
+    struct Request: Hashable {
+        let source: TravelPlace
+        let destination: TravelPlace
+        let mode: RouteMode
+        let configuration: RouteConfiguration
+    }
+
+    struct Estimate {
         let distance: Double
         let duration: Double
     }
 
     static let shared = InterStopTransitStore()
-
-    private(set) var estimates: [String: Estimate] = [:]
-    private(set) var loading: Set<String> = []
-    private(set) var failed: Set<String> = []
+    private(set) var estimates: [Request: Estimate] = [:]
 
     private init() {}
 
-    static func key(from source: TravelPlace, to destination: TravelPlace, profile: String) -> String {
-        guard let a = source.coordinates, let b = destination.coordinates else { return "" }
-        return String(format: "%@:%.5f,%.5f>%.5f,%.5f", profile, a.latitude, a.longitude, b.latitude, b.longitude)
-    }
-
-    func load(from source: TravelPlace, to destination: TravelPlace, profile: String) async {
-        guard source.approximateDistance(to: destination) != nil else { return }
-        let key = Self.key(from: source, to: destination, profile: profile)
-        guard !key.isEmpty, estimates[key] == nil, !loading.contains(key) else { return }
-        loading.insert(key)
-        failed.remove(key)
-        defer { loading.remove(key) }
-
-        let mainland = GeographicMapProvider.route(from: source, to: destination) == .amap
-        let provider: GeographicMapProvider = mainland ? .amap : .tomTom
-        var keys = MapServiceKeys()
-        if mainland {
-            keys.amapWeb = VouserBuiltInKeys.amapWeb
-        } else {
-            keys.tomTom = VouserBuiltInKeys.tomTom
-        }
-        if let commercial = try? await CommercialMapServices.shared.route(
-            from: source, to: destination, walking: profile == "foot", provider: provider, keys: keys
-        ) {
-            estimates[key] = Estimate(profile: profile, distance: commercial.distance, duration: commercial.duration)
-            return
-        }
-
-        if let route = try? await OpenStreetRoutes.shared.route(profile: profile, from: source, to: destination) {
-            estimates[key] = Estimate(profile: profile, distance: route.distance, duration: route.duration)
-            return
-        }
-        failed.insert(key)
+    func load(_ request: Request) async {
+        guard estimates[request] == nil else { return }
+        guard let route = await ItineraryRouting.find(from: request.source, to: request.destination,
+                                                      mode: request.mode, configuration: request.configuration),
+              !Task.isCancelled else { return }
+        if estimates.count >= 96 { estimates.removeAll(keepingCapacity: true) }
+        estimates[request] = Estimate(distance: route.distance, duration: route.expectedTravelTime)
     }
 }
 
@@ -791,7 +768,9 @@ private struct InterStopConnectorView: View {
     let chooseGap: (DateInterval, [Stop]) -> Void
     let dropGap: (UUID) -> Void
 
+    @AppStorage("travelDistance") private var distanceStyle = TravelDistance.metric
     @State private var transit = InterStopTransitStore.shared
+    @State private var loadingRequest: InterStopTransitStore.Request?
     @State private var isDropTargeted = false
     @Environment(\.openURL) private var openURL
 
@@ -801,12 +780,15 @@ private struct InterStopConnectorView: View {
         if let selectedMode { return selectedMode }
         return (source.approximateDistance(to: destination) ?? 0) < 2_500 ? .foot : .car
     }
-    private var key: String {
-        InterStopTransitStore.key(from: source, to: destination, profile: mode.rawValue)
+    private var request: InterStopTransitStore.Request? {
+        guard source.coordinates != nil, destination.coordinates != nil,
+              source.mapsDestination != destination.mapsDestination else { return nil }
+        return .init(source: source, destination: destination, mode: mode == .foot ? .walking : .driving,
+                     configuration: .current)
     }
-    private var estimate: InterStopTransitStore.Estimate? { transit.estimates[key] }
 
     var body: some View {
+        let request = request
         HStack(alignment: .top, spacing: 8) {
             Color.clear.frame(width: 46, height: 1)
             Color.clear
@@ -814,7 +796,7 @@ private struct InterStopConnectorView: View {
                 .frame(maxHeight: .infinity)
                 .frame(width: 10)
             VStack(alignment: .leading, spacing: 5) {
-                transitPill
+                transitPill(request)
                 if let gap, gap > 120, let gapInterval {
                     if unscheduled.isEmpty {
                         gapPill("空档期约 \(gapText(gap))")
@@ -830,9 +812,12 @@ private struct InterStopConnectorView: View {
             }
             .padding(.vertical, 6)
         }
-        .task(id: key) {
-            guard !key.isEmpty else { return }
-            await transit.load(from: source, to: destination, profile: mode.rawValue)
+        .task(id: request) {
+            loadingRequest = nil
+            guard let request, transit.estimates[request] == nil else { return }
+            loadingRequest = request
+            await transit.load(request)
+            if !Task.isCancelled { loadingRequest = nil }
         }
         .dropDestination(for: String.self) { items, _ in
             guard gapInterval != nil,
@@ -853,11 +838,11 @@ private struct InterStopConnectorView: View {
         }
     }
 
-    private var transitSummary: String? {
-        if let estimate {
+    private func transitSummary(_ request: InterStopTransitStore.Request?) -> String? {
+        if let request, let estimate = transit.estimates[request] {
             return "\(distanceText(estimate.distance)) · 约 \(minutesText(estimate.duration))"
         }
-        if transit.loading.contains(key) { return "正在计算路线…" }
+        if let request, loadingRequest == request { return "正在计算路线…" }
         if let straight = source.approximateDistance(to: destination) {
             return "直线约 \(distanceText(straight))"
         }
@@ -865,8 +850,8 @@ private struct InterStopConnectorView: View {
     }
 
     @ViewBuilder
-    private var transitPill: some View {
-        if let summary = transitSummary {
+    private func transitPill(_ request: InterStopTransitStore.Request?) -> some View {
+        if let summary = transitSummary(request) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     modeButton
@@ -939,7 +924,7 @@ private struct InterStopConnectorView: View {
     }
 
     private func distanceText(_ meters: Double) -> String {
-        meters >= 1_000 ? String(format: "%.1f km", meters / 1_000) : "\(Int(meters.rounded())) m"
+        distanceStyle.text(meters: meters)
     }
 
     private func minutesText(_ seconds: Double) -> String {

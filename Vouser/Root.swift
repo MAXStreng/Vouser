@@ -69,10 +69,18 @@ struct VouserRoot: View {
         let history = store.trips.filter(\.isHistorical).sorted(by: Trip.comesBeforeInList)
         return TabView(selection: $tab) {
             Tab(VouserTab.trips.title, systemImage: VouserTab.trips.icon, value: VouserTab.trips) {
-                TripsPage(trips: trips, history: history, current: primaryTrip?.id, add: newTrip, select: openTripFromLibrary,
-                          edit: { sheet = .tripEditor($0.id) }, togglePin: togglePin,
-                          archive: archiveTrip, restore: restoreTrip, delete: deleteTrip,
-                          reorder: { store.reorderTrips($0, in: $1) })
+                NavigationStack {
+                    TripsPage(trips: trips, history: history, current: primaryTrip?.id, add: newTrip, select: openTripFromLibrary,
+                              edit: { sheet = .tripEditor($0.id) }, togglePin: togglePin,
+                              archive: archiveTrip, restore: restoreTrip, delete: deleteTrip,
+                              reorder: { store.reorderTrips($0, in: $1) })
+                        .tabPageTitle(VouserTab.trips.title)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("新建旅行", systemImage: "plus", action: newTrip)
+                            }
+                        }
+                }
             }
 
             Tab(VouserTab.home.title, systemImage: VouserTab.home.icon, value: VouserTab.home) {
@@ -87,22 +95,18 @@ struct VouserRoot: View {
                                 .offset(y: tripEntrance == nil ? 0 : 18)
                                 .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                         } else {
-                            VStack(spacing: 20) {
-                                BrandMark()
-                                EmptyTravelState(icon: "airplane", title: "安排第一趟旅行",
-                                                 message: "先选目的地和日期，再添加旅途中的每一站。")
-                                Button("新建旅行", systemImage: "plus", action: newTrip)
-                                    .buttonStyle(.glassProminent)
-                            }
-                            .padding(22)
+                            emptyTab(
+                                icon: "point.topleft.down.to.point.bottomright.curvepath",
+                                messages: ["下一站，由你决定", "把想去的地方，排成一段旅程", "一天的精彩，从第一站开始"],
+                                detail: "新建旅行后，就能安排每天的行程。"
+                            )
                             .transition(.opacity)
                         }
                     }
                     .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { TravelBackground() }
-                    .navigationTitle("Vouser")
-                    .navigationBarTitleDisplayMode(.large)
+                    .tabPageTitle(VouserTab.home.title)
                     .toolbar {
                         if primaryTrip != nil {
                             ToolbarItem(placement: .topBarLeading) {
@@ -117,44 +121,44 @@ struct VouserRoot: View {
             }
 
             Tab(VouserTab.map.title, systemImage: VouserTab.map.icon, value: VouserTab.map) {
-                Group {
-                    if let trip = primaryTrip {
-                        ItineraryMap(trip: trip, requestedDay: $mapDay) { stop in
-                            sheet = .stopDetail(trip.id, stop)
+                NavigationStack {
+                    Group {
+                        if let trip = primaryTrip {
+                            ItineraryMap(trip: trip, requestedDay: $mapDay) { stop in
+                                sheet = .stopDetail(trip.id, stop)
+                            }
+                            .id(trip.id)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        } else {
+                            emptyTab(icon: "map",
+                                     messages: ["地图在等第一处风景", "把想去的地方，留在旅途里", "下一段路，从添加地点开始"],
+                                     detail: "创建旅行并添加地点后，路线与地点会自动出现在这里。")
+                                .transition(.opacity)
                         }
-                        .id(trip.id)
-                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
-                    } else {
-                        ZStack {
-                            TravelBackground()
-                            AmbientTravelState(icon: "map",
-                                               messages: ["地图在等第一处风景", "把想去的地方，留在旅途里", "下一段路，从添加地点开始"],
-                                               detail: "创建旅行并添加地点后，路线与地点会自动出现在这里。")
-                                .padding(22)
-                        }
-                        .transition(.opacity)
                     }
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
+                    .background { TravelBackground() }
+                    .tabPageTitle(VouserTab.map.title)
                 }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
             }
 
             Tab(VouserTab.checklist.title, systemImage: VouserTab.checklist.icon, value: VouserTab.checklist) {
-                Group {
-                    if let trip = primaryTrip {
-                        ChecklistPage(trip: trip).id(trip.id)
-                            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
-                    } else {
-                        ZStack {
-                            TravelBackground()
-                            AmbientTravelState(icon: "checklist",
-                                               messages: ["准备好，就出发", "把重要的小事放进清单", "从容启程，不错过细节"],
-                                               detail: "新建一趟旅行后，就能开始整理行前与途中清单。")
-                                .padding(22)
+                NavigationStack {
+                    Group {
+                        if let trip = primaryTrip {
+                            ChecklistPage(trip: trip).id(trip.id)
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        } else {
+                            emptyTab(icon: "checklist",
+                                     messages: ["准备好，就出发", "把重要的小事放进清单", "从容启程，不错过细节"],
+                                     detail: "新建一趟旅行后，就能开始整理行前与途中清单。")
+                                .transition(.opacity)
                         }
-                        .transition(.opacity)
                     }
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
+                    .background { TravelBackground() }
+                    .tabPageTitle(VouserTab.checklist.title)
                 }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
             }
 
             Tab(VouserTab.profile.title, systemImage: VouserTab.profile.icon, value: VouserTab.profile) {
@@ -216,6 +220,17 @@ struct VouserRoot: View {
                 }
                 sheet = .stopDetail(trip.id, stopID)
             }
+        }
+    }
+
+    private func emptyTab(icon: String, messages: [String], detail: String) -> some View {
+        GeometryReader { viewport in
+            ScrollView {
+                AmbientTravelState(icon: icon, messages: messages, detail: detail, addTrip: newTrip)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: viewport.size.height)
+            }
+            .scrollIndicators(.hidden)
         }
     }
 

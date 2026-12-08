@@ -41,6 +41,11 @@ enum Palette {
 }
 
 extension View {
+    func tabPageTitle(_ title: String) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
+    }
+
     func travelPanel(radius: CGFloat = 23) -> some View {
         background(Palette.panel, in: .rect(cornerRadius: radius))
             .overlay {
@@ -98,16 +103,13 @@ struct TravelBackground: View {
 
 struct BrandMark: View {
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(LinearGradient(colors: [Palette.accent, Palette.aqua],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image(systemName: "location.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Palette.background)
-        }
-        .frame(width: 38, height: 38)
-        .accessibilityHidden(true)
+        Image("VouserBrand")
+            .renderingMode(.original)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 38, height: 38)
+            .clipShape(.rect(cornerRadius: 11))
+            .accessibilityHidden(true)
     }
 }
 
@@ -172,6 +174,7 @@ struct AmbientTravelState: View {
     let icon: String
     let messages: [String]
     let detail: String
+    let addTrip: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var index = 0
@@ -197,10 +200,12 @@ struct AmbientTravelState: View {
                         .blur(radius: index == item ? 0 : 4)
                         .scaleEffect(index == item ? 1 : 0.975)
                         .offset(y: index == item ? 0 : 8)
+                        .accessibilityHidden(index != item)
                 }
             }
             .frame(maxWidth: 390)
-            .frame(height: 82)
+            .frame(minHeight: 82)
+            .accessibilityAddTraits(.isHeader)
             .animation(reduceMotion ? nil : .smooth(duration: 0.52), value: index)
 
             Text(detail)
@@ -208,11 +213,17 @@ struct AmbientTravelState: View {
                 .foregroundStyle(Palette.muted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+
+            Button("新建旅行", systemImage: "plus", action: addTrip)
+                .buttonStyle(.glassProminent)
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
-        .task {
-            guard !reduceMotion else { return }
+        .task(id: reduceMotion) {
+            if reduceMotion {
+                floating = false
+                return
+            }
             withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
                 floating = true
             }
@@ -225,7 +236,7 @@ struct AmbientTravelState: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 

@@ -50,9 +50,9 @@ import UniformTypeIdentifiers
     }
 }
 
-private let toolCurrencies = ["CNY", "JPY", "USD", "EUR", "GBP", "HKD", "SGD", "KRW", "THB", "AUD", "CAD", "CHF", "TWD"]
+let toolCurrencies = ["CNY", "JPY", "USD", "EUR", "GBP", "HKD", "SGD", "KRW", "THB", "AUD", "CAD", "CHF", "TWD"]
 
-private func currencyPicker(_ title: String, selection: Binding<String>) -> some View {
+func currencyPicker(_ title: String, selection: Binding<String>) -> some View {
     Picker(title, selection: selection) {
         ForEach(toolCurrencies, id: \.self) { code in Text(code).tag(code) }
     }
@@ -132,89 +132,6 @@ struct TravelToolCards: View {
         case .notes: notes.isEmpty ? "记录旅途见闻" : "\(notes.count) 篇随记"
         case .expenses: expenses.isEmpty ? "记账与均摊" : "已记录 \(expenses.count) 笔"
         }
-    }
-}
-
-private struct RateQuote: Codable {
-    let base: String
-    let quote: String
-    let date: String
-    let rate: Decimal
-}
-
-private struct ExchangePage: View {
-    @AppStorage("toolBaseCurrency") private var base = "JPY"
-    @AppStorage("toolQuoteCurrency") private var quote = "CNY"
-    @AppStorage("travelRateCache") private var cache = Data()
-    @State private var amount: Decimal? = 100
-    @State private var refreshing = false
-    @State private var failed = false
-    @State private var retry = 0
-    private var pair: String { "\(base)/\(quote)" }
-    private var saved: [String: RateQuote] {
-        (try? JSONDecoder().decode([String: RateQuote].self, from: cache)) ?? [:]
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                currencyPicker("原币", selection: $base)
-                currencyPicker("目标币", selection: $quote)
-                Button("对调币种", systemImage: "arrow.up.arrow.down") {
-                    let oldBase = base
-                    base = quote
-                    quote = oldBase
-                }
-                TextField("换算金额", value: $amount, format: .number)
-                    .keyboardType(.decimalPad)
-            }
-            Section("换算结果") {
-                if let rate = base == quote ? Decimal(1) : saved[pair]?.rate, let amount, amount >= 0 {
-                    Text((amount * rate).formatted(.currency(code: quote)))
-                        .font(.title.bold()).monospacedDigit().foregroundStyle(Palette.accent)
-                } else {
-                    Text("—").font(.title)
-                }
-                if base != quote {
-                    if let entry = saved[pair] {
-                        Text("1 \(base) = \(entry.rate.formatted(.number.precision(.significantDigits(1...8)))) \(quote)")
-                        Text("Frankfurter 参考汇率 · \(entry.date)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if failed {
-                        Text(saved[pair] == nil ? "暂时无法获取汇率，请联网重试。" : "未能更新，已使用上次保存的汇率。")
-                            .font(.footnote)
-                    }
-                    if refreshing { ProgressView("更新汇率") }
-                    else { Button("更新汇率") { retry += 1 } }
-                }
-            }
-        }
-        .navigationTitle("汇率计算")
-        .task(id: "\(pair)-\(retry)") { await refresh() }
-    }
-
-    @MainActor private func refresh() async {
-        let key = pair
-        let source = base
-        let target = quote
-        failed = false
-        refreshing = source != target
-        guard source != target, toolCurrencies.contains(source), toolCurrencies.contains(target),
-              let url = URL(string: "https://api.frankfurter.dev/v2/rate/\(key)") else { return }
-        do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let entry = try JSONDecoder().decode(RateQuote.self, from: data)
-            guard entry.base == source, entry.quote == target, entry.rate > 0 else { throw URLError(.cannotParseResponse) }
-            guard !Task.isCancelled, key == pair else { return }
-            var all = saved
-            all[key] = entry
-            cache = try JSONEncoder().encode(all)
-        } catch {
-            guard !Task.isCancelled, key == pair else { return }
-            failed = true
-        }
-        refreshing = false
     }
 }
 
@@ -932,6 +849,7 @@ private struct DocumentImporter: View {
 }
 
 private struct ExpensePage: View {
+    @Environment(\.locale) private var locale
     @Environment(\.modelContext) private var context
     @Query(sort: \TravelExpense.added, order: .reverse) private var expenses: [TravelExpense]
     @AppStorage("expenseCurrency") private var currency = "CNY"
@@ -946,9 +864,9 @@ private struct ExpensePage: View {
         Form {
             Section("费用汇总") {
                 currencyPicker("账本币种", selection: $currency)
-                LabeledContent("合计", value: total.formatted(.currency(code: currency)))
+                LabeledContent("合计", value: total.formatted(.currency(code: currency).locale(locale)))
                 Stepper("均摊人数 · \(people)", value: $people, in: 1...99)
-                LabeledContent("人均约", value: (total / Decimal(max(people, 1))).formatted(.currency(code: currency)))
+                LabeledContent("人均约", value: (total / Decimal(max(people, 1))).formatted(.currency(code: currency).locale(locale)))
             }
             Section("记一笔") {
                 TextField("用途，例如交通或午餐", text: $name)
@@ -968,7 +886,7 @@ private struct ExpensePage: View {
                 if entries.isEmpty { Text("这个币种还没有费用记录。").foregroundStyle(.secondary) }
                 ForEach(entries) { entry in
                     LabeledContent {
-                        Text(entry.amount.formatted(.currency(code: entry.currency))).monospacedDigit()
+                        Text(entry.amount.formatted(.currency(code: entry.currency).locale(locale))).monospacedDigit()
                     } label: {
                         Text(entry.name)
                         Text(entry.added, format: .dateTime.month().day())

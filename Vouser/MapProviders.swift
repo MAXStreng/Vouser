@@ -3,7 +3,7 @@ import Observation
 import Security
 import SwiftUI
 
-struct MapServiceKeys: Equatable, Sendable {
+struct MapServiceKeys: Hashable, Sendable {
     var amapWeb = ""
     var amapSDK = ""
     var tomTom = ""
@@ -72,9 +72,15 @@ final class MapProviderSettings {
             written.append((account, old))
         }
         keys = values
-        self.amapConsent = amapConsent
-        UserDefaults.standard.set(amapConsent, forKey: Self.privacyKey)
+        setAmapConsent(amapConsent)
         return true
+    }
+
+    func setAmapConsent(_ consent: Bool) {
+        guard amapConsent != consent else { return }
+        amapConsent = consent
+        UserDefaults.standard.set(consent, forKey: Self.privacyKey)
+        DeveloperLog.shared.record("隐私", consent ? "已允许高德底图" : "已撤回高德底图授权")
     }
 
     func setSource(_ option: WritableKeyPath<MapSourceOptions, Bool>, enabled: Bool) {
@@ -291,13 +297,7 @@ private struct MapCapabilitySettingsPage: View {
             }
             if capability == .baseMap && amapSelected {
                 Section {
-                    if let privacy = URL(string: "https://lbs.amap.com/pages/privacy/") {
-                        Link("高德开放平台隐私政策", destination: privacy)
-                    }
-                    Toggle("同意使用高德底图", isOn: Binding(
-                        get: { settings.amapConsent },
-                        set: { _ = settings.save(settings.keys, amapConsent: $0) }
-                    ))
+                    AmapPrivacyRows()
                 } header: {
                     Text("高德隐私授权")
                 }
@@ -716,6 +716,7 @@ final class MapAvailabilityStore {
     func finish(_ report: MapAvailabilityReport) {
         reports[report.key] = report
         running.remove(report.key)
+        DeveloperLog.shared.record("地图", "\(report.provider.title) · \(report.capability.title)验证\(report.success ? "成功" : "失败")")
         persist()
     }
 

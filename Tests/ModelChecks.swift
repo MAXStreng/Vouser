@@ -10,6 +10,13 @@ enum ModelChecks {
         var trip = Trip(title: "东京", destination: "日本", start: day, end: day.adding(2), zoneID: tokyo)
         precondition(trip.days == [day, day.adding(1), day.adding(2)])
 
+        let afternoon = day.at(hour: 17, minute: 5, in: tokyo.travelZone)
+        precondition(afternoon.travelText("HH:mm", in: tokyo.travelZone, language: .english, clock: .twentyFourHour) == "17:05")
+        let twelveHourTime = afternoon.travelText("HH:mm", in: tokyo.travelZone, language: .english, clock: .twelveHour)
+        precondition(twelveHourTime.contains("5:05") && twelveHourTime.contains("PM"))
+        precondition(TravelDistance.metric.text(meters: 1500, locale: Locale(identifier: "en_US")) == "1.5 km")
+        precondition(TravelDistance.imperial.text(meters: 1609.344, locale: Locale(identifier: "en_US")) == "1.0 mi")
+
         var lunch = Stop(day: day, zoneID: tokyo)
         lunch.title = "午餐"
         let firstStart = day.at(hour: 13, in: tokyo.travelZone)
@@ -71,6 +78,29 @@ enum ModelChecks {
         precondition(finished.availableStarts(in: gap)?.upperBound == firstStart.addingTimeInterval(900))
         finished.durationMinutes = 61
         precondition(finished.availableStarts(in: gap) == nil)
+
+        var overnightTrip = Trip(title: "跨时区行程", destination: "东京",
+                                 start: day, end: day.adding(2), zoneID: tokyo)
+        let followingDay = day.adding(1)
+        let window = DateInterval(start: followingDay.at(hour: 8, in: tokyo.travelZone),
+                                  end: followingDay.at(hour: 17, in: tokyo.travelZone))
+        var overnightFlight = flight
+        overnightFlight.arrival = followingDay.at(hour: 10, in: tokyo.travelZone)
+        overnightTrip.save(overnightFlight)
+        var overnightActivity = Stop(day: day, zoneID: tokyo)
+        overnightActivity.start = day.at(hour: 23, in: tokyo.travelZone)
+        overnightActivity.durationMinutes = 12 * 60
+        overnightTrip.save(overnightActivity)
+        var appointment = Stop(day: followingDay, zoneID: tokyo)
+        appointment.start = followingDay.at(hour: 13, in: tokyo.travelZone)
+        overnightTrip.save(appointment)
+        precondition(overnightTrip.gaps(in: window) == [
+            DateInterval(start: followingDay.at(hour: 11, in: tokyo.travelZone), end: appointment.start!),
+            DateInterval(start: followingDay.at(hour: 13, minute: 1, in: tokyo.travelZone), end: window.end)
+        ])
+        overnightActivity.durationMinutes = 24 * 60
+        overnightTrip.save(overnightActivity)
+        precondition(overnightTrip.gaps(in: window).isEmpty)
 
         var unscheduled = Stop(day: day, zoneID: tokyo)
         unscheduled.title = "买纪念品"

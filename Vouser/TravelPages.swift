@@ -25,19 +25,42 @@ struct TripsPage: View {
     @State private var hiddenTrip: UUID?
     @State private var viewportSize = CGSize.zero
     @State private var visibleCards: Set<UUID> = []
-    @State private var cardFrames: [UUID: CGRect] = [:]
-    @State private var stackFrames: [UUID: CGRect] = [:]
-    @State private var movingCards: [MovingCard] = []
-    @State private var movingFrames: [UUID: CGRect] = [:]
+    @State private var layoutRevision = 0
+    @State private var cardFrames: [UUID: MeasuredFrame] = [:]
+    @State private var shelfFrame: MeasuredFrame?
+    @State private var placement: CardPlacement?
+    @State private var movingPoses: [UUID: CardPose] = [:]
+
+    private struct MeasuredFrame: Equatable, Sendable {
+        let revision: Int
+        let rect: CGRect
+    }
+
+    private struct CardPose: Equatable {
+        let frame: CGRect
+        var scale: CGFloat = 1
+        var shadowOpacity = 0.0
+        var opacity = 1.0
+        var depth = 0.0
+    }
 
     private struct MovingCard: Identifiable {
         let trip: Trip
         let isCurrent: Bool
-        let originalFrame: CGRect
+        let origin: CardPose
         var id: UUID { trip.id }
     }
 
+    private struct CardPlacement {
+        let revision: Int
+        let movedID: UUID
+        let exitsAbove: Bool
+        let cards: [MovingCard]
+    }
+
     private static let cardSpace = "tripLibraryCards"
+    private static let stackHeight: CGFloat = 140
+    private static let stackSpacing: CGFloat = 28
 
     private enum LibraryRow: Identifiable {
         enum ID: Hashable { case empty, historyShelf, trip(UUID) }
@@ -60,12 +83,13 @@ struct TripsPage: View {
     private var isFiltering: Bool { !query.trimmed.isEmpty }
     private var isHistoryOpen: Bool { historyExpanded || isFiltering }
     private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.39) }
-    private var busy: Bool { !movingCards.isEmpty || shrinkingTrip != nil || hiddenTrip != nil }
+    private var busy: Bool { placement != nil || shrinkingTrip != nil || hiddenTrip != nil }
 
     var body: some View {
         let active = trips.filter(matchesSearch)
         let archived = history.filter(matchesSearch)
         let rows = rowsForDisplay(active: active, archived: archived)
+        let targets = placement.map { self.destinations(for: $0, rows: rows, archived: archived) } ?? [:]
 
         return List {
             header
@@ -98,18 +122,26 @@ struct TripsPage: View {
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.interactively)
-        .animation(movingCards.isEmpty ? motion : nil, value: rows.map(\.id))
+        .animation(placement == nil ? motion : nil, value: rows.map(\.id))
+        .scrollDisabled(placement != nil)
         .scrollIndicators(.hidden)
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 24, for: .scrollContent)
         .background { TravelBackground() }
         .overlay(alignment: .topLeading) {
-            GeometryReader { viewport in
-                ForEach(movingCards) { card in
-                    let frame = movingFrames[card.id] ?? card.originalFrame
-                    cardFace(card.trip, isCurrent: card.isCurrent, height: frame.height)
-                        .frame(width: frame.width, height: frame.height)
-                        .position(x: frame.midX, y: frame.midY)
+            GeometryReader { _ in
+                if let placement {
+                    ForEach(placement.cards) { card in
+                        let pose = movingPoses[card.id] ?? card.origin
+                        cardFace(card.trip, isCurrent: card.isCurrent, height: pose.frame.height)
+                            .frame(width: pose.frame.width, height: pose.frame.height)
+                            .scaleEffect(pose.scale, anchor: .top)
+                            .shadow(color: Palette.ink.opacity(pose.shadowOpacity), radius: 9, x: 0, y: 4)
+                            .opacity(pose.opacity)
+                            .position(x: pose.frame.midX, y: pose.frame.midY)
+                            .zIndex(card.id == placement.movedID ? 10 : card.origin.depth)
+                    }
+                    .transition(.identity)
                 }
             }
             .clipped()
@@ -117,6 +149,16 @@ struct TripsPage: View {
             .accessibilityHidden(true)
         }
         .coordinateSpace(name: Self.cardSpace)
+        .onChange(of: targets) { _, targets in
+            beginFlight(to: targets)
+        }
+        .task(id: placement?.revision) {
+            guard let revision = placement?.revision else { return }
+            // An offscreen List row may never be realized. Leave through the viewport edge in that case.
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled, let placement, placement.revision == revision else { return }
+            beginFlight(to: self.destinations(for: placement, rows: rows, archived: archived), allowOffscreen: true)
+        }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewportSize = $0 }
         .onChange(of: history.isEmpty) { _, isEmpty in
             if isEmpty { historyExpanded = false }
@@ -141,43 +183,44 @@ struct TripsPage: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack {
-                Text("我的旅行").font(.largeTitle.bold()).foregroundStyle(Palette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                GlassIconButton(icon: "plus", title: "新建旅行", action: add)
-            }
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline.weight(.semibold))
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.muted)
+                .accessibilityHidden(true)
+            TextField("搜索旅行、地点或行程", text: $query)
+                .font(.subheadline)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .onSubmit { searchFocused = false }
+            if !query.isEmpty {
+                Button("清除搜索", systemImage: "xmark.circle.fill") { query = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
                     .foregroundStyle(Palette.muted)
-                    .accessibilityHidden(true)
-                TextField("搜索旅行、地点或行程", text: $query)
-                    .font(.subheadline)
-                    .focused($searchFocused)
-                    .submitLabel(.search)
-                    .onSubmit { searchFocused = false }
-                if !query.isEmpty {
-                    Button("清除搜索", systemImage: "xmark.circle.fill") { query = "" }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Palette.muted)
-                }
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 43)
-            .glassEffect(.regular, in: .capsule)
         }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 43)
+        .glassEffect(.regular, in: .capsule)
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
     }
 
-    private var emptyState: some View {
-        EmptyTravelState(icon: isFiltering ? "magnifyingglass" : "suitcase.rolling",
-                         title: isFiltering ? "没有匹配的旅行" : "还没有当前旅行",
-                         message: isFiltering ? "试试其他旅行名称或地点。"
-                             : history.isEmpty ? "点按上方的加号开始计划。" : "可以新建旅行，或在下方恢复历史旅程。")
+    @ViewBuilder private var emptyState: some View {
+        if isFiltering {
+            EmptyTravelState(icon: "magnifyingglass", title: "没有匹配的旅行",
+                             message: "试试其他旅行名称或地点。")
+        } else {
+            AmbientTravelState(
+                icon: "suitcase.rolling",
+                messages: ["下一段旅程，由此开始", "把心里的远方，变成下一站", "每一次出发，都值得期待"],
+                detail: history.isEmpty ? "选一个目的地，开始计划你的旅行。"
+                    : "开启下一趟旅行，或在下方重游旧地。",
+                addTrip: add
+            )
+            .padding(.vertical, 16)
+        }
     }
 
     private func matchesSearch(_ trip: Trip) -> Bool {
@@ -191,7 +234,7 @@ struct TripsPage: View {
 
     private func rowsForDisplay(active: [Trip], archived: [Trip]) -> [LibraryRow] {
         var rows = active.map(LibraryRow.card)
-        if active.isEmpty && archived.isEmpty { rows.append(.empty) }
+        if active.isEmpty && (!isFiltering || archived.isEmpty) { rows.append(.empty) }
         if !archived.isEmpty {
             rows.append(.historyShelf)
             if isHistoryOpen { rows.append(contentsOf: archived.map(LibraryRow.card)) }
@@ -245,9 +288,7 @@ struct TripsPage: View {
                     }
                     if !isHistoryOpen && !archived.isEmpty {
                         historyStack(archived)
-                            .transition(movingCards.isEmpty
-                                ? .offset(y: -10).combined(with: .opacity)
-                                : .identity)
+                            .transition(placement == nil ? .offset(y: -10).combined(with: .opacity) : .identity)
                     }
                 }
                 .contentShape(Rectangle())
@@ -264,43 +305,57 @@ struct TripsPage: View {
 
     private func historyStack(_ archived: [Trip]) -> some View {
         let visible = Array(archived.prefix(3))
-        let gap: CGFloat = 28
-        let height: CGFloat = 140
+        let revision = layoutRevision
 
         return ZStack(alignment: .top) {
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, trip in
-                cardFace(trip, isCurrent: false, height: height)
-                    .opacity(movingCards.contains { $0.id == trip.id } ? 0 : 1)
-                    .scaleEffect(1 - CGFloat(index) * 0.047, anchor: .top)
-                    .offset(y: CGFloat(visible.count - 1 - index) * gap)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.cardSpace)) } action: {
-                        stackFrames[trip.id] = $0
-                    }
-                    .onDisappear { stackFrames.removeValue(forKey: trip.id) }
-                    .shadow(color: Palette.ink.opacity(0.16), radius: 9, x: 0, y: 4)
-                    .zIndex(Double(visible.count - index))
+                let pose = Self.stackPose(in: .zero, index: index, count: visible.count)
+                cardFace(trip, isCurrent: false, height: Self.stackHeight)
+                    .opacity(isInFlight(trip.id) ? 0 : 1)
+                    .scaleEffect(pose.scale, anchor: .top)
+                    .offset(y: pose.frame.minY)
+                    .shadow(color: Palette.ink.opacity(pose.shadowOpacity), radius: 9, x: 0, y: 4)
+                    .zIndex(pose.depth)
             }
         }
-        .frame(height: height + CGFloat(max(0, visible.count - 1)) * gap)
+        .frame(height: Self.stackHeight + CGFloat(max(0, visible.count - 1)) * Self.stackSpacing)
+        .onGeometryChange(for: MeasuredFrame.self) { proxy in
+            MeasuredFrame(revision: revision, rect: proxy.frame(in: .named(Self.cardSpace)))
+        } action: { frame in
+            if frame.revision == layoutRevision { shelfFrame = frame }
+        }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
     }
 
+    private static func stackPose(in shelf: CGRect, index: Int, count: Int) -> CardPose {
+        CardPose(frame: CGRect(x: shelf.minX, y: shelf.minY + CGFloat(count - 1 - index) * stackSpacing,
+                               width: shelf.width, height: stackHeight),
+                 scale: 1 - CGFloat(index) * 0.047, shadowOpacity: 0.16, depth: Double(count - index))
+    }
+
+    private func isInFlight(_ id: UUID) -> Bool {
+        placement?.cards.contains { $0.id == id } == true
+    }
+
     private func row(for trip: Trip) -> some View {
         let historical = trip.isHistorical
+        let revision = layoutRevision
         let pinTitle = trip.pinnedAt == nil ? "置顶" : "取消置顶"
         let pinIcon = trip.pinnedAt == nil ? "pin" : "pin.slash"
 
         return cardFace(trip, isCurrent: current == trip.id)
             .frame(maxWidth: 640)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.cardSpace)) } action: {
-                cardFrames[trip.id] = $0
+            .onGeometryChange(for: MeasuredFrame.self) { proxy in
+                MeasuredFrame(revision: revision, rect: proxy.frame(in: .named(Self.cardSpace)))
+            } action: { frame in
+                if frame.revision == layoutRevision { cardFrames[trip.id] = frame }
             }
             .frame(maxWidth: .infinity)
             .onAppear { visibleCards.insert(trip.id) }
             .onDisappear { visibleCards.remove(trip.id) }
             .scaleEffect(x: 1, y: shrinkingTrip == trip.id ? 0.009 : 1)
-            .opacity(hiddenTrip == trip.id || movingCards.contains { $0.id == trip.id } ? 0 : 1)
+            .opacity(hiddenTrip == trip.id || isInFlight(trip.id) ? 0 : 1)
             .allowsHitTesting(!busy)
         .contentShape(.dragPreview, .rect(cornerRadius: 28))
         .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 12, trailing: 20))
@@ -361,65 +416,83 @@ struct TripsPage: View {
     private func animatePlacement(_ trip: Trip, exitsAbove: Bool, change: () -> Bool) {
         guard !busy else { return }
         let viewport = CGRect(origin: .zero, size: viewportSize)
-        var cards = (trips + history).compactMap { item -> MovingCard? in
-            guard visibleCards.contains(item.id), let frame = cardFrames[item.id], viewport.intersects(frame),
-                  frame.width > 0, frame.height > 0 else { return nil }
-            return MovingCard(trip: item, isCurrent: current == item.id, originalFrame: frame)
+        let active = trips.filter(matchesSearch)
+        let archived = history.filter(matchesSearch)
+        let rows = rowsForDisplay(active: active, archived: archived)
+        let poses = measuredPoses(rows: rows, archived: archived, revision: layoutRevision)
+        let cards = (active + archived).compactMap { item -> MovingCard? in
+            guard var pose = poses[item.id],
+                  pose.depth > 0 || visibleCards.contains(item.id),
+                  !pose.frame.isEmpty, viewport.intersects(pose.frame) else { return nil }
+            // The native swipe action can still be closing. Start at the row’s resting horizontal position.
+            pose.frame.origin.x = (viewport.width - pose.frame.width) / 2
+            return MovingCard(trip: item, isCurrent: current == item.id, origin: pose)
         }
-        guard !reduceMotion, let movedIndex = cards.firstIndex(where: { $0.id == trip.id }) else {
-            _ = change()
-            return
-        }
-        // Draw the moving card last so it passes over other cards during the slide.
-        let movingCard = cards.remove(at: movedIndex)
-        cards.append(movingCard)
-        let saved = withoutListAnimation {
-            movingCards = cards
-            return change()
-        }
-        guard saved else {
-            withoutListAnimation { movingCards = [] }
+        guard !reduceMotion, cards.contains(where: { $0.id == trip.id }) else {
+            withAnimation(motion) { _ = change() }
             return
         }
 
-        Task { @MainActor in
-            let start = trip.id
-            let original = movingCard.originalFrame
-            // Wait for the List and history shelf to settle before following their final frames.
-            var stableFrame: CGRect?
-            for _ in 0..<30 {
-                try? await Task.sleep(for: .milliseconds(20))
-                guard let frame = destinationFrame(for: start), frame.width > 0, frame.height > 0 else { continue }
-                if let stableFrame,
-                   abs(frame.minX - stableFrame.minX) < 0.8,
-                   abs(frame.minY - stableFrame.minY) < 0.8,
-                   abs(frame.width - stableFrame.width) < 0.8,
-                   abs(frame.height - stableFrame.height) < 0.8 {
-                    break
-                }
-                stableFrame = frame
-            }
-            let destinations = Dictionary(uniqueKeysWithValues: cards.map { card in
-                if let frame = destinationFrame(for: card.id) { return (card.id, frame) }
-                let y = exitsAbove ? -card.originalFrame.height : viewport.height
-                let fallback = card.id == trip.id ? card.originalFrame.offsetBy(dx: 0, dy: y - card.originalFrame.minY)
-                    : card.originalFrame
-                return (card.id, fallback)
-            })
-            withAnimation(.spring(duration: 0.52, bounce: 0.08), completionCriteria: .removed) {
-                movingFrames = destinations
-            } completion: {
-                withoutListAnimation {
-                    movingCards = []
-                    movingFrames = [:]
-                }
-            }
+        withoutListAnimation {
+            guard change() else { return }
+            layoutRevision += 1
+            placement = CardPlacement(revision: layoutRevision, movedID: trip.id, exitsAbove: exitsAbove, cards: cards)
         }
     }
 
-    private func destinationFrame(for id: UUID) -> CGRect? {
-        if visibleCards.contains(id), let frame = cardFrames[id] { return frame }
-        return stackFrames[id]
+    private func measuredPoses(rows: [LibraryRow], archived: [Trip], revision: Int) -> [UUID: CardPose] {
+        var poses: [UUID: CardPose] = [:]
+        for trip in rows.compactMap(\.trip) {
+            guard let measured = cardFrames[trip.id], measured.revision == revision, !measured.rect.isEmpty else { continue }
+            poses[trip.id] = CardPose(frame: measured.rect)
+        }
+        if !isHistoryOpen, let shelfFrame, shelfFrame.revision == revision, !shelfFrame.rect.isEmpty {
+            let count = min(3, archived.count)
+            for (index, trip) in archived.prefix(count).enumerated() {
+                poses[trip.id] = Self.stackPose(in: shelfFrame.rect, index: index, count: count)
+            }
+        }
+        return poses
+    }
+
+    private func destinations(for move: CardPlacement, rows: [LibraryRow], archived: [Trip]) -> [UUID: CardPose] {
+        var targets = measuredPoses(rows: rows, archived: archived, revision: move.revision)
+        if !isHistoryOpen, let shelfFrame, shelfFrame.revision == move.revision {
+            for card in move.cards where card.origin.depth > 0 && targets[card.id] == nil {
+                guard archived.contains(where: { $0.id == card.id }) else { continue }
+                // A fourth card slips behind the three-card preview.
+                var pose = Self.stackPose(in: shelfFrame.rect, index: 2, count: 3)
+                pose.frame.origin.y -= 12
+                pose.scale *= 0.96
+                pose.opacity = 0
+                targets[card.id] = pose
+            }
+        }
+        return targets
+    }
+
+    private func beginFlight(to targets: [UUID: CardPose], allowOffscreen: Bool = false) {
+        guard let placement, movingPoses.isEmpty,
+              allowOffscreen || placement.cards.allSatisfy({ targets[$0.id] != nil }) else { return }
+        let poses = Dictionary(uniqueKeysWithValues: placement.cards.map { card in
+            if let target = targets[card.id] { return (card.id, target) }
+            var pose = card.origin
+            if card.id == placement.movedID {
+                pose.frame.origin.y = placement.exitsAbove ? -pose.frame.height : viewportSize.height
+            } else {
+                pose.opacity = 0
+            }
+            return (card.id, pose)
+        })
+
+        withAnimation(.smooth(duration: 0.50), completionCriteria: .removed) {
+            movingPoses = poses
+        } completion: {
+            withoutListAnimation {
+                self.placement = nil
+                movingPoses = [:]
+            }
+        }
     }
 
     private func animateDeletion(_ trip: Trip) {
@@ -531,24 +604,22 @@ struct ChecklistPage: View {
     private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.36) }
 
     var body: some View {
-        ZStack {
-            TravelBackground()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    header
-                    progressCard
-                    if progress.allDone {
-                        completionCard
-                            .transition(.scale(scale: 0.97, anchor: .top).combined(with: .opacity))
-                    }
-                    checklistSections
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                header
+                progressCard
+                if progress.allDone {
+                    completionCard
+                        .transition(.scale(scale: 0.97, anchor: .top).combined(with: .opacity))
                 }
-                .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 26)
-                .frame(maxWidth: 640).frame(maxWidth: .infinity)
+                checklistSections
             }
-            .contentMargins(.bottom, 20, for: .scrollContent)
-            .scrollIndicators(.hidden)
-
+            .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 26)
+            .frame(maxWidth: 640).frame(maxWidth: .infinity)
+        }
+        .contentMargins(.bottom, 20, for: .scrollContent)
+        .scrollIndicators(.hidden)
+        .overlay {
             if let celebration, !reduceMotion {
                 ChecklistConfetti(started: celebration)
                     .allowsHitTesting(false)
@@ -601,11 +672,10 @@ struct ChecklistPage: View {
                     }
                 } label: {
                     HStack(spacing: 9) {
-                        Text(scope.label).font(.largeTitle.bold())
+                        Text(scope.label).font(.headline)
                         Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
                     }
                     .foregroundStyle(Palette.ink)
-                    .accessibilityAddTraits(.isHeader)
                 }
                 .accessibilityLabel("切换清单，当前为\(scope.label)")
                 Text(trip.title).font(.subheadline).foregroundStyle(Palette.muted)

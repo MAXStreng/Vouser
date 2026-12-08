@@ -52,63 +52,157 @@ enum ReminderTone: String, CaseIterable {
     }
 }
 
+extension View {
+    func settingsPage(_ title: String) -> some View {
+        scrollContentBackground(.hidden)
+            .background { TravelBackground() }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct VouserSettingsPage: View {
-    @AppStorage("appearanceMode") private var appearance = AppearanceMode.system
-    @AppStorage("animatedBackground") private var animated = true
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                row("账户信息", icon: "person.crop.circle", color: Palette.accent) {
+                    ContentUnavailableView("账户信息", systemImage: "person.crop.circle",
+                                           description: Text("账户功能即将开放。"))
+                        .settingsPage("账户信息")
+                }
+                row("偏好设置", icon: "slider.horizontal.3", color: Palette.aqua) { PreferenceSettingsPage() }
+                row("外观与个性化", icon: "paintbrush", color: Palette.violet) { AppearanceSettingsPage() }
+                row("通知与提醒", icon: "bell", color: Palette.amber) { ReminderSettingsPage() }
+                row("隐私与权限", icon: "hand.raised", color: Palette.success) { PrivacySettingsPage() }
+                row("关于", icon: "info.circle", color: Palette.accent) { AboutSettingsPage() }
+            }
+            .padding(20)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+        }
+        .settingsPage("设置")
+    }
+
+    private func row<Destination: View>(_ title: String, icon: String, color: Color,
+                                        @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 36, height: 36)
+                    .background(color.opacity(0.13), in: .rect(cornerRadius: 11))
+                    .accessibilityHidden(true)
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+    }
+}
+
+private struct PreferenceSettingsPage: View {
     @AppStorage("launchTab") private var launchTab = VouserTab.home
-    @AppStorage("reminderTone") private var tone = ReminderTone.system
-    @AppStorage("activityReminderLead") private var lead = 30
-    @Environment(TripStore.self) private var store
-    @State private var testMessage: String?
-    @State private var testing = false
+    @AppStorage("travelFormatLanguage") private var language = TravelFormatLanguage.chinese
+    @AppStorage("travelClock") private var clock = TravelClock.twentyFourHour
+    @AppStorage("travelDistance") private var distance = TravelDistance.metric
 
     var body: some View {
         Form {
-            Section("外观与个性化") {
-                Picker("显示模式", selection: $appearance) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                NavigationLink { AppIconsPage() } label: { Label("App 图标", systemImage: "app.dashed") }
-                Toggle("动态渐变背景", isOn: $animated)
+            Section("启动") {
                 Picker("启动时打开", selection: $launchTab) {
                     ForEach(VouserTab.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             }
-            Section("行程提醒") {
+            Section {
+                Picker("语言与地区格式", selection: $language) {
+                    Text("跟随系统").tag(TravelFormatLanguage.system)
+                    Text("简体中文").tag(TravelFormatLanguage.chinese)
+                    Text("English").tag(TravelFormatLanguage.english)
+                }
+                Picker("时间格式", selection: $clock) {
+                    Text("跟随系统").tag(TravelClock.system)
+                    Text("12 小时制").tag(TravelClock.twelveHour)
+                    Text("24 小时制").tag(TravelClock.twentyFourHour)
+                }
+                Picker("距离单位", selection: $distance) {
+                    Text("公制（米、公里）").tag(TravelDistance.metric)
+                    Text("英制（英尺、英里）").tag(TravelDistance.imperial)
+                }
+                LabeledContent("格式预览") {
+                    Text(Date.now.travelText("M月d日 HH:mm", in: .current, language: language, clock: clock))
+                }
+            } footer: {
+                Text("语言与地区格式用于日期、数字和系统控件。Vouser 的功能文案目前使用简体中文。")
+            }
+        }
+        .settingsPage("偏好设置")
+    }
+}
+
+private struct AppearanceSettingsPage: View {
+    @AppStorage("appearanceMode") private var appearance = AppearanceMode.system
+    @AppStorage("animatedBackground") private var animated = true
+
+    var body: some View {
+        Form {
+            Picker("显示模式", selection: $appearance) {
+                ForEach(AppearanceMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            NavigationLink { AppIconsPage() } label: { Label("App 图标", systemImage: "app.dashed") }
+            Toggle("动态渐变背景", isOn: $animated)
+        }
+        .settingsPage("外观与个性化")
+    }
+}
+
+private struct ReminderSettingsPage: View {
+    @AppStorage("reminderTone") private var tone = ReminderTone.system
+    @AppStorage("activityReminderLead") private var lead = 30
+
+    var body: some View {
+        Form {
+            Section {
                 Picker("提醒铃声", selection: $tone) {
                     ForEach(ReminderTone.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 Picker("新建活动默认提前", selection: $lead) {
                     ForEach([5, 10, 15, 30, 45, 60], id: \.self) { Text("\($0) 分钟").tag($0) }
                 }
-                Button("发送测试提醒", systemImage: "bell.badge") {
-                    Task { await sendTest() }
-                }
-                .disabled(testing)
-                if let testMessage { Text(testMessage).font(.footnote).foregroundStyle(.secondary) }
             }
-            Section("地图与系统权限") {
-                NavigationLink { MapProviderSettingsPage() } label: { Label("地图数据来源", systemImage: "map") }
-                NavigationLink { AccessSettingsPage() } label: { Label("权限与网络", systemImage: "hand.raised") }
-            }
-            Section("关于 Vouser") {
-                let info = Bundle.main.infoDictionary
-                let version = info?["CFBundleShortVersionString"] as? String ?? "—"
-                let build = info?["CFBundleVersion"] as? String ?? "—"
-                let channel = info?["VouserReleaseChannel"] as? String ?? ""
-                LabeledContent("版本", value: "\(version) \(channel) (\(build))")
-            }
+            Section("测试") { TestReminderRows() }
         }
-        .scrollContentBackground(.hidden)
-        .background { TravelBackground() }
-        .navigationTitle("设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsPage("通知与提醒")
+    }
+}
+
+struct TestReminderRows: View {
+    @Environment(TripStore.self) private var store
+    @State private var testMessage: String?
+    @State private var testing = false
+
+    var body: some View {
+        Button("发送测试提醒", systemImage: "bell.badge") {
+            testing = true
+            Task { await sendTest() }
+        }
+        .disabled(testing)
+        if let testMessage { Text(testMessage).font(.footnote).foregroundStyle(.secondary) }
     }
 
     @MainActor private func sendTest() async {
-        testing = true
         defer { testing = false }
         let center = UNUserNotificationCenter.current()
+        let tone = ReminderTone.current
         do {
             var settings = await center.notificationSettings()
             if settings.authorizationStatus == .notDetermined {
@@ -117,7 +211,8 @@ struct VouserSettingsPage: View {
             }
             store.syncNotifications()
             guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else {
-                testMessage = "请先在「权限与网络」中开启通知。"
+                testMessage = "请先在「隐私与权限」中开启通知。"
+                DeveloperLog.shared.record("通知", "测试提醒未排入，系统授权状态 \(settings.authorizationStatus.rawValue)")
                 return
             }
             let content = UNMutableNotificationContent()
@@ -126,11 +221,14 @@ struct VouserSettingsPage: View {
             content.sound = tone.sound
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
             try await center.add(UNNotificationRequest(identifier: "vouser.settings.test", content: content, trigger: trigger))
-            testMessage = "测试提醒已排入，将在约 2 秒后送达。"
-            if tone != .silent && settings.soundSetting != .enabled {
-                testMessage = "测试提醒已排入。系统通知声音当前未开启。"
-            }
-        } catch { testMessage = "测试提醒未能排入，请重试。" }
+            testMessage = tone != .silent && settings.soundSetting != .enabled
+                ? "测试提醒已排入。系统通知声音当前未开启。"
+                : "测试提醒已排入，将在约 2 秒后送达。"
+            DeveloperLog.shared.record("通知", "测试提醒已排入，铃声 \(tone.title)")
+        } catch {
+            testMessage = "测试提醒未能排入，请重试。"
+            DeveloperLog.shared.failure("通知", "测试提醒失败", error)
+        }
     }
 }
 
@@ -212,12 +310,16 @@ final class MapLocationAccess: NSObject, ObservableObject, CLLocationManagerDele
     func locate() {
         switch manager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
+            guard !locating else { return }
+            fix = nil
+            message = nil
             locating = true
             manager.requestLocation()
         case .notDetermined:
             awaitingPermission = true
             authorize()
         default:
+            DeveloperLog.shared.record("定位", "定位不可用，系统授权状态 \(status.rawValue)")
             message = "定位不可用，可在系统设置中查看 Vouser 的定位权限。"
         }
     }
@@ -232,15 +334,32 @@ final class MapLocationAccess: NSObject, ObservableObject, CLLocationManagerDele
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         locating = false
         fix = locations.last
+        if fix != nil { DeveloperLog.shared.record("定位", "单次定位成功") }
+        else { message = "暂时无法取得位置，请稍后重试。" }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         locating = false
+        DeveloperLog.shared.failure("定位", "单次定位失败", error)
         message = "暂时无法取得位置，请稍后重试。"
     }
 }
 
-private struct AccessSettingsPage: View {
+struct AmapPrivacyRows: View {
+    @State private var settings = MapProviderSettings.shared
+
+    var body: some View {
+        Toggle("同意使用高德底图", isOn: Binding(
+            get: { settings.amapConsent },
+            set: { settings.setAmapConsent($0) }
+        ))
+        if let privacy = URL(string: "https://lbs.amap.com/pages/privacy/") {
+            Link("高德开放平台隐私政策", destination: privacy)
+        }
+    }
+}
+
+private struct PrivacySettingsPage: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var phase
     @Environment(TripStore.self) private var store
@@ -252,6 +371,10 @@ private struct AccessSettingsPage: View {
 
     var body: some View {
         Form {
+            Section("地图") {
+                NavigationLink { MapProviderSettingsPage() } label: { Label("地图数据来源", systemImage: "map") }
+                AmapPrivacyRows()
+            }
             Section("系统授权") {
                 Button {
                     Task { await manageNotifications() }
@@ -270,9 +393,15 @@ private struct AccessSettingsPage: View {
                 LabeledContent("蓝牙", value: "当前功能无需蓝牙")
                 LabeledContent("相册与文件", value: "仅访问你选取的项目")
             }
+            Section {
+                Toggle("同意为我们分析与改进", isOn: .constant(false))
+                    .disabled(true)
+            } footer: {
+                Text("分析与改进功能尚未开放。")
+            }
             Button("打开 Vouser 系统设置", systemImage: "gear") { openSystemSettings() }
         }
-        .navigationTitle("权限与网络")
+        .settingsPage("隐私与权限")
         .task(id: phase) {
             if phase == .active { await refresh() }
         }

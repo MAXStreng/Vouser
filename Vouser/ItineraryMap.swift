@@ -1,7 +1,7 @@
 import MapKit
 import SwiftUI
 
-private enum RouteMode: String, CaseIterable, Identifiable {
+enum RouteMode: String, CaseIterable, Identifiable {
     case walking, driving, transit
     var id: Self { self }
     var title: String {
@@ -28,12 +28,87 @@ private enum RouteMode: String, CaseIterable, Identifiable {
     }
 }
 
-private struct ItineraryRoute {
+struct ItineraryRoute {
     enum Source: Equatable { case apple, openStreetMap, amap, tomTom }
     let polyline: MKPolyline
     let expectedTravelTime: TimeInterval
     let distance: CLLocationDistance
     let source: Source
+}
+
+struct RouteConfiguration: Hashable {
+    let sources: MapSourceOptions
+    let keys: MapServiceKeys
+    let failedProviders: Set<String>
+
+    @MainActor static var current: Self {
+        let settings = MapProviderSettings.shared
+        let availability = MapAvailabilityStore.shared
+        return Self(sources: settings.sources, keys: settings.keys, failedProviders: Set(
+            MapCredentialProvider.all.filter { availability.hasFailed($0, .route) }.map(\.rawValue)
+        ))
+    }
+}
+
+@MainActor
+enum ItineraryRouting {
+    static func find(from: TravelPlace, to: TravelPlace, mode: RouteMode,
+                     configuration: RouteConfiguration) async -> ItineraryRoute? {
+        let mainland = GeographicMapProvider.route(from: from, to: to) == .amap
+        if mode != .transit {
+            for source in configuration.sources.routeSources(mainland: mainland) {
+                if !source.usesVouserKeys && configuration.failedProviders.contains(source.provider.credentialProvider.rawValue) {
+                    continue
+                }
+                guard !Task.isCancelled else { return nil }
+                guard let commercial = try? await CommercialMapServices.shared.route(
+                    from: from, to: to, walking: mode == .walking, provider: source.provider,
+                    keys: configuration.keys.applying(source)
+                ) else { continue }
+                let points = commercial.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                return ItineraryRoute(polyline: MKPolyline(coordinates: points, count: points.count),
+                                      expectedTravelTime: commercial.duration, distance: commercial.distance,
+                                      source: source.provider == .tomTom ? .tomTom : .amap)
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        let usesAppleFirst = mode.openStreetProfile == nil || mainland
+        if usesAppleFirst {
+            if let result = await appleRoute(from: from, to: to, mode: mode) { return result }
+            guard !Task.isCancelled else { return nil }
+            return await openStreetRoute(from: from, to: to, mode: mode)
+        }
+        if let result = await openStreetRoute(from: from, to: to, mode: mode) { return result }
+        guard !Task.isCancelled else { return nil }
+        return await appleRoute(from: from, to: to, mode: mode)
+    }
+
+    private static func appleRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode) async -> ItineraryRoute? {
+        guard let source = from.mapItem, let destination = to.mapItem, !Task.isCancelled else { return nil }
+        let request = MKDirections.Request()
+        request.source = source
+        request.destination = destination
+        request.transportType = mode.transport
+        let directions = MKDirections(request: request)
+        guard let response = try? await directions.calculate(), let route = response.routes.first else { return nil }
+        return ItineraryRoute(polyline: route.polyline, expectedTravelTime: route.expectedTravelTime,
+                              distance: route.distance, source: .apple)
+    }
+
+    private static func openStreetRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode) async -> ItineraryRoute? {
+        guard let profile = mode.openStreetProfile,
+              let route = try? await OpenStreetRoutes.shared.route(profile: profile, from: from, to: to),
+              route.geometry.type == "LineString", route.distance.isFinite, route.duration.isFinite,
+              route.distance > 0, route.duration > 0, route.duration < 31_536_000 else { return nil }
+        let points = route.geometry.coordinates.compactMap { pair -> CLLocationCoordinate2D? in
+            guard pair.count >= 2, (-180...180).contains(pair[0]), (-90...90).contains(pair[1]) else { return nil }
+            return CLLocationCoordinate2D(latitude: pair[1], longitude: pair[0])
+        }
+        guard points.count >= 2, points.count == route.geometry.coordinates.count else { return nil }
+        let polyline = MKPolyline(coordinates: points, count: points.count)
+        return ItineraryRoute(polyline: polyline, expectedTravelTime: route.duration,
+                              distance: route.distance, source: .openStreetMap)
+    }
 }
 
 private struct RouteOrigin: Identifiable {
@@ -109,6 +184,7 @@ private struct ItineraryPin: Identifiable, Hashable {
 }
 
 struct ItineraryMap: View {
+    @AppStorage("travelDistance") private var distanceStyle = TravelDistance.metric
     @Environment(TripStore.self) private var store
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -192,24 +268,21 @@ struct ItineraryMap: View {
     }
 
     var body: some View {
-        ZStack {
-            TravelBackground()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    heading
-                    map
-                    if pins.contains(where: { $0.place.source == .openStreetMap })
-                        || (pins.isEmpty && trip.overview?.destination.source == .openStreetMap) {
-                        OpenStreetMapCredit()
-                    }
-                    if let selectedPin { routePanel(selectedPin) }
-                    stopsPanel
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                dayControls
+                map
+                if pins.contains(where: { $0.place.source == .openStreetMap })
+                    || (pins.isEmpty && trip.overview?.destination.source == .openStreetMap) {
+                    OpenStreetMapCredit()
                 }
-                .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 25)
-                .frame(maxWidth: 640).frame(maxWidth: .infinity)
+                if let selectedPin { routePanel(selectedPin) }
+                stopsPanel
             }
-            .scrollIndicators(.hidden)
+            .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 25)
+            .frame(maxWidth: 640).frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.hidden)
         .onChange(of: pins, initial: true) { _, values in
             resetRoute()
             if !values.contains(where: { $0.id == selection }) { selection = nil }
@@ -225,8 +298,7 @@ struct ItineraryMap: View {
         } message: { Text(locator.message ?? "") }
         .onChange(of: selection) { _, _ in resetRoute() }
         .onChange(of: mode) { _, _ in resetRoute() }
-        .onChange(of: settings.sources) { _, _ in resetRoute() }
-        .onChange(of: settings.keys) { _, _ in resetRoute() }
+        .onChange(of: RouteConfiguration.current) { _, _ in resetRoute() }
         .onChange(of: routeOriginID) { _, _ in resetRoute() }
         .onChange(of: day) { _, _ in
             routeOriginID = nil
@@ -245,12 +317,7 @@ struct ItineraryMap: View {
             }
         }
         .sheet(item: $scheduling) { stop in
-            ScheduleStopSheet(trip: trip, stop: stop, initialDay: day) { time in
-                guard var latest = store.trip(trip.id),
-                      latest.stops.contains(where: { $0.id == stop.id && $0.start == nil }) else { return }
-                latest.reschedule(stop.id, at: time)
-                if store.save(latest) { requestedDay = TravelDay(time, in: stop.zone) }
-            }
+            ScheduleStopSheet(trip: trip, stop: stop, initialDay: day) { requestedDay = $0 }
         }
         .sheet(item: $choosingPlace) { stop in
             PlaceSearchSheet(initialQuery: stop.mapQuery, initialName: stop.navigablePlace.name, context: trip.destination) { place in
@@ -302,24 +369,22 @@ struct ItineraryMap: View {
         }
     }
 
-    private var heading: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("行程地图").font(.largeTitle.bold()).foregroundStyle(Palette.ink)
-                .accessibilityAddTraits(.isHeader)
-            HStack {
-                Text(trip.title).font(.subheadline).foregroundStyle(Palette.muted)
-                Spacer()
-                Button("地图数据来源", systemImage: "gearshape") { showingMapSettings = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                Picker("选择日期", selection: Binding(
-                    get: { day },
-                    set: { requestedDay = $0; selection = nil }
-                )) {
-                    ForEach(trip.days) { Text($0.display("M月d日 EEE")).tag($0) }
-                }
-                .pickerStyle(.menu)
+    private var dayControls: some View {
+        HStack {
+            Text(trip.title)
+                .font(.subheadline)
+                .foregroundStyle(Palette.muted)
+            Spacer()
+            Button("地图数据来源", systemImage: "gearshape") { showingMapSettings = true }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
+            Picker("选择日期", selection: Binding(
+                get: { day },
+                set: { requestedDay = $0; selection = nil }
+            )) {
+                ForEach(trip.days) { Text($0.display("M月d日 EEE")).tag($0) }
             }
+            .pickerStyle(.menu)
         }
     }
 
@@ -406,7 +471,7 @@ struct ItineraryMap: View {
                     ProgressView("正在计算路线")
                 } else if let route {
                     let estimate = max(1, Int((route.expectedTravelTime / 60).rounded(.up)))
-                    Text("约 \(estimate) 分钟 · \(route.distance / 1000, specifier: "%.1f") 公里")
+                    Text("约 \(estimate) 分钟 · \(distanceStyle.text(meters: route.distance))")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
                     if route.source == .openStreetMap {
                         HStack(spacing: 8) {
@@ -558,14 +623,10 @@ struct ItineraryMap: View {
         resetRoute()
         routing = true
         let requestedMode = mode
-        let keys = settings.keys
-        let sources = settings.sources
-        let failedRoute = Set(MapCredentialProvider.all
-            .filter { MapAvailabilityStore.shared.hasFailed($0, .route) }
-            .map(\.rawValue))
+        let configuration = RouteConfiguration.current
         routeTask = Task {
-            let result = await findRoute(from: from, to: to, mode: requestedMode, keys: keys,
-                                         sources: sources, failedRoute: failedRoute)
+            let result = await ItineraryRouting.find(from: from, to: to, mode: requestedMode,
+                                                     configuration: configuration)
             guard !Task.isCancelled else { return }
             routing = false
 
@@ -580,63 +641,7 @@ struct ItineraryMap: View {
         }
     }
 
-    private func findRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode, keys: MapServiceKeys,
-                           sources: MapSourceOptions, failedRoute: Set<String>) async -> ItineraryRoute? {
-        let mainland = GeographicMapProvider.route(from: from, to: to) == .amap
-        if mode != .transit {
-            for source in sources.routeSources(mainland: mainland) {
-                if !source.usesVouserKeys && failedRoute.contains(source.provider.credentialProvider.rawValue) {
-                    continue
-                }
-                guard !Task.isCancelled else { return nil }
-                guard let commercial = try? await CommercialMapServices.shared.route(
-                    from: from, to: to, walking: mode == .walking, provider: source.provider,
-                    keys: keys.applying(source)
-                ) else { continue }
-                let points = commercial.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-                return ItineraryRoute(polyline: MKPolyline(coordinates: points, count: points.count),
-                                      expectedTravelTime: commercial.duration, distance: commercial.distance,
-                                      source: source.provider == .tomTom ? .tomTom : .amap)
-            }
-        }
-        guard !Task.isCancelled else { return nil }
-        let usesAppleFirst = mode.openStreetProfile == nil || mainland
-        if usesAppleFirst {
-            if let result = await appleRoute(from: from, to: to, mode: mode) { return result }
-            guard !Task.isCancelled else { return nil }
-            return await openStreetRoute(from: from, to: to, mode: mode)
-        }
-        if let result = await openStreetRoute(from: from, to: to, mode: mode) { return result }
-        guard !Task.isCancelled else { return nil }
-        return await appleRoute(from: from, to: to, mode: mode)
-    }
 
-    private func appleRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode) async -> ItineraryRoute? {
-        guard let source = from.mapItem, let destination = to.mapItem, !Task.isCancelled else { return nil }
-        let request = MKDirections.Request()
-        request.source = source
-        request.destination = destination
-        request.transportType = mode.transport
-        let directions = MKDirections(request: request)
-        guard let response = try? await directions.calculate(), let route = response.routes.first else { return nil }
-        return ItineraryRoute(polyline: route.polyline, expectedTravelTime: route.expectedTravelTime,
-                              distance: route.distance, source: .apple)
-    }
-
-    private func openStreetRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode) async -> ItineraryRoute? {
-        guard let profile = mode.openStreetProfile,
-              let route = try? await OpenStreetRoutes.shared.route(profile: profile, from: from, to: to),
-              route.geometry.type == "LineString", route.distance.isFinite, route.duration.isFinite,
-              route.distance > 0, route.duration > 0, route.duration < 31_536_000 else { return nil }
-        let points = route.geometry.coordinates.compactMap { pair -> CLLocationCoordinate2D? in
-            guard pair.count >= 2, (-180...180).contains(pair[0]), (-90...90).contains(pair[1]) else { return nil }
-            return CLLocationCoordinate2D(latitude: pair[1], longitude: pair[0])
-        }
-        guard points.count >= 2, points.count == route.geometry.coordinates.count else { return nil }
-        let polyline = MKPolyline(coordinates: points, count: points.count)
-        return ItineraryRoute(polyline: polyline, expectedTravelTime: route.duration,
-                              distance: route.distance, source: .openStreetMap)
-    }
 }
 
 
@@ -752,34 +757,38 @@ struct DailyRouteSheet: View {
 
 private struct ScheduleStopSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(TripStore.self) private var store
     let trip: Trip
     let stop: Stop
-    var save: (Date) -> Void
+    var didSchedule: (TravelDay) -> Void
 
     @State private var selectedDay: TravelDay
     @State private var selectedTime: Date
-    @State private var selectedSuggestionID: String?
+    @State private var selectedSuggestionID: Date?
+    @State private var issue: String?
 
     private struct Suggestion: Identifiable {
         let day: TravelDay
         let start: Date
         let end: Date
-        var id: String { "\(day)-\(start.timeIntervalSince1970)" }
+        var id: Date { start }
     }
 
-    init(trip: Trip, stop: Stop, initialDay: TravelDay, save: @escaping (Date) -> Void) {
+    init(trip: Trip, stop: Stop, initialDay: TravelDay, didSchedule: @escaping (TravelDay) -> Void) {
         self.trip = trip
         self.stop = stop
-        self.save = save
+        self.didSchedule = didSchedule
         let zone = stop.zone
         let day = trip.contains(initialDay) ? initialDay : trip.initialDay()
-        let suggestions = Self.suggestions(for: trip, stop: stop)
+        let suggestion = Self.suggestions(for: trip, stop: stop).first { $0.day == day }
         _selectedDay = State(initialValue: day)
-        _selectedTime = State(initialValue: suggestions.first(where: { $0.day == day })?.start
-            ?? day.date(in: zone, hour: 15))
+        _selectedTime = State(initialValue: suggestion?.start ?? day.date(in: zone, hour: 15))
+        _selectedSuggestionID = State(initialValue: suggestion?.id)
     }
 
-    private var suggestions: [Suggestion] { Self.suggestions(for: trip, stop: stop) }
+    private var suggestions: [Suggestion] {
+        Self.suggestions(for: store.trip(trip.id) ?? trip, stop: stop)
+    }
 
     var body: some View {
         NavigationStack {
@@ -855,61 +864,60 @@ private struct ScheduleStopSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("排定") {
-                        save(selectedTime)
-                        dismiss()
-                    }
+                    Button("排定", action: schedule)
                 }
             }
         }
+        .alert("无法排定行程", isPresented: Binding(
+            get: { issue != nil }, set: { if !$0 { issue = nil } }
+        )) {
+            Button("好", role: .cancel) { issue = nil }
+        } message: { Text(issue ?? "") }
         .presentationDetents([.medium, .large])
     }
 
-    private static func suggestions(for trip: Trip, stop: Stop, now: Date = .now) -> [Suggestion] {
-        let zone = stop.zone
-        let calendar = TravelDay.calendar(zone)
-        var result: [Suggestion] = []
-
-        for day in trip.days {
-            let dayStart = day.date(in: zone, hour: 0)
-            let dayEnd = day.adding(1).date(in: zone, hour: 0)
-            guard dayEnd > now else { continue }
-
-            let timed = trip.stops(on: day, timed: true)
-                .sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
-            var cursor = max(dayStart, day.date(in: zone, hour: 8))
-            if day == trip.today() { cursor = max(cursor, now) }
-
-            for item in timed {
-                guard let start = item.start, start < dayEnd else { continue }
-                if start > cursor {
-                    appendGap(from: cursor, to: start, day: day, stop: stop, zone: zone,
-                              calendar: calendar, now: now, into: &result)
-                }
-                cursor = max(cursor, item.scheduledEnd ?? item.start)
-            }
-            if cursor < dayEnd {
-                appendGap(from: cursor, to: dayEnd, day: day, stop: stop, zone: zone,
-                          calendar: calendar, now: now, into: &result)
+    private func schedule() {
+        guard var latest = store.trip(trip.id),
+              let pending = latest.stops.first(where: { $0.id == stop.id && $0.start == nil }) else {
+            issue = "这个事项已被更改，请返回地图后重试。"
+            return
+        }
+        let day = TravelDay(selectedTime, in: pending.zone)
+        guard latest.contains(day) else {
+            issue = "请选择旅行日期范围内的时间。"
+            return
+        }
+        if selectedSuggestionID != nil {
+            guard let window = Self.schedulingWindow(for: day, in: pending.zone, now: .now),
+                  latest.gaps(in: window).contains(where: { pending.availableStarts(in: $0)?.contains(selectedTime) == true }) else {
+                issue = "这个空档已变更，请重新选择时间。"
+                return
             }
         }
-        return result.sorted {
-            if $0.day != $1.day { return $0.day < $1.day }
-            return $0.start < $1.start
+        latest.reschedule(stop.id, at: selectedTime)
+        guard store.save(latest) else {
+            issue = "保存失败，请重试。"
+            return
+        }
+        didSchedule(day)
+        dismiss()
+    }
+
+    private static func suggestions(for trip: Trip, stop: Stop, now: Date = .now) -> [Suggestion] {
+        trip.days.flatMap { day -> [Suggestion] in
+            guard let window = schedulingWindow(for: day, in: stop.zone, now: now) else { return [] }
+            return trip.gaps(in: window).compactMap { gap in
+                guard let available = stop.availableStarts(in: gap) else { return nil }
+                let rounded = Date(timeIntervalSince1970: ceil(available.lowerBound.timeIntervalSince1970 / 300) * 300)
+                guard rounded <= available.upperBound else { return nil }
+                return Suggestion(day: day, start: rounded, end: available.upperBound)
+            }
         }
     }
 
-    private static func appendGap(from start: Date, to end: Date, day: TravelDay, stop: Stop,
-                                  zone: TimeZone, calendar: Calendar, now: Date,
-                                  into result: inout [Suggestion]) {
-        guard end > start,
-              let available = stop.availableStarts(in: DateInterval(start: start, end: end)) else { return }
-        let lower = max(available.lowerBound, now)
-        guard available.upperBound > lower else { return }
-        let minute = calendar.component(.minute, from: lower)
-        let add = (5 - minute % 5) % 5
-        let proposed = calendar.date(byAdding: .minute, value: add, to: lower) ?? lower
-        guard proposed <= available.upperBound else { return }
-        result.append(Suggestion(day: day, start: proposed, end: available.upperBound))
+    private static func schedulingWindow(for day: TravelDay, in zone: TimeZone, now: Date) -> DateInterval? {
+        let ending = day.adding(1).date(in: zone, hour: 0)
+        let start = max(day.at(hour: 8, in: zone), now)
+        return start < ending ? DateInterval(start: start, end: ending) : nil
     }
 }

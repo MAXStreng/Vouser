@@ -143,6 +143,9 @@ final class LiveCountdowns {
                     observe(activity)
                 } catch {
                     failures.insert(plan.id)
+                    if !failedStopIDs.contains(plan.id) {
+                        DeveloperLog.shared.failure("实时活动", "无法启动行程倒计时", error)
+                    }
                 }
             }
         }

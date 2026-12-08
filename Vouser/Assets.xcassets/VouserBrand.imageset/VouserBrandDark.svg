@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- iOS 18+ Dark Mode deep obsidian-plum backdrop -->
+    <linearGradient id="darkBg" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#13121C"/>
+      <stop offset="55%" stop-color="#1B1928"/>
+      <stop offset="100%" stop-color="#242035"/>
+    </linearGradient>
+
+    <radialGradient id="darkUnderGlow" cx="50%" cy="52%" r="46%">
+      <stop offset="0%" stop-color="#FF5B4D" stop-opacity="0.26"/>
+      <stop offset="55%" stop-color="#FF3B8D" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="rightArmDark" x1="30%" y1="90%" x2="75%" y2="10%">
+      <stop offset="0%" stop-color="#FF6550"/>
+      <stop offset="52%" stop-color="#FF8842"/>
+      <stop offset="100%" stop-color="#FFB44C"/>
+    </linearGradient>
+
+    <linearGradient id="leftArmDark" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FF8370"/>
+      <stop offset="60%" stop-color="#FF555E"/>
+      <stop offset="100%" stop-color="#E6396A"/>
+    </linearGradient>
+
+    <linearGradient id="foldGlazeDark" x1="25%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FFB6A6" stop-opacity="0"/>
+      <stop offset="45%" stop-color="#FF7888" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FF3D77" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <radialGradient id="waypointHaloDark" cx="50%" cy="50%" r="50%">
+      <stop offset="45%" stop-color="#FF8A70" stop-opacity="0.28"/>
+      <stop offset="80%" stop-color="#FF8A70" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FF8A70" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="sparkLightDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFBE0"/>
+      <stop offset="50%" stop-color="#FFE169"/>
+      <stop offset="100%" stop-color="#FFAC38"/>
+    </linearGradient>
+    <linearGradient id="sparkShadeDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD44D"/>
+      <stop offset="100%" stop-color="#FF9626"/>
+    </linearGradient>
+
+
+    <clipPath id="leftRibbonClipDark">
+      <path d="M 229 332
+               C 217 302 232 268 262 256
+               C 292 244 326 259 338 289
+               L 474 632
+               C 492 678 518 706 544 724
+               C 514 756 458 764 418 738
+               C 390 720 374 692 360 658
+               Z"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#darkBg)"/>
+  <rect width="1024" height="1024" fill="url(#darkUnderGlow)"/>
+
+  <g>
+    <path d="M 404 686
+             C 424 734 456 755 486 755
+             C 518 755 546 732 566 692
+             L 702 362
+             C 716 329 700 291 667 277
+             C 634 263 596 279 582 312
+             L 452 624
+             Z"
+          fill="url(#rightArmDark)"/>
+
+    <g>
+      <path d="M 229 332
+               C 217 302 232 268 262 256
+               C 292 244 326 259 338 289
+               L 474 632
+               C 492 678 518 706 544 724
+               C 514 756 458 764 418 738
+               C 390 720 374 692 360 658
+               Z"
+            fill="url(#leftArmDark)"/>
+
+      <g clip-path="url(#leftRibbonClipDark)">
+        <rect x="340" y="540" width="230" height="240" fill="url(#foldGlazeDark)"/>
+        <path d="M 382 606 C 436 622 486 664 532 728"
+              fill="none" stroke="#FFD6CA" stroke-width="2.2" stroke-linecap="round" opacity="0.55"/>
+      </g>
+    </g>
+  </g>
+
+  <g>
+    <circle cx="283" cy="310" r="82" fill="url(#waypointHaloDark)"/>
+    <circle cx="283" cy="310" r="56" fill="none" stroke="#FF9C84" stroke-width="2" opacity="0.40"/>
+    <circle cx="283" cy="310" r="34" fill="#FFF7F2"/>
+    <circle cx="283" cy="310" r="14" fill="#FF555E"/>
+  </g>
+
+  <g>
+    <path d="M 786 184
+             C 792 232 812 252 860 258
+             C 812 264 792 284 786 332
+             C 780 284 760 264 712 258
+             C 760 252 780 232 786 184 Z"
+          fill="url(#sparkLightDark)"/>
+    <path d="M 786 184
+             C 792 232 812 252 860 258
+             C 812 264 792 284 786 332 Z"
+          fill="url(#sparkShadeDark)" opacity="0.46"/>
+    <path d="M 786 198 C 789 235 801 249 830 258 C 801 255 788 243 786 198 Z"
+          fill="#FFFFFF" opacity="0.72"/>
+  </g>
+</svg>

@@ -47,13 +47,82 @@ struct TravelDay: Codable, Hashable, Comparable, Identifiable {
     }
 }
 
+enum TravelFormatLanguage: String, CaseIterable {
+    case system, chinese, english
+
+    static var current: Self {
+        Self(rawValue: UserDefaults.standard.string(forKey: "travelFormatLanguage") ?? "") ?? .chinese
+    }
+
+    var locale: Locale {
+        switch self {
+        case .system: .autoupdatingCurrent
+        case .chinese: Locale(identifier: "zh_Hans_CN")
+        case .english: Locale(identifier: "en_US")
+        }
+    }
+}
+
+enum TravelClock: String, CaseIterable {
+    case system, twelveHour, twentyFourHour
+
+    static var current: Self {
+        Self(rawValue: UserDefaults.standard.string(forKey: "travelClock") ?? "") ?? .twentyFourHour
+    }
+
+    var hourCycle: String {
+        switch self {
+        case .system:
+            let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? "H"
+            return format.contains("h") || format.contains("K") ? "h12" : "h23"
+        case .twelveHour: return "h12"
+        case .twentyFourHour: return "h23"
+        }
+    }
+
+    func locale(for language: TravelFormatLanguage) -> Locale {
+        let identifier = language.locale.identifier
+        let separator = identifier.contains("@") ? ";" : "@"
+        return Locale(identifier: identifier + separator + "hc=" + hourCycle)
+    }
+}
+
+enum TravelDistance: String, CaseIterable {
+    case metric, imperial
+
+    func text(meters: Double, locale: Locale = TravelFormatLanguage.current.locale) -> String {
+        let unit: String
+        let value: Double
+        let digits: Int
+        switch self {
+        case .metric where meters < 1_000: (value, unit, digits) = (meters, "m", 0)
+        case .metric: (value, unit, digits) = (meters / 1_000, "km", 1)
+        case .imperial where meters < 160.9344: (value, unit, digits) = (meters / 0.3048, "ft", 0)
+        case .imperial: (value, unit, digits) = (meters / 1_609.344, "mi", 1)
+        }
+        return "\(value.formatted(.number.precision(.fractionLength(digits)).locale(locale))) \(unit)"
+    }
+}
+
 extension Date {
-    func travelText(_ format: String, in zone: TimeZone) -> String {
+    func travelText(_ format: String, in zone: TimeZone, language: TravelFormatLanguage = .current,
+                    clock: TravelClock = .current) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_Hans_CN")
+        formatter.locale = clock.locale(for: language)
         formatter.calendar = TravelDay.calendar(zone)
         formatter.timeZone = zone
-        formatter.dateFormat = format
+        switch format {
+        case "HH:mm":
+            formatter.dateFormat = clock.hourCycle == "h12" ? (language.locale.language.languageCode?.identifier == "zh" ? "ah:mm" : "h:mm a") : "HH:mm"
+        case "M月d日 HH:mm":
+            let date = travelText("M月d日", in: zone, language: language, clock: clock)
+            return "\(date) \(travelText("HH:mm", in: zone, language: language, clock: clock))"
+        case "M月d日": formatter.setLocalizedDateFormatFromTemplate("MMM d")
+        case "M月d日 EEE": formatter.setLocalizedDateFormatFromTemplate("MMM d EEE")
+        case "M月d日 EEEE": formatter.setLocalizedDateFormatFromTemplate("MMM d EEEE")
+        case "yyyy年M月": formatter.setLocalizedDateFormatFromTemplate("y MMM")
+        default: formatter.dateFormat = format
+        }
         return formatter.string(from: self)
     }
 }

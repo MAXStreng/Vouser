@@ -36,17 +36,23 @@ struct VouserApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("appearanceMode") private var appearance = AppearanceMode.system
     @AppStorage("reminderTone") private var tone = ReminderTone.system
+    @AppStorage("travelFormatLanguage") private var formatLanguage = TravelFormatLanguage.chinese
+    @AppStorage("travelClock") private var clock = TravelClock.twentyFourHour
     @State private var store = TripStore()
 
     var body: some Scene {
         WindowGroup {
             VouserRoot()
                 .environment(store)
+                .environment(\.locale, clock.locale(for: formatLanguage))
                 .preferredColorScheme(appearance.scheme)
                 .tint(Palette.accent)
                 .onChange(of: tone) { _, _ in store.syncNotifications() }
+                .onChange(of: clock) { _, _ in store.live.update(store.trips) }
+                .onChange(of: formatLanguage) { _, _ in store.live.update(store.trips) }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     store.setForeground(phase == .active)
+                    if phase == .active { DeveloperLog.shared.record("应用", "Vouser 进入前台") }
                 }
         }
     }

@@ -56,7 +56,7 @@ jobs:
           test "$("$plist" -c 'Print :CFBundleIdentifier' "$extension/Info.plist")" = com.albertmc.vouser.LiveActivity
           for bundle in "$app" "$extension"; do
             test "$("$plist" -c 'Print :CFBundleShortVersionString' "$bundle/Info.plist")" = 0.1.0
-            test "$("$plist" -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = 24
+            test "$("$plist" -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = 25
             test ! -e "$bundle/embedded.mobileprovision"
             test ! -d "$bundle/_CodeSignature"
           done

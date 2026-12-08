@@ -43,8 +43,7 @@ struct ProfilePage: View {
                 }
             }
             .background { TravelBackground() }
-            .navigationTitle("我的")
-            .navigationBarTitleDisplayMode(.large)
+            .tabPageTitle("我的")
         }
         .modelContainer(for: [TravelNote.self, WalletDocument.self, TravelExpense.self])
     }

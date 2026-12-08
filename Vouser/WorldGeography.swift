@@ -5,7 +5,7 @@ struct MapCommercialSource: Hashable, Sendable {
     let usesVouserKeys: Bool
 }
 
-struct MapSourceOptions: Codable, Equatable, Sendable {
+struct MapSourceOptions: Codable, Hashable, Sendable {
     // 底图：决定地图画面由谁绘制。
     var mainlandAppleMap = false
     var mainlandAmapMap = false

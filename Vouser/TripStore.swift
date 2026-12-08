@@ -28,6 +28,7 @@ final class TripStore {
             persist(trips)
         } catch {
             canWrite = false
+            DeveloperLog.shared.failure("本机存储", "读取旅行失败", error)
             storageError = "无法读取本机行程，原文件已保留。"
         }
     }
@@ -95,6 +96,7 @@ final class TripStore {
             trips = value
             return true
         } catch {
+            DeveloperLog.shared.failure("本机存储", "写入旅行失败", error)
             storageError = "保存失败，请检查设备是否有可用空间后重试。"
             return false
         }
@@ -159,6 +161,7 @@ final class TripStore {
                 _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
             } catch {
                 reminderSyncFailed = true
+                DeveloperLog.shared.failure("通知", "申请通知授权失败", error)
             }
             settings = await center.notificationSettings()
         }
@@ -169,6 +172,7 @@ final class TripStore {
         guard authorization == .authorized || authorization == .provisional || authorization == .ephemeral else {
             center.removePendingNotificationRequests(withIdentifiers: registered.map(\.identifier))
             pendingReminderIDs = []
+            DeveloperLog.shared.record("通知", "系统授权状态 \(authorization.rawValue)，已清理待送达提醒")
             return
         }
 
@@ -217,9 +221,11 @@ final class TripStore {
             } catch {
                 center.removePendingNotificationRequests(withIdentifiers: [reminder.id])
                 reminderSyncFailed = true
+                DeveloperLog.shared.failure("通知", "登记行程提醒失败", error)
             }
         }
         pendingReminderIDs = pending
+        DeveloperLog.shared.record("通知", "同步完成，已排入 \(pending.count) 条提醒")
     }
 
     func reminderStatus(_ reminder: TripReminder, for stop: Stop, example: Bool) -> String {
