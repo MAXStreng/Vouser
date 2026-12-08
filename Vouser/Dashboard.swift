@@ -428,6 +428,14 @@ struct Dashboard: View {
                 }
             }
         }
+        .background(alignment: .topLeading) {
+            GeometryReader { proxy in
+                DashedTimelineLine()
+                    .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .frame(width: 1, height: proxy.size.height)
+                    .offset(x: 59)
+            }
+        }
     }
 
     private func timelineRow(_ stop: Stop, index: Int, count: Int, isNext: Bool, now: Date) -> some View {
@@ -457,8 +465,7 @@ struct Dashboard: View {
                     .fill(isNext ? Palette.accent : Palette.edge)
                     .frame(width: 8, height: 8)
                     .padding(.top, 8)
-                DashedTimelineLine()
-                    .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                Color.clear
                     .frame(width: 1)
                     .frame(maxHeight: .infinity)
             }
@@ -938,8 +945,7 @@ private struct InterStopConnectorView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Color.clear.frame(width: 46, height: 1)
-            DashedTimelineLine()
-                .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            Color.clear
                 .frame(width: 1)
                 .frame(maxHeight: .infinity)
                 .frame(width: 10)
