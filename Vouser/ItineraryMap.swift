@@ -531,16 +531,19 @@ struct ItineraryMap: View {
                            sources: MapSourceOptions, failedRoute: Set<String>) async -> ItineraryRoute? {
         let mainland = GeographicMapProvider.route(from: from, to: to) == .amap
         if mode != .transit {
-            for provider in sources.routeProviders(mainland: mainland) {
-                if failedRoute.contains(provider.credentialProvider.rawValue) { continue }
+            for source in sources.routeSources(mainland: mainland) {
+                if !source.usesVouserKeys && failedRoute.contains(source.provider.credentialProvider.rawValue) {
+                    continue
+                }
                 guard !Task.isCancelled else { return nil }
                 guard let commercial = try? await CommercialMapServices.shared.route(
-                    from: from, to: to, walking: mode == .walking, provider: provider, keys: keys
+                    from: from, to: to, walking: mode == .walking, provider: source.provider,
+                    keys: keys.applying(source)
                 ) else { continue }
                 let points = commercial.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
                 return ItineraryRoute(polyline: MKPolyline(coordinates: points, count: points.count),
                                       expectedTravelTime: commercial.duration, distance: commercial.distance,
-                                      source: provider == .tomTom ? .tomTom : .amap)
+                                      source: source.provider == .tomTom ? .tomTom : .amap)
             }
         }
         guard !Task.isCancelled else { return nil }

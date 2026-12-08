@@ -11,6 +11,28 @@ struct MapServiceKeys: Equatable, Sendable {
     var globalAmapSDK = ""
 }
 
+enum VouserBuiltInKeys {
+    static let amapWeb = "<REDACTED_SERVER_PROXY>"
+    static let amapSDK = "b05c17a7e5a75dad301c3eac7774b96f"
+    static let tomTom = "<REDACTED_SERVER_PROXY>"
+}
+
+extension MapServiceKeys {
+    func applying(_ source: MapCommercialSource) -> MapServiceKeys {
+        guard source.usesVouserKeys else { return self }
+        var keys = self
+        switch source.provider {
+        case .amap:
+            keys.amapWeb = VouserBuiltInKeys.amapWeb
+        case .amapGlobal:
+            keys.globalAmapWeb = VouserBuiltInKeys.amapWeb
+        case .tomTom:
+            keys.tomTom = VouserBuiltInKeys.tomTom
+        }
+        return keys
+    }
+}
+
 @MainActor
 @Observable
 final class MapProviderSettings {
@@ -195,10 +217,16 @@ private struct MapRegionSettingsPage: View {
     }
 }
 
+private enum MapSourceKind: Equatable {
+    case apple
+    case vouser
+    case custom(MapCredentialProvider)
+}
+
 private struct MapSourceOption: Identifiable {
     let id: String
     let title: String
-    let provider: MapCredentialProvider?
+    let kind: MapSourceKind
     let enabled: WritableKeyPath<MapSourceOptions, Bool>
 }
 
@@ -206,19 +234,23 @@ private enum MapSourceCatalog {
     static func options(region: MapRegion, capability: MapCapability) -> [MapSourceOption] {
         switch (region, capability) {
         case (.mainland, .baseMap):
-            [MapSourceOption(id: "mainlandAppleMap", title: "Apple 地图", provider: nil, enabled: \.mainlandAppleMap),
-             MapSourceOption(id: "mainlandAmapMap", title: "高德地图", provider: .mainlandAmap, enabled: \.mainlandAmapMap)]
+            [MapSourceOption(id: "vouserMainlandMap", title: "Vouser 配置", kind: .vouser, enabled: \.vouserMainlandMap),
+             MapSourceOption(id: "mainlandAppleMap", title: "Apple 地图", kind: .apple, enabled: \.mainlandAppleMap),
+             MapSourceOption(id: "mainlandAmapMap", title: "高德地图", kind: .custom(.mainlandAmap), enabled: \.mainlandAmapMap)]
         case (.mainland, .route):
-            [MapSourceOption(id: "mainlandAppleRoute", title: "Apple 地图", provider: nil, enabled: \.mainlandAppleRoute),
-             MapSourceOption(id: "mainlandAmapRoute", title: "高德地图", provider: .mainlandAmap, enabled: \.mainlandAmapRoute)]
+            [MapSourceOption(id: "vouserMainlandRoute", title: "Vouser 配置", kind: .vouser, enabled: \.vouserMainlandRoute),
+             MapSourceOption(id: "mainlandAppleRoute", title: "Apple 地图", kind: .apple, enabled: \.mainlandAppleRoute),
+             MapSourceOption(id: "mainlandAmapRoute", title: "高德地图", kind: .custom(.mainlandAmap), enabled: \.mainlandAmapRoute)]
         case (.global, .baseMap):
-            [MapSourceOption(id: "globalTomTomMap", title: "TomTom", provider: .tomTom, enabled: \.globalTomTomMap),
-             MapSourceOption(id: "globalAmapMap", title: "Amap", provider: .globalAmap, enabled: \.globalAmapMap),
-             MapSourceOption(id: "globalAppleMap", title: "Apple 地图", provider: nil, enabled: \.globalAppleMap)]
+            [MapSourceOption(id: "vouserGlobalMap", title: "Vouser 配置", kind: .vouser, enabled: \.vouserGlobalMap),
+             MapSourceOption(id: "globalTomTomMap", title: "TomTom", kind: .custom(.tomTom), enabled: \.globalTomTomMap),
+             MapSourceOption(id: "globalAmapMap", title: "Amap", kind: .custom(.globalAmap), enabled: \.globalAmapMap),
+             MapSourceOption(id: "globalAppleMap", title: "Apple 地图", kind: .apple, enabled: \.globalAppleMap)]
         case (.global, .route):
-            [MapSourceOption(id: "globalTomTomRoute", title: "TomTom", provider: .tomTom, enabled: \.globalTomTomRoute),
-             MapSourceOption(id: "globalAmapRoute", title: "Amap", provider: .globalAmap, enabled: \.globalAmapRoute),
-             MapSourceOption(id: "globalAppleRoute", title: "Apple 地图", provider: nil, enabled: \.globalAppleRoute)]
+            [MapSourceOption(id: "vouserGlobalRoute", title: "Vouser 配置", kind: .vouser, enabled: \.vouserGlobalRoute),
+             MapSourceOption(id: "globalTomTomRoute", title: "TomTom", kind: .custom(.tomTom), enabled: \.globalTomTomRoute),
+             MapSourceOption(id: "globalAmapRoute", title: "Amap", kind: .custom(.globalAmap), enabled: \.globalAmapRoute),
+             MapSourceOption(id: "globalAppleRoute", title: "Apple 地图", kind: .apple, enabled: \.globalAppleRoute)]
         }
     }
 
@@ -258,6 +290,19 @@ private struct MapCapabilitySettingsPage: View {
             } footer: {
                 Text(capabilityCopy)
             }
+            if capability == .baseMap && amapSelected {
+                Section {
+                    if let privacy = URL(string: "https://lbs.amap.com/pages/privacy/") {
+                        Link("高德开放平台隐私政策", destination: privacy)
+                    }
+                    Toggle("同意使用高德底图", isOn: Binding(
+                        get: { settings.amapConsent },
+                        set: { _ = settings.save(settings.keys, amapConsent: $0) }
+                    ))
+                } header: {
+                    Text("高德隐私授权")
+                }
+            }
         }
         .scrollContentBackground(.hidden)
         .listSectionSpacing(18)
@@ -288,14 +333,31 @@ private struct MapCapabilitySettingsPage: View {
         }
     }
 
+    private var amapSelected: Bool {
+        switch region {
+        case .mainland:
+            settings.sources.vouserMainlandMap || settings.sources.mainlandAmapMap
+        case .global:
+            settings.sources.vouserGlobalMap || settings.sources.globalAmapMap
+        }
+    }
+
     private func optionRow(_ option: MapSourceOption) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle(isOn: binding(option)) {
-                Label(option.title, systemImage: capability.icon)
+                HStack(spacing: 6) {
+                    if option.kind == .apple && isOnlyEnabled(option) {
+                        Image(systemName: "lock.fill")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                    }
+                    Label(option.title, systemImage: capability.icon)
+                }
             }
-            .disabled(option.provider == nil && isOnlyEnabled(option))
+            .disabled(option.kind == .apple && isOnlyEnabled(option))
             if settings.sources[keyPath: option.enabled] {
-                if let provider = option.provider {
+                switch option.kind {
+                case .custom(let provider):
                     VStack(alignment: .leading, spacing: 10) {
                         Button {
                             route = .credentials(provider)
@@ -319,14 +381,13 @@ private struct MapCapabilitySettingsPage: View {
                             .padding(.top, 2)
                     }
                     .padding(.top, 2)
-                } else {
+                case .apple:
                     Text(capability == .baseMap ? "Apple 地图无需配置 Key。" : "Apple 地图与 OSRM 无需配置 Key。")
                         .font(.caption)
                         .foregroundStyle(Palette.muted)
                         .padding(.leading, 30)
-                }
-                if option.provider == nil && isOnlyEnabled(option) {
-                    Label("兜底来源，至少保留一个开启", systemImage: "lock.fill")
+                case .vouser:
+                    Text(capability == .baseMap ? "使用 Vouser 内置高德底图，无需配置。" : "使用 Vouser 内置路线服务，无需配置。")
                         .font(.caption)
                         .foregroundStyle(Palette.muted)
                         .padding(.leading, 30)
@@ -341,14 +402,14 @@ private struct MapCapabilitySettingsPage: View {
             get: { settings.sources[keyPath: option.enabled] },
             set: { isOn in
                 if !isOn && enabledCount(excluding: option) == 0 {
-                    if option.provider != nil, let apple = options.first(where: { $0.provider == nil }) {
+                    if option.kind != .apple, let apple = options.first(where: { $0.kind == .apple }) {
                         settings.setSource(apple.enabled, enabled: true)
                         settings.setSource(option.enabled, enabled: false)
                     }
                     return
                 }
                 settings.setSource(option.enabled, enabled: isOn)
-                if isOn, let provider = option.provider {
+                if isOn, case let .custom(provider) = option.kind {
                     autoRun(provider)
                 }
             }
@@ -402,7 +463,7 @@ private struct MapCapabilitySettingsPage: View {
 
     private func autoRunEnabledChecks() {
         for option in options {
-            if let provider = option.provider, settings.sources[keyPath: option.enabled] {
+            if case let .custom(provider) = option.kind, settings.sources[keyPath: option.enabled] {
                 autoRun(provider)
             }
         }

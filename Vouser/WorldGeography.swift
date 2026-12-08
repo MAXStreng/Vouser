@@ -1,5 +1,10 @@
 import Foundation
 
+struct MapCommercialSource: Hashable, Sendable {
+    let provider: GeographicMapProvider
+    let usesVouserKeys: Bool
+}
+
 struct MapSourceOptions: Codable, Equatable, Sendable {
     // 底图：决定地图画面由谁绘制。
     var mainlandAppleMap = true
@@ -7,6 +12,8 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
     var globalTomTomMap = true
     var globalAmapMap = false
     var globalAppleMap = false
+    var vouserMainlandMap = false
+    var vouserGlobalMap = false
 
     // 路线测算与地点搜索：决定在线服务请求发给谁。
     var mainlandAppleRoute = true
@@ -14,18 +21,28 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
     var globalTomTomRoute = true
     var globalAmapRoute = false
     var globalAppleRoute = false
+    var vouserMainlandRoute = false
+    var vouserGlobalRoute = false
 
-    func routeProviders(mainland: Bool) -> [GeographicMapProvider] {
-        if mainland { return mainlandAmapRoute ? [.amap] : [] }
-        var providers: [GeographicMapProvider] = []
-        if globalAmapRoute { providers.append(.amapGlobal) }
-        if globalTomTomRoute { providers.append(.tomTom) }
-        return providers
+    func routeSources(mainland: Bool) -> [MapCommercialSource] {
+        if mainland {
+            var sources: [MapCommercialSource] = []
+            if vouserMainlandRoute { sources.append(MapCommercialSource(provider: .amap, usesVouserKeys: true)) }
+            if mainlandAmapRoute { sources.append(MapCommercialSource(provider: .amap, usesVouserKeys: false)) }
+            return sources
+        }
+        var sources: [MapCommercialSource] = []
+        if globalAmapRoute { sources.append(MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false)) }
+        if vouserGlobalRoute { sources.append(MapCommercialSource(provider: .tomTom, usesVouserKeys: true)) }
+        if globalTomTomRoute { sources.append(MapCommercialSource(provider: .tomTom, usesVouserKeys: false)) }
+        return sources
     }
 
     private enum CodingKeys: String, CodingKey {
         case mainlandAppleMap, mainlandAmapMap, globalTomTomMap, globalAmapMap, globalAppleMap
+        case vouserMainlandMap, vouserGlobalMap
         case mainlandAppleRoute, mainlandAmapRoute, globalTomTomRoute, globalAmapRoute, globalAppleRoute
+        case vouserMainlandRoute, vouserGlobalRoute
         // 旧版本的合并开关，仅用于读取迁移。
         case mainlandApple, mainlandAmap, globalTomTom, globalAmap
     }
@@ -43,11 +60,15 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
         globalTomTomMap = try values.decodeIfPresent(Bool.self, forKey: .globalTomTomMap) ?? legacyGlobalTomTom
         globalAmapMap = try values.decodeIfPresent(Bool.self, forKey: .globalAmapMap) ?? legacyGlobalAmap
         globalAppleMap = try values.decodeIfPresent(Bool.self, forKey: .globalAppleMap) ?? false
+        vouserMainlandMap = try values.decodeIfPresent(Bool.self, forKey: .vouserMainlandMap) ?? false
+        vouserGlobalMap = try values.decodeIfPresent(Bool.self, forKey: .vouserGlobalMap) ?? false
         mainlandAppleRoute = try values.decodeIfPresent(Bool.self, forKey: .mainlandAppleRoute) ?? true
         mainlandAmapRoute = try values.decodeIfPresent(Bool.self, forKey: .mainlandAmapRoute) ?? legacyMainlandAmap
         globalTomTomRoute = try values.decodeIfPresent(Bool.self, forKey: .globalTomTomRoute) ?? legacyGlobalTomTom
         globalAmapRoute = try values.decodeIfPresent(Bool.self, forKey: .globalAmapRoute) ?? legacyGlobalAmap
         globalAppleRoute = try values.decodeIfPresent(Bool.self, forKey: .globalAppleRoute) ?? false
+        vouserMainlandRoute = try values.decodeIfPresent(Bool.self, forKey: .vouserMainlandRoute) ?? false
+        vouserGlobalRoute = try values.decodeIfPresent(Bool.self, forKey: .vouserGlobalRoute) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -57,11 +78,15 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
         try values.encode(globalTomTomMap, forKey: .globalTomTomMap)
         try values.encode(globalAmapMap, forKey: .globalAmapMap)
         try values.encode(globalAppleMap, forKey: .globalAppleMap)
+        try values.encode(vouserMainlandMap, forKey: .vouserMainlandMap)
+        try values.encode(vouserGlobalMap, forKey: .vouserGlobalMap)
         try values.encode(mainlandAppleRoute, forKey: .mainlandAppleRoute)
         try values.encode(mainlandAmapRoute, forKey: .mainlandAmapRoute)
         try values.encode(globalTomTomRoute, forKey: .globalTomTomRoute)
         try values.encode(globalAmapRoute, forKey: .globalAmapRoute)
         try values.encode(globalAppleRoute, forKey: .globalAppleRoute)
+        try values.encode(vouserMainlandRoute, forKey: .vouserMainlandRoute)
+        try values.encode(vouserGlobalRoute, forKey: .vouserGlobalRoute)
     }
 }
 

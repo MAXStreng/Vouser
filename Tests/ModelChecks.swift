@@ -257,20 +257,40 @@ enum ModelChecks {
         precondition(mapSources.mainlandAppleRoute)
         precondition(!mapSources.globalAppleMap)
         precondition(!mapSources.globalAppleRoute)
-        precondition(mapSources.routeProviders(mainland: true).isEmpty)
-        precondition(mapSources.routeProviders(mainland: false) == [.tomTom])
+        precondition(!mapSources.vouserMainlandMap)
+        precondition(!mapSources.vouserGlobalMap)
+        precondition(!mapSources.vouserMainlandRoute)
+        precondition(!mapSources.vouserGlobalRoute)
+        precondition(mapSources.routeSources(mainland: true).isEmpty)
+        precondition(mapSources.routeSources(mainland: false)
+            == [MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
         mapSources.mainlandAmapMap = true
         mapSources.globalAmapMap = true
-        precondition(mapSources.routeProviders(mainland: true).isEmpty)
-        precondition(mapSources.routeProviders(mainland: false) == [.tomTom])
+        precondition(mapSources.routeSources(mainland: true).isEmpty)
+        precondition(mapSources.routeSources(mainland: false)
+            == [MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
         mapSources.mainlandAmapRoute = true
         mapSources.globalAmapRoute = true
-        precondition(mapSources.routeProviders(mainland: true) == [.amap])
-        precondition(mapSources.routeProviders(mainland: false) == [.amapGlobal, .tomTom])
+        precondition(mapSources.routeSources(mainland: true)
+            == [MapCommercialSource(provider: .amap, usesVouserKeys: false)])
+        precondition(mapSources.routeSources(mainland: false)
+            == [MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false),
+                MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
+        mapSources.vouserMainlandRoute = true
+        mapSources.vouserGlobalRoute = true
+        precondition(mapSources.routeSources(mainland: true)
+            == [MapCommercialSource(provider: .amap, usesVouserKeys: true),
+                MapCommercialSource(provider: .amap, usesVouserKeys: false)])
+        precondition(mapSources.routeSources(mainland: false)
+            == [MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false),
+                MapCommercialSource(provider: .tomTom, usesVouserKeys: true),
+                MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
         mapSources.globalTomTomRoute = false
         let savedSources = try JSONDecoder().decode(MapSourceOptions.self, from: JSONEncoder().encode(mapSources))
         precondition(savedSources.globalAmapMap && savedSources.globalAmapRoute)
-        precondition(savedSources.routeProviders(mainland: false) == [.amapGlobal])
+        precondition(savedSources.routeSources(mainland: false)
+            == [MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false),
+                MapCommercialSource(provider: .tomTom, usesVouserKeys: true)])
         let legacySources = Data(#"{"mainlandApple":true,"mainlandAmap":true,"globalTomTom":false,"globalAmap":true}"#.utf8)
         let migratedSources = try JSONDecoder().decode(MapSourceOptions.self, from: legacySources)
         precondition(migratedSources.mainlandAmapMap && migratedSources.mainlandAmapRoute)

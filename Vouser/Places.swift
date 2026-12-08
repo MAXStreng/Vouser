@@ -170,11 +170,14 @@ private actor WorldwidePlaceSearch {
     private func commercialPlaces(_ keyword: String, canonicalName: String, region: String, mainland: Bool,
                                   keys: MapServiceKeys, sources: MapSourceOptions,
                                   failedRouteProviders: Set<String>) async -> [TravelPlace] {
-        for provider in sources.routeProviders(mainland: mainland) {
-            if failedRouteProviders.contains(provider.credentialProvider.rawValue) { continue }
+        for source in sources.routeSources(mainland: mainland) {
+            if !source.usesVouserKeys && failedRouteProviders.contains(source.provider.credentialProvider.rawValue) {
+                continue
+            }
             guard !Task.isCancelled else { break }
-            let name = provider == .tomTom ? canonicalName : keyword
-            if let hits = try? await CommercialMapServices.shared.search(name, region: region, provider: provider, keys: keys),
+            let name = source.provider == .tomTom ? canonicalName : keyword
+            if let hits = try? await CommercialMapServices.shared.search(name, region: region, provider: source.provider,
+                                                                         keys: keys.applying(source)),
                !hits.isEmpty { return hits }
         }
         return []

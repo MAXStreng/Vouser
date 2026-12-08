@@ -26,11 +26,17 @@ enum MapDisplayBackend: Equatable {
         let canDisplayAmap = settings.amapConsent && VOUAmapMapView.hasSDK()
         let checks = MapAvailabilityStore.shared
         if region == .amap {
+            if settings.sources.vouserMainlandMap && canDisplayAmap {
+                return .amap(VouserBuiltInKeys.amapSDK, worldwide: false)
+            }
             if settings.sources.mainlandAmapMap && canDisplayAmap && !settings.keys.amapSDK.isEmpty
                 && !checks.hasFailed(.mainlandAmap, .baseMap) {
                 return .amap(settings.keys.amapSDK, worldwide: false)
             }
         } else {
+            if settings.sources.vouserGlobalMap && canDisplayAmap {
+                return .amap(VouserBuiltInKeys.amapSDK, worldwide: true)
+            }
             if settings.sources.globalAmapMap && canDisplayAmap && !settings.keys.globalAmapSDK.isEmpty
                 && !checks.hasFailed(.globalAmap, .baseMap) {
                 return .amap(settings.keys.globalAmapSDK, worldwide: true)
@@ -46,11 +52,13 @@ enum MapDisplayBackend: Equatable {
     @MainActor static func allowsApple(for place: TravelPlace?, settings: MapProviderSettings) -> Bool {
         guard GeographicMapProvider.place(place) == .amap else { return true }
         if settings.sources.mainlandAppleMap { return true }
-        let amapUsable = settings.sources.mainlandAmapMap
-            && settings.amapConsent
-            && VOUAmapMapView.hasSDK()
+        let canDisplayAmap = settings.amapConsent && VOUAmapMapView.hasSDK()
+        let vouserUsable = settings.sources.vouserMainlandMap && canDisplayAmap
+        let userUsable = settings.sources.mainlandAmapMap
+            && canDisplayAmap
             && !settings.keys.amapSDK.isEmpty
             && !MapAvailabilityStore.shared.hasFailed(.mainlandAmap, .baseMap)
+        let amapUsable = vouserUsable || userUsable
         return !amapUsable
     }
 }
