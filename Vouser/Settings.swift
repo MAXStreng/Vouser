@@ -155,11 +155,16 @@ private struct AppIconsPage: View {
                     changing = true
                     Task { @MainActor in
                         defer { changing = false }
+                        let previous = selected
+                        selected = target
                         do {
                             try await UIApplication.shared.setAlternateIconName(target)
-                            selected = UIApplication.shared.alternateIconName
+                            selected = target
                             error = nil
-                        } catch { self.error = "未能更换图标，请返回设置后重试。" }
+                        } catch {
+                            selected = previous
+                            self.error = "未能更换图标，请返回设置后重试。"
+                        }
                     }
                 } label: {
                     HStack(spacing: 14) {

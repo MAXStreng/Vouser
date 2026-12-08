@@ -16,7 +16,6 @@ struct Dashboard: View {
     @State private var remainingScroll: CGFloat = .greatestFiniteMagnitude
     @State private var minimumItineraryHeight: CGFloat = 0
     @State private var legModes: [UUID: TransitMode] = [:]
-    @State private var actionStop: Stop?
     @State private var hideCompleted = false
     @State private var activeSheet: DashboardSheet?
 
@@ -113,11 +112,6 @@ struct Dashboard: View {
                 }
             }
             .scrollIndicators(.hidden)
-        }
-        .confirmationDialog("行程操作", isPresented: Binding(
-            get: { actionStop != nil }, set: { if !$0 { actionStop = nil } }
-        ), presenting: actionStop) { stop in
-            stopActions(stop)
         }
         .sheet(item: $activeSheet) { item in
             switch item {
@@ -386,10 +380,8 @@ struct Dashboard: View {
             }
             .buttonStyle(.plain)
             .opacity(completed ? 0.5 : 1)
+            .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
             .contextMenu { stopActions(stop) }
-            .gesture(HorizontalCardPan { pan in
-                if pan.state == .ended, pan.translation(in: pan.view).x < -38 { actionStop = stop }
-            })
             .accessibilityActions { stopActions(stop) }
         }
     }

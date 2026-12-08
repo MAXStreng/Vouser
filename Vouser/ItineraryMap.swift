@@ -111,6 +111,7 @@ private struct ItineraryPin: Identifiable, Hashable {
 struct ItineraryMap: View {
     @Environment(TripStore.self) private var store
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settings = MapProviderSettings.shared
     @State private var showingMapSettings = false
     let trip: Trip
@@ -356,6 +357,7 @@ struct ItineraryMap: View {
         } else if MapDisplayBackend.allowsApple(for: focus, settings: settings) {
             Map(position: $position, selection: $selection) {
                 if let route { MapPolyline(route.polyline).stroke(Palette.aqua, lineWidth: 6) }
+                UserAnnotation()
                 ForEach(pins) { pin in
                     if let coordinate = pin.place.coordinate {
                         Marker(pin.title, systemImage: pin.arrival ? "flag.checkered" : "mappin", coordinate: coordinate)
@@ -471,8 +473,9 @@ struct ItineraryMap: View {
     private var stopsPanel: some View {
         let order = trip.suggestedUntimedOrder(on: day)
         let current = trip.stops(on: day, timed: false).map(\.id)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             Text("当天地点").font(.headline).foregroundStyle(Palette.ink)
+                .accessibilityAddTraits(.isHeader)
             if order != current {
                 Button("建议待安排路线", systemImage: "arrow.triangle.branch") { suggested = order }
                     .buttonStyle(.glass)
@@ -481,27 +484,43 @@ struct ItineraryMap: View {
                 Text("当天还没有安排。添加地点后可在这里查看。").font(.subheadline).foregroundStyle(Palette.muted)
             }
             ForEach(dayStops) { stop in
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(stop.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                        Text(stop.navigablePlace.label.isEmpty ? stop.timeLabel : stop.navigablePlace.label)
-                            .font(.caption).foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: 11) {
+                    HStack(spacing: 11) {
+                        KindIcon(kind: stop.kind, size: 38, icon: stop.displayIcon)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(stop.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                                .lineLimit(1)
+                            Text(stop.navigablePlace.label.isEmpty ? "地点待补充" : stop.navigablePlace.label)
+                                .font(.caption).foregroundStyle(Palette.muted)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Text(stop.timeLabel)
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(stop.start == nil ? Palette.muted : Palette.accent)
                     }
-                    Spacer()
-                    if stop.start == nil { scheduleButton(stop) }
-                    if stop.navigablePlace.coordinates != nil {
-                        Button("地图定位", systemImage: "mappin.circle.fill") { focus(stop) }
-                            .labelStyle(.iconOnly).buttonStyle(.glass)
-                    } else {
-                        Button("添加定位", systemImage: "plus.circle") { choosingPlace = stop }
+                    HStack(spacing: 8) {
+                        if stop.start == nil { scheduleButton(stop) }
+                        Spacer(minLength: 0)
+                        if stop.navigablePlace.coordinates != nil {
+                            Button("地图定位", systemImage: "mappin.circle.fill") { focus(stop) }
+                                .labelStyle(.iconOnly).buttonStyle(.glass)
+                        } else {
+                            Button("添加定位", systemImage: "plus.circle") { choosingPlace = stop }
+                                .labelStyle(.iconOnly).buttonStyle(.glass)
+                        }
+                        Button("行程详情", systemImage: "chevron.right") { openStop(stop.id) }
                             .labelStyle(.iconOnly).buttonStyle(.glass)
                     }
-                    Button("行程详情", systemImage: "chevron.right") { openStop(stop.id) }
-                        .labelStyle(.iconOnly).buttonStyle(.glass)
                 }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .travelPanel(radius: 19)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
             }
         }
-        .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: dayStops.map(\.id))
     }
 
     private func focus(_ stop: Stop) {

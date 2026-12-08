@@ -247,7 +247,7 @@ private struct TomTomRasterSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        map.showsUserLocation = false
+        map.showsUserLocation = true
         map.showsScale = true
         var credential = URLComponents()
         credential.queryItems = [URLQueryItem(name: "key", value: key), URLQueryItem(name: "tileSize", value: "256"),

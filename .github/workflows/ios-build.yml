@@ -49,13 +49,14 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Info.plist")" = vouser
           extension="$app/PlugIns/VouserLive.appex"
           test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$extension/Info.plist")" = com.apple.widgetkit-extension
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$extension/Info.plist")" = true
           xcrun lipo "$extension/VouserLive" -verify_arch arm64
           plist=/usr/libexec/PlistBuddy
           test "$("$plist" -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.albertmc.vouser
           test "$("$plist" -c 'Print :CFBundleIdentifier' "$extension/Info.plist")" = com.albertmc.vouser.LiveActivity
           for bundle in "$app" "$extension"; do
             test "$("$plist" -c 'Print :CFBundleShortVersionString' "$bundle/Info.plist")" = 0.1.0
-            test "$("$plist" -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = 23
+            test "$("$plist" -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = 24
             test ! -e "$bundle/embedded.mobileprovision"
             test ! -d "$bundle/_CodeSignature"
           done

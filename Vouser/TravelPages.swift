@@ -98,7 +98,7 @@ struct TripsPage: View {
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.interactively)
-        .animation(motion, value: rows.map(\.id))
+        .animation(movingCards.isEmpty ? motion : nil, value: rows.map(\.id))
         .scrollIndicators(.hidden)
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 24, for: .scrollContent)
@@ -191,7 +191,7 @@ struct TripsPage: View {
 
     private func rowsForDisplay(active: [Trip], archived: [Trip]) -> [LibraryRow] {
         var rows = active.map(LibraryRow.card)
-        if active.isEmpty && (!isFiltering || archived.isEmpty) { rows.append(.empty) }
+        if active.isEmpty && archived.isEmpty { rows.append(.empty) }
         if !archived.isEmpty {
             rows.append(.historyShelf)
             if isHistoryOpen { rows.append(contentsOf: archived.map(LibraryRow.card)) }
@@ -245,7 +245,9 @@ struct TripsPage: View {
                     }
                     if !isHistoryOpen && !archived.isEmpty {
                         historyStack(archived)
-                            .transition(.offset(y: -10).combined(with: .opacity))
+                            .transition(movingCards.isEmpty
+                                ? .offset(y: -10).combined(with: .opacity)
+                                : .identity)
                     }
                 }
                 .contentShape(Rectangle())
@@ -267,14 +269,14 @@ struct TripsPage: View {
 
         return ZStack(alignment: .top) {
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, trip in
-                TripCover(trip: trip, showDates: false, height: height)
+                cardFace(trip, isCurrent: false, height: height)
                     .opacity(movingCards.contains { $0.id == trip.id } ? 0 : 1)
+                    .scaleEffect(1 - CGFloat(index) * 0.047, anchor: .top)
+                    .offset(y: CGFloat(visible.count - 1 - index) * gap)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.cardSpace)) } action: {
                         stackFrames[trip.id] = $0
                     }
                     .onDisappear { stackFrames.removeValue(forKey: trip.id) }
-                    .scaleEffect(1 - CGFloat(index) * 0.047, anchor: .top)
-                    .offset(y: CGFloat(visible.count - 1 - index) * gap)
                     .shadow(color: Palette.ink.opacity(0.16), radius: 9, x: 0, y: 4)
                     .zIndex(Double(visible.count - index))
             }
@@ -383,10 +385,19 @@ struct TripsPage: View {
         Task { @MainActor in
             let start = trip.id
             let original = movingCard.originalFrame
-            // Wait for List to lay out the saved order and report the destination frames.
-            for _ in 0..<8 {
+            // Wait for the List and history shelf to settle before following their final frames.
+            var stableFrame: CGRect?
+            for _ in 0..<30 {
                 try? await Task.sleep(for: .milliseconds(20))
-                if let frame = destinationFrame(for: start), abs(frame.minY - original.minY) > 1 { break }
+                guard let frame = destinationFrame(for: start), frame.width > 0, frame.height > 0 else { continue }
+                if let stableFrame,
+                   abs(frame.minX - stableFrame.minX) < 0.8,
+                   abs(frame.minY - stableFrame.minY) < 0.8,
+                   abs(frame.width - stableFrame.width) < 0.8,
+                   abs(frame.height - stableFrame.height) < 0.8 {
+                    break
+                }
+                stableFrame = frame
             }
             let destinations = Dictionary(uniqueKeysWithValues: cards.map { card in
                 if let frame = destinationFrame(for: card.id) { return (card.id, frame) }
@@ -395,7 +406,7 @@ struct TripsPage: View {
                     : card.originalFrame
                 return (card.id, fallback)
             })
-            withAnimation(.smooth(duration: 0.38), completionCriteria: .removed) {
+            withAnimation(.spring(duration: 0.52, bounce: 0.08), completionCriteria: .removed) {
                 movingFrames = destinations
             } completion: {
                 withoutListAnimation {

@@ -85,6 +85,7 @@ struct VouserRoot: View {
                                 .id(trip.id)
                                 .opacity(tripEntrance == nil ? 1 : 0.28)
                                 .offset(y: tripEntrance == nil ? 0 : 18)
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                         } else {
                             VStack(spacing: 20) {
                                 BrandMark()
@@ -94,8 +95,10 @@ struct VouserRoot: View {
                                     .buttonStyle(.glassProminent)
                             }
                             .padding(22)
+                            .transition(.opacity)
                         }
                     }
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { TravelBackground() }
                     .navigationTitle("Vouser")
@@ -120,30 +123,38 @@ struct VouserRoot: View {
                             sheet = .stopDetail(trip.id, stop)
                         }
                         .id(trip.id)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                     } else {
                         ZStack {
                             TravelBackground()
-                            EmptyTravelState(icon: "map", title: "还没有可查看的地点",
-                                             message: "创建旅行并添加地点后，即可在这里查看地图。")
+                            AmbientTravelState(icon: "map",
+                                               messages: ["地图在等第一处风景", "把想去的地方，留在旅途里", "下一段路，从添加地点开始"],
+                                               detail: "创建旅行并添加地点后，路线与地点会自动出现在这里。")
                                 .padding(22)
                         }
+                        .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
             }
 
             Tab(VouserTab.checklist.title, systemImage: VouserTab.checklist.icon, value: VouserTab.checklist) {
                 Group {
                     if let trip = primaryTrip {
                         ChecklistPage(trip: trip).id(trip.id)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                     } else {
                         ZStack {
                             TravelBackground()
-                            EmptyTravelState(icon: "checklist", title: "还没有行前清单",
-                                             message: "新建一趟旅行即可开始准备。")
+                            AmbientTravelState(icon: "checklist",
+                                               messages: ["准备好，就出发", "把重要的小事放进清单", "从容启程，不错过细节"],
+                                               detail: "新建一趟旅行后，就能开始整理行前与途中清单。")
                                 .padding(22)
                         }
+                        .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
             }
 
             Tab(VouserTab.profile.title, systemImage: VouserTab.profile.icon, value: VouserTab.profile) {

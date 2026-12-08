@@ -678,9 +678,9 @@ private struct WizardDateRangePage: View {
         self.end = end
         self.onChange = onChange
         let calendar = TravelDay.calendar(.gmt)
-        let source = start.date(in: .gmt)
-        let firstOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: source)) ?? source
-        _windowStart = State(initialValue: calendar.date(byAdding: .month, value: -6, to: firstOfMonth) ?? firstOfMonth)
+        let now = Date()
+        let currentMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) ?? now
+        _windowStart = State(initialValue: currentMonth)
     }
 
     private var months: [Date] {
@@ -716,6 +716,14 @@ private struct WizardDateRangePage: View {
             }
             .scrollIndicators(.hidden)
             .onAppear {
+                let today = TravelDay(Date(), in: .current)
+                if end < today {
+                    onChange(today, today.adding(2))
+                    anchor = nil
+                } else if start < today {
+                    onChange(today, max(today, end))
+                    anchor = nil
+                }
                 guard let startMonth else { return }
                 Task { @MainActor in
                     await Task.yield()
@@ -800,7 +808,7 @@ private struct WizardDateRangePage: View {
     }
 
     private func weekRow(_ row: [TravelDay?]) -> some View {
-        let today = TravelDay(Date(), in: .gmt)
+        let today = TravelDay(Date(), in: .current)
         let selected = row.indices.filter { index in
             guard let day = row[index] else { return false }
             return day >= start && day <= end
@@ -829,6 +837,7 @@ private struct WizardDateRangePage: View {
     @ViewBuilder
     private func dayCell(_ day: TravelDay?, width: CGFloat, today: TravelDay) -> some View {
         if let day {
+            let isAvailable = day >= today
             let isEndpoint = day == start || day == end
             let isToday = day == today
             ZStack {
@@ -838,7 +847,7 @@ private struct WizardDateRangePage: View {
                 VStack(spacing: 2) {
                     Text("\(day.day)")
                         .font(.system(size: 16, weight: isEndpoint ? .semibold : .regular))
-                        .foregroundStyle(isEndpoint ? Palette.background : Palette.ink)
+                        .foregroundStyle(isEndpoint ? Palette.background : (isAvailable ? Palette.ink : Palette.muted.opacity(0.55)))
                     Circle()
                         .fill(isEndpoint ? Palette.background.opacity(0.9) : Palette.accent)
                         .frame(width: 4, height: 4)
@@ -846,11 +855,12 @@ private struct WizardDateRangePage: View {
                 }
             }
             .frame(width: width, height: 44)
+            .opacity(isAvailable ? 1 : 0.48)
             .contentShape(Rectangle())
-            .onTapGesture { tap(day) }
+            .onTapGesture { if isAvailable { tap(day) } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(day.display("M月d日"))
-            .accessibilityValue(isEndpoint ? "已选" : "")
+            .accessibilityValue(isEndpoint ? "已选" : (isAvailable ? "" : "不可选择"))
             .accessibilityAddTraits(.isButton)
         } else {
             Color.clear.frame(width: width, height: 44)
@@ -865,6 +875,7 @@ private struct WizardDateRangePage: View {
     }
 
     private func tap(_ day: TravelDay) {
+        guard day >= TravelDay(Date(), in: .current) else { return }
         if let anchor {
             onChange(min(anchor, day), max(anchor, day))
             self.anchor = nil

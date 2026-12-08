@@ -1,13 +1,27 @@
 import PhotosUI
 import PDFKit
+import Observation
 import SwiftData
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 @Model final class TravelNote {
     var text: String
     var updated: Date
-    init(text: String) { self.text = text; updated = .now }
+    @Attribute(.externalStorage) var richTextData: Data = Data()
+    @Attribute(.externalStorage) var imageArchive: Data = Data()
+
+    init(text: String, richTextData: Data = Data(), imageArchive: Data = Data()) {
+        self.text = text
+        self.richTextData = richTextData
+        self.imageArchive = imageArchive
+        updated = .now
+    }
+
+    var images: [Data] {
+        (try? JSONDecoder().decode([Data].self, from: imageArchive)) ?? []
+    }
 }
 
 @Model final class WalletDocument {
@@ -223,6 +237,7 @@ private extension View {
 
 private struct NotesPage: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \TravelNote.updated, order: .reverse) private var notes: [TravelNote]
     @State private var query = ""
     @State private var adding = false
@@ -232,14 +247,47 @@ private struct NotesPage: View {
     var body: some View {
         let visible = notes.filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }
         List {
+            searchField
+                .listRowInsets(EdgeInsets(top: 8, leading: 18, bottom: 12, trailing: 18))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .moveDisabled(true)
+
+            Text("随记")
+                .font(.largeTitle.bold())
+                .foregroundStyle(Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+
             ForEach(visible) { note in
                 Button { editing = note } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(note.text).lineLimit(2).foregroundStyle(.primary)
-                        Text(note.updated, format: .dateTime.year().month().day().hour().minute())
-                            .font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(noteTitle(note))
+                                .font(.headline)
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(note.updated, format: .dateTime.month().day().hour().minute())
+                                .font(.caption)
+                                .foregroundStyle(Palette.muted)
+                        }
+                        if !note.text.trimmed.isEmpty {
+                            Text(note.text)
+                                .font(.subheadline)
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(3)
+                                .multilineTextAlignment(.leading)
+                        }
+                        if !note.images.isEmpty {
+                            NoteImageStrip(images: Array(note.images.prefix(4)))
+                        }
                     }
+                    .padding(.vertical, 4)
                 }
+                .buttonStyle(.plain)
                 .swipeActions {
                     Button("删除", role: .destructive) {
                         context.delete(note)
@@ -253,12 +301,40 @@ private struct NotesPage: View {
                 ContentUnavailableView("还没有随记", systemImage: "square.and.pencil", description: Text("点右上角加号，记下旅途中想留住的一刻。"))
             } else if visible.isEmpty { ContentUnavailableView.search(text: query) }
         }
-        .searchable(text: $query, prompt: "搜索随记")
-        .navigationTitle("随记")
+        .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: visible.map(\.id))
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("写随记", systemImage: "plus") { adding = true } }
         .sheet(isPresented: $adding) { NoteEditor(note: nil) }
         .sheet(item: $editing) { NoteEditor(note: $0) }
         .toolError($error)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.muted)
+                .accessibilityHidden(true)
+            TextField("搜索随记", text: $query)
+                .font(.subheadline)
+                .submitLabel(.search)
+            if !query.isEmpty {
+                Button("清除搜索", systemImage: "xmark.circle.fill") { query = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 43)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private func noteTitle(_ note: TravelNote) -> String {
+        guard let first = note.text.split(whereSeparator: \.isNewline).first else { return "图片随记" }
+        let title = String(first).trimmed
+        return title.isEmpty ? "图片随记" : title
     }
 }
 
@@ -266,35 +342,426 @@ private struct NoteEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     let note: TravelNote?
-    @State private var text: String
+    @State private var editor: RichTextModel
+    @State private var images: [Data]
+    @State private var pickedImages: [PhotosPickerItem] = []
+    @State private var importing = false
     @State private var error: String?
+
     init(note: TravelNote?) {
         self.note = note
-        _text = State(initialValue: note?.text ?? "")
+        _editor = State(initialValue: RichTextModel(data: note?.richTextData ?? Data(),
+                                                   fallback: note?.text ?? ""))
+        _images = State(initialValue: note?.images ?? [])
     }
 
     var body: some View {
         NavigationStack {
-            TextEditor(text: $text).padding().accessibilityLabel("随记正文")
+            VStack(spacing: 0) {
+                RichTextEditor(model: editor)
+                    .accessibilityLabel("随记正文")
+                if importing {
+                    ProgressView("正在读取图片")
+                        .font(.caption)
+                        .padding(.vertical, 8)
+                }
+                if !images.isEmpty {
+                    attachmentStrip
+                }
+            }
+                .background(Palette.background.opacity(0.86))
                 .navigationTitle(note == nil ? "写随记" : "编辑随记")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") {
+                            let attributed = editor.currentAttributedText()
+                            let text = attributed.string.trimmed
+                            let rich = RichTextCodec.encode(attributed)
+                            let archive = (try? JSONEncoder().encode(images)) ?? Data()
                             if let note {
-                                note.text = text.trimmed
+                                note.text = text
+                                note.richTextData = rich
+                                note.imageArchive = archive
                                 note.updated = .now
-                            } else { context.insert(TravelNote(text: text.trimmed)) }
+                            } else {
+                                context.insert(TravelNote(text: text, richTextData: rich, imageArchive: archive))
+                            }
                             do { try context.commitToolChange(); dismiss() }
                             catch { self.error = "未能保存随记，请重试。" }
                         }
-                        .disabled(text.trimmed.isEmpty)
+                        .disabled(editor.plainText.trimmed.isEmpty && images.isEmpty)
                     }
                 }
                 .toolError($error)
+                .safeAreaInset(edge: .bottom) { formattingBar }
+                .onChange(of: pickedImages) { _, items in
+                    guard !items.isEmpty else { return }
+                    Task { await importImages(items) }
+                }
         }
-        .interactiveDismissDisabled(text.trimmed != (note?.text ?? ""))
+        .interactiveDismissDisabled(editor.plainText != (note?.text ?? "") || images != (note?.images ?? []))
+    }
+
+    private var attachmentStrip: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(Array(images.enumerated()), id: \.offset) { index, data in
+                    if let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 104, height: 82)
+                            .clipShape(.rect(cornerRadius: 13))
+                            .overlay(alignment: .topTrailing) {
+                                Button("移除图片", systemImage: "xmark") { images.remove(at: index) }
+                                    .labelStyle(.iconOnly)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(Palette.background)
+                                    .frame(width: 25, height: 25)
+                                    .background(.black.opacity(0.62), in: .circle)
+                                    .padding(5)
+                            }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+        .scrollIndicators(.hidden)
+        .background(.ultraThinMaterial)
+    }
+
+    private var formattingBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                formatButton("加粗", icon: "bold") { editor.toggleBold() }
+                formatButton("斜体", icon: "italic") { editor.toggleItalic() }
+                formatButton("下划线", icon: "underline") { editor.toggleUnderline() }
+                formatButton("标题", icon: "textformat.size") { editor.toggleHeading() }
+                formatButton("复选框", icon: "checklist") { editor.insertChecklist() }
+                formatButton("表格", icon: "tablecells") { editor.insertTable() }
+                PhotosPicker(selection: $pickedImages, maxSelectionCount: 8, matching: .images) {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 38, height: 34)
+                }
+                .buttonStyle(.glass)
+                .accessibilityLabel("添加图片")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+        .background(.ultraThinMaterial)
+    }
+
+    private func formatButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 38, height: 34)
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel(title)
+    }
+
+    @MainActor
+    private func importImages(_ items: [PhotosPickerItem]) async {
+        importing = true
+        defer {
+            importing = false
+            pickedImages = []
+        }
+        let remaining = max(0, 8 - images.count)
+        guard remaining > 0 else {
+            error = "每篇随记最多添加 8 张图片。"
+            return
+        }
+        var failures = 0
+        for item in items.prefix(remaining) {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self),
+                      let saved = ImportedPhoto.optimizedData(data, maximumSize: 1800, preserveDetail: false) else {
+                    failures += 1
+                    continue
+                }
+                images.append(saved)
+            } catch {
+                failures += 1
+            }
+        }
+        if items.count > remaining || failures > 0 {
+            error = "部分图片无法加入，请确认每篇随记不超过 8 张。"
+        }
+    }
+}
+
+private struct NoteImageStrip: View {
+    let images: [Data]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(images.enumerated()), id: \.offset) { _, data in
+                if let image = UIImage(data: data) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 48, height: 38)
+                        .clipShape(.rect(cornerRadius: 8))
+                }
+            }
+        }
+        .accessibilityLabel("\(images.count) 张随记图片")
+    }
+}
+
+private struct RichTextEditor: UIViewRepresentable {
+    let model: RichTextModel
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.delegate = context.coordinator
+        textView.backgroundColor = .clear
+        textView.textColor = UIColor(Palette.ink)
+        textView.tintColor = UIColor(Palette.accent)
+        textView.font = UIFont.preferredFont(forTextStyle: .body)
+        textView.adjustsFontForContentSizeCategory = true
+        textView.textContainerInset = UIEdgeInsets(top: 16, left: 13, bottom: 20, right: 13)
+        textView.keyboardDismissMode = .interactive
+        textView.allowsEditingTextAttributes = true
+        textView.typingAttributes = RichTextModel.baseAttributes
+        model.attach(to: textView)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        context.coordinator.model = model
+        if model.textView !== textView {
+            model.attach(to: textView)
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var model: RichTextModel
+
+        init(model: RichTextModel) {
+            self.model = model
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            model.plainText = textView.text
+        }
+    }
+}
+
+@MainActor
+@Observable
+private final class RichTextModel {
+    nonisolated static let baseAttributes: [NSAttributedString.Key: Any] = [
+        .font: UIFont.preferredFont(forTextStyle: .body),
+        .foregroundColor: UIColor.label
+    ]
+
+    @ObservationIgnored weak var textView: UITextView?
+    @ObservationIgnored private var initialText: NSAttributedString
+    var plainText: String
+
+    init(data: Data, fallback: String) {
+        let document = RichTextCodec.decode(data, fallback: fallback)
+        initialText = document
+        plainText = document.string
+    }
+
+    func attach(to textView: UITextView) {
+        self.textView = textView
+        if textView.attributedText.length == 0 && !initialText.string.isEmpty {
+            textView.attributedText = initialText
+        }
+        textView.typingAttributes = Self.baseAttributes
+        plainText = textView.text
+    }
+
+    func currentAttributedText() -> NSAttributedString {
+        textView?.attributedText ?? initialText
+    }
+
+    func toggleBold() {
+        toggleFontTrait(.traitBold)
+    }
+
+    func toggleItalic() {
+        toggleFontTrait(.traitItalic)
+    }
+
+    func toggleUnderline() {
+        guard let textView else { return }
+        let range = textView.selectedRange
+        if range.length == 0 {
+            let current = textView.typingAttributes[.underlineStyle] as? Int ?? 0
+            textView.typingAttributes[.underlineStyle] = current == 0 ? NSUnderlineStyle.single.rawValue : 0
+            return
+        }
+        let current = textView.textStorage.attribute(.underlineStyle, at: range.location,
+                                                     effectiveRange: nil) as? Int ?? 0
+        textView.textStorage.addAttribute(.underlineStyle,
+                                          value: current == 0 ? NSUnderlineStyle.single.rawValue : 0,
+                                          range: range)
+        textView.selectedRange = range
+        plainText = textView.text
+    }
+
+    func toggleHeading() {
+        guard let textView else { return }
+        let range = paragraphRange(in: textView)
+        guard range.length > 0 else { return }
+        let font = textView.textStorage.attribute(.font, at: range.location,
+                                                   effectiveRange: nil) as? UIFont
+            ?? UIFont.preferredFont(forTextStyle: .body)
+        let isHeading = font.pointSize >= 24
+        let updated = isHeading
+            ? UIFont.systemFont(ofSize: 17, weight: .regular)
+            : UIFont.systemFont(ofSize: 28, weight: .semibold)
+        textView.textStorage.addAttribute(.font, value: updated, range: range)
+        textView.selectedRange = range
+        plainText = textView.text
+    }
+
+    func insertChecklist() {
+        guard let textView else { return }
+        let attributed = NSMutableAttributedString(attributedString: textView.attributedText)
+        let string = attributed.string as NSString
+        let range = paragraphRange(in: textView)
+        let lines = lineRanges(in: string, range: range)
+        let allChecked = !lines.isEmpty && lines.allSatisfy {
+            string.substring(with: $0).hasPrefix("☐ ")
+        }
+        for line in lines.reversed() {
+            if allChecked {
+                let prefix = NSRange(location: line.location, length: 2)
+                if NSMaxRange(prefix) <= attributed.length { attributed.deleteCharacters(in: prefix) }
+            } else {
+                let font = attributed.length > 0
+                    ? (attributed.attribute(.font, at: min(line.location, attributed.length - 1),
+                                            effectiveRange: nil) as? UIFont
+                        ?? UIFont.preferredFont(forTextStyle: .body))
+                    : UIFont.preferredFont(forTextStyle: .body)
+                attributed.insert(NSAttributedString(string: "☐ ", attributes: [.font: font]),
+                                  at: line.location)
+            }
+        }
+        textView.attributedText = attributed
+        textView.selectedRange = NSRange(location: min(attributed.length, range.location + (allChecked ? 0 : 2)),
+                                         length: 0)
+        plainText = textView.text
+    }
+
+    func insertTable() {
+        guard let textView else { return }
+        let range = textView.selectedRange
+        let template = NSMutableAttributedString()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        template.append(NSAttributedString(string: "标题\t说明\n", attributes: [
+            .paragraphStyle: paragraph,
+            .font: UIFont.monospacedSystemFont(ofSize: 15, weight: .semibold),
+            .foregroundColor: UIColor(Palette.accent),
+            .backgroundColor: UIColor(Palette.accent).withAlphaComponent(0.10)
+        ]))
+        template.append(NSAttributedString(string: "────────\t────────\n", attributes: [
+            .paragraphStyle: paragraph,
+            .font: UIFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+            .foregroundColor: UIColor(Palette.muted)
+        ]))
+        template.append(NSAttributedString(string: "内容\t内容\n", attributes: [
+            .paragraphStyle: paragraph,
+            .font: UIFont.monospacedSystemFont(ofSize: 15, weight: .regular),
+            .foregroundColor: UIColor(Palette.ink)
+        ]))
+        let attributed = NSMutableAttributedString(attributedString: textView.attributedText)
+        if range.length > 0 {
+            attributed.replaceCharacters(in: range, with: template)
+        } else {
+            attributed.insert(template, at: min(range.location, attributed.length))
+        }
+        textView.attributedText = attributed
+        textView.selectedRange = NSRange(location: min(attributed.length, range.location + template.length),
+                                         length: 0)
+        plainText = textView.text
+    }
+
+    private func toggleFontTrait(_ trait: UIFontDescriptor.SymbolicTraits) {
+        guard let textView else { return }
+        let range = textView.selectedRange
+        if range.length == 0 {
+            let font = textView.typingAttributes[.font] as? UIFont ?? UIFont.preferredFont(forTextStyle: .body)
+            textView.typingAttributes[.font] = toggled(font, trait: trait)
+            return
+        }
+        textView.textStorage.beginEditing()
+        textView.textStorage.enumerateAttribute(.font, in: range) { value, subrange, _ in
+            let font = value as? UIFont ?? UIFont.preferredFont(forTextStyle: .body)
+            textView.textStorage.addAttribute(.font, value: toggled(font, trait: trait), range: subrange)
+        }
+        textView.textStorage.endEditing()
+        textView.selectedRange = range
+        plainText = textView.text
+    }
+
+    private func toggled(_ font: UIFont, trait: UIFontDescriptor.SymbolicTraits) -> UIFont {
+        var traits = font.fontDescriptor.symbolicTraits
+        if traits.contains(trait) { traits.remove(trait) } else { traits.insert(trait) }
+        guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return font }
+        return UIFont(descriptor: descriptor, size: font.pointSize)
+    }
+
+    private func paragraphRange(in textView: UITextView) -> NSRange {
+        let source = textView.text as NSString
+        let selection = textView.selectedRange
+        let location = min(selection.location, source.length)
+        let length = min(selection.length, source.length - location)
+        return source.lineRange(for: NSRange(location: location, length: length))
+    }
+
+    private func lineRanges(in source: NSString, range: NSRange) -> [NSRange] {
+        if range.length == 0 { return [range] }
+        var result: [NSRange] = []
+        var location = range.location
+        while location < NSMaxRange(range) {
+            let line = source.lineRange(for: NSRange(location: location, length: 0))
+            result.append(line)
+            guard NSMaxRange(line) > location else { break }
+            location = NSMaxRange(line)
+        }
+        return result
+    }
+}
+
+private enum RichTextCodec {
+    static func decode(_ data: Data, fallback: String) -> NSAttributedString {
+        if !data.isEmpty,
+           let decoded = try? NSAttributedString(
+            data: data,
+            options: [
+                .documentType: NSAttributedString.DocumentType.html,
+                .characterEncoding: String.Encoding.utf8.rawValue
+            ],
+            documentAttributes: nil
+           ) {
+            return decoded
+        }
+        return NSAttributedString(string: fallback, attributes: RichTextModel.baseAttributes)
+    }
+
+    static func encode(_ attributed: NSAttributedString) -> Data {
+        let range = NSRange(location: 0, length: attributed.length)
+        return (try? attributed.data(from: range, documentAttributes: [
+            .documentType: NSAttributedString.DocumentType.html,
+            .characterEncoding: String.Encoding.utf8.rawValue
+        ])) ?? Data()
     }
 }
 

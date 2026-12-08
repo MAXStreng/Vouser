@@ -45,7 +45,7 @@
     if (!map) { return NO; }
     map.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     map.delegate = self;
-    map.showsUserLocation = NO;
+    map.showsUserLocation = YES;
     map.showsScale = YES;
     self.map = map;
     [self addSubview:map];

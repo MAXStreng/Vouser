@@ -168,6 +168,67 @@ struct EmptyTravelState: View {
     }
 }
 
+struct AmbientTravelState: View {
+    let icon: String
+    let messages: [String]
+    let detail: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var index = 0
+    @State private var floating = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: icon)
+                .font(.system(size: 42, weight: .medium))
+                .foregroundStyle(Palette.accent)
+                .symbolRenderingMode(.hierarchical)
+                .offset(y: floating ? -4 : 4)
+                .accessibilityHidden(true)
+
+            ZStack {
+                ForEach(messages.indices, id: \.self) { item in
+                    Text(messages[item])
+                        .font(.system(.title2, design: .rounded, weight: .bold))
+                        .foregroundStyle(Palette.ink)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .opacity(index == item ? 1 : 0)
+                        .blur(radius: index == item ? 0 : 4)
+                        .scaleEffect(index == item ? 1 : 0.975)
+                        .offset(y: index == item ? 0 : 8)
+                }
+            }
+            .frame(maxWidth: 390)
+            .frame(height: 82)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.52), value: index)
+
+            Text(detail)
+                .font(.subheadline)
+                .foregroundStyle(Palette.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
+        .task {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
+                floating = true
+            }
+            guard messages.count > 1 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3.6))
+                guard !Task.isCancelled else { return }
+                withAnimation(.smooth(duration: 0.62)) {
+                    index = (index + 1) % messages.count
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct TripCover: View {
     let trip: Trip
     var progress: Double?
