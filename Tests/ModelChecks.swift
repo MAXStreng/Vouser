@@ -43,6 +43,35 @@ enum ModelChecks {
         precondition(flight.arrivalLabel?.contains("日") == true)
         trip.save(flight)
 
+        var planning = trip
+        planning.reschedule(flight.id, at: nil)
+        precondition(planning.stops(on: day, timed: false).contains { $0.id == flight.id && $0.arrival == nil })
+        let newDeparture = day.adding(1).at(hour: 14, in: flight.zone)
+        planning.reschedule(flight.id, at: newDeparture)
+        let rescheduled = planning.stops(on: day.adding(1), timed: true).first { $0.id == flight.id }
+        precondition(rescheduled?.arrival == newDeparture.addingTimeInterval(flight.arrival!.timeIntervalSince(flight.start!)))
+        var booking = lunch
+        booking.notes = "需提前买票"
+        planning.syncMemo(for: booking)
+        planning.syncMemo(for: booking)
+        precondition(planning.checklist.filter { $0.sourceStopID == booking.id }.count == 1)
+        booking.notes = "改为提前预约"
+        planning.save(booking)
+        precondition(planning.checklist.first { $0.sourceStopID == booking.id }?.title == "午餐 · 改为提前预约")
+
+        var finished = lunch
+        finished.completedAt = now
+        finished.liveLeadMinutes = 15
+        planning.save(finished)
+        precondition(planning.nextStop(after: now)?.id != finished.id)
+        precondition(!ReminderRequest.upcoming(in: [planning], after: now).contains { $0.stopID == finished.id })
+        precondition(finished.liveActivationDate == nil)
+        let gap = DateInterval(start: firstStart, duration: 3600)
+        finished.durationMinutes = 45
+        precondition(finished.availableStarts(in: gap)?.upperBound == firstStart.addingTimeInterval(900))
+        finished.durationMinutes = 61
+        precondition(finished.availableStarts(in: gap) == nil)
+
         var unscheduled = Stop(day: day, zoneID: tokyo)
         unscheduled.title = "买纪念品"
         trip.save(unscheduled)
@@ -253,44 +282,53 @@ enum ModelChecks {
         precondition(GeographicMapProvider.country("JP") == .tomTom)
         precondition(GeographicMapProvider.place(TravelPlace(name: "浅草寺", source: .amapGlobal)) == .tomTom)
         var mapSources = MapSourceOptions()
-        precondition(mapSources.mainlandAppleMap)
-        precondition(mapSources.mainlandAppleRoute)
+        precondition(!mapSources.mainlandAppleMap)
+        precondition(!mapSources.mainlandAmapMap)
+        precondition(!mapSources.globalTomTomMap)
+        precondition(!mapSources.globalAmapMap)
         precondition(!mapSources.globalAppleMap)
+        precondition(mapSources.vouserMainlandMap)
+        precondition(mapSources.vouserGlobalMap)
+        precondition(!mapSources.mainlandAppleRoute)
+        precondition(!mapSources.mainlandAmapRoute)
+        precondition(!mapSources.globalTomTomRoute)
+        precondition(!mapSources.globalAmapRoute)
         precondition(!mapSources.globalAppleRoute)
-        precondition(!mapSources.vouserMainlandMap)
-        precondition(!mapSources.vouserGlobalMap)
-        precondition(!mapSources.vouserMainlandRoute)
-        precondition(!mapSources.vouserGlobalRoute)
-        precondition(mapSources.routeSources(mainland: true).isEmpty)
+        precondition(mapSources.vouserMainlandRoute)
+        precondition(mapSources.vouserGlobalRoute)
+        precondition(mapSources.routeSources(mainland: true)
+            == [MapCommercialSource(provider: .amap, usesVouserKeys: true)])
         precondition(mapSources.routeSources(mainland: false)
-            == [MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
+            == [MapCommercialSource(provider: .tomTom, usesVouserKeys: true)])
         mapSources.mainlandAmapMap = true
         mapSources.globalAmapMap = true
-        precondition(mapSources.routeSources(mainland: true).isEmpty)
+        precondition(mapSources.routeSources(mainland: true)
+            == [MapCommercialSource(provider: .amap, usesVouserKeys: true)])
         precondition(mapSources.routeSources(mainland: false)
-            == [MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
+            == [MapCommercialSource(provider: .tomTom, usesVouserKeys: true)])
         mapSources.mainlandAmapRoute = true
         mapSources.globalAmapRoute = true
-        precondition(mapSources.routeSources(mainland: true)
-            == [MapCommercialSource(provider: .amap, usesVouserKeys: false)])
-        precondition(mapSources.routeSources(mainland: false)
-            == [MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false),
-                MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
-        mapSources.vouserMainlandRoute = true
-        mapSources.vouserGlobalRoute = true
         precondition(mapSources.routeSources(mainland: true)
             == [MapCommercialSource(provider: .amap, usesVouserKeys: true),
                 MapCommercialSource(provider: .amap, usesVouserKeys: false)])
         precondition(mapSources.routeSources(mainland: false)
             == [MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false),
-                MapCommercialSource(provider: .tomTom, usesVouserKeys: true),
+                MapCommercialSource(provider: .tomTom, usesVouserKeys: true)])
+        mapSources.vouserMainlandRoute = false
+        mapSources.vouserGlobalRoute = false
+        precondition(mapSources.routeSources(mainland: true)
+            == [MapCommercialSource(provider: .amap, usesVouserKeys: false)])
+        precondition(mapSources.routeSources(mainland: false)
+            == [MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false)])
+        mapSources.globalTomTomRoute = true
+        precondition(mapSources.routeSources(mainland: false)
+            == [MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false),
                 MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
-        mapSources.globalTomTomRoute = false
         let savedSources = try JSONDecoder().decode(MapSourceOptions.self, from: JSONEncoder().encode(mapSources))
         precondition(savedSources.globalAmapMap && savedSources.globalAmapRoute)
         precondition(savedSources.routeSources(mainland: false)
             == [MapCommercialSource(provider: .amapGlobal, usesVouserKeys: false),
-                MapCommercialSource(provider: .tomTom, usesVouserKeys: true)])
+                MapCommercialSource(provider: .tomTom, usesVouserKeys: false)])
         let legacySources = Data(#"{"mainlandApple":true,"mainlandAmap":true,"globalTomTom":false,"globalAmap":true}"#.utf8)
         let migratedSources = try JSONDecoder().decode(MapSourceOptions.self, from: legacySources)
         precondition(migratedSources.mainlandAmapMap && migratedSources.mainlandAmapRoute)
@@ -299,6 +337,8 @@ enum ModelChecks {
         precondition(migratedSources.mainlandAppleRoute)
         precondition(!migratedSources.globalAppleMap)
         precondition(!migratedSources.globalAppleRoute)
+        precondition(!migratedSources.vouserMainlandMap && !migratedSources.vouserGlobalMap)
+        precondition(!migratedSources.vouserMainlandRoute && !migratedSources.vouserGlobalRoute)
         let input = MainlandMapCoordinates.Point(latitude: 39.9087, longitude: 116.3975)
         let gcj = MainlandMapCoordinates.toGCJ(input)
         precondition(abs(gcj.longitude - input.longitude) > 0.001)

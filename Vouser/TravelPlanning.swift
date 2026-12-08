@@ -293,8 +293,14 @@ extension Stop {
         return (other.scheduledEnd ?? otherStart) > start
     }
 
+    func availableStarts(in gap: DateInterval) -> ClosedRange<Date>? {
+        let duration = max(60, unscheduledTravelTime ?? Double(durationMinutes ?? 0) * 60)
+        let latest = gap.end.addingTimeInterval(-duration)
+        return latest >= gap.start ? gap.start...latest : nil
+    }
+
     var liveActivationDate: Date? {
-        guard let start, let liveLeadMinutes, liveLeadMinutes > 0 else { return nil }
+        guard completedAt == nil, let start, let liveLeadMinutes, liveLeadMinutes > 0 else { return nil }
         return start.addingTimeInterval(-TimeInterval(liveLeadMinutes) * 60)
     }
 }

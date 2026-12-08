@@ -18,7 +18,7 @@ Vouser 是一款使用 Apple 原生 Liquid Glass 的旅行行程 App。iPhone �
 
 ### 地图服务设置
 
-在「我的 → 设置 → 地图数据来源」管理中国大陆和全球服务。中国大陆默认开启 Apple 地图，可配置高德 Web 服务及 iOS SDK Key。全球默认开启 TomTom，可配置具有海外权限的 Amap Web 服务及世界地图 iOS SDK Key。高德底图需要同意高德开放平台隐私政策。Key 保存在当前设备钥匙串。
+在「我的 → 设置 → 地图数据来源」管理中国大陆和全球服务。中国大陆与全球默认启用「Vouser 配置」：底图使用 Apple 地图，路线分别使用内置高德与 TomTom 服务。也可手动配置高德 Web 服务及 iOS SDK Key，或具有海外权限的 Amap Web 服务及世界地图 iOS SDK Key。高德底图需要同意高德开放平台隐私政策。Key 保存在当前设备钥匙串。
 
 ### 地理数据来源
 

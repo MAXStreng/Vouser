@@ -151,6 +151,7 @@ struct Stop: Codable, Identifiable {
     var durationMinutes: Int?
     var liveLeadMinutes: Int?
     var completedAt: Date?
+    var unscheduledTravelTime: TimeInterval?
 
     init(day: TravelDay, zoneID: String) {
         self.day = day
@@ -261,6 +262,7 @@ struct ChecklistItem: Codable, Identifiable {
     var done = false
     var savedPhase: ChecklistPhase?
     var customGroupTitle: String?
+    var sourceStopID: UUID?
 
     var phase: ChecklistPhase {
         get { savedPhase ?? .beforeDeparture }
@@ -382,11 +384,45 @@ struct Trip: Codable, Identifiable {
     }
 
     func nextStop(after now: Date) -> Stop? {
-        stops.filter { ($0.start ?? .distantPast) >= now }
+        stops.filter { $0.completedAt == nil && ($0.start ?? .distantPast) >= now }
             .min { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
     }
 
+    mutating func syncMemo(for stop: Stop) {
+        guard !stop.notes.trimmed.isEmpty else { return }
+        let title = "\(stop.title) · \(stop.notes.trimmed)"
+        if let index = checklist.firstIndex(where: { $0.sourceStopID == stop.id }) {
+            checklist[index].title = title
+        } else {
+            checklist.append(ChecklistItem(title: title, group: .preparation, sourceStopID: stop.id))
+        }
+    }
+
+    mutating func reschedule(_ id: UUID, at time: Date?) {
+        guard var stop = stops.first(where: { $0.id == id }) else { return }
+        if let time {
+            stop.day = TravelDay(time, in: stop.zone)
+            if let old = stop.start, let arrival = stop.arrival {
+                stop.arrival = time.addingTimeInterval(arrival.timeIntervalSince(old))
+            } else if stop.isTransport, let elapsed = stop.unscheduledTravelTime {
+                stop.arrival = time.addingTimeInterval(elapsed)
+            }
+            stop.unscheduledTravelTime = nil
+        } else {
+            if let arrival = stop.arrival, let departure = stop.start, arrival > departure {
+                stop.unscheduledTravelTime = arrival.timeIntervalSince(departure)
+            }
+            stop.arrival = nil
+            stop.completedAt = nil
+        }
+        stop.start = time
+        save(stop)
+    }
+
     mutating func save(_ stop: Stop) {
+        if checklist.contains(where: { $0.sourceStopID == stop.id }) {
+            syncMemo(for: stop)
+        }
         if let index = stops.firstIndex(where: { $0.id == stop.id }) {
             if stops[index].day == stop.day && stops[index].start == stop.start {
                 stops[index] = stop
@@ -426,7 +462,7 @@ struct ReminderRequest: Equatable {
     static func upcoming(in trips: [Trip], after now: Date) -> [Self] {
         var result: [Self] = []
         for trip in trips where trip.schedulesAlerts {
-            for stop in trip.stops {
+            for stop in trip.stops where stop.completedAt == nil {
                 for reminder in stop.reminders {
                     guard let date = reminder.fireDate(for: stop), date > now else { continue }
                     result.append(Self(

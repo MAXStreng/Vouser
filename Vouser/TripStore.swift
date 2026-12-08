@@ -174,6 +174,7 @@ final class TripStore {
 
         // iOS keeps a limited queue. Leave room and schedule the soonest reminders first.
         let requested = Array(ReminderRequest.upcoming(in: trips, after: .now).prefix(60))
+        let tone = ReminderTone.current
         let keep = Set(requested.map(\.id))
         let expired = registered.map(\.identifier).filter { !keep.contains($0) }
         center.removePendingNotificationRequests(withIdentifiers: expired)
@@ -187,7 +188,8 @@ final class TripStore {
                let date = trigger.nextTriggerDate(),
                abs(date.timeIntervalSince(reminder.fireDate)) < 1,
                request.content.title == reminder.title,
-               request.content.subtitle == reminder.subtitle {
+               request.content.subtitle == reminder.subtitle,
+               (request.content.userInfo["tone"] as? String ?? ReminderTone.system.rawValue) == tone.rawValue {
                 pending.insert(reminder.id)
                 continue
             }
@@ -206,8 +208,8 @@ final class TripStore {
             content.title = reminder.title
             content.subtitle = reminder.subtitle
             content.body = "打开 Vouser 查看行程详情。"
-            content.sound = .default
-            content.userInfo = ["stopID": reminder.stopID.uuidString]
+            content.sound = tone.sound
+            content.userInfo = ["stopID": reminder.stopID.uuidString, "tone": tone.rawValue]
             do {
                 try await center.add(UNNotificationRequest(identifier: reminder.id,
                                                            content: content, trigger: trigger))

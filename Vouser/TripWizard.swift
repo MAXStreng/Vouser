@@ -747,7 +747,7 @@ private struct WizardDateRangePage: View {
                 .background(Palette.accent.opacity(0.12), in: .capsule)
         }
         .padding(14)
-        .background(.white.opacity(0.72), in: .rect(cornerRadius: 19))
+        .background(Palette.surface.opacity(0.72), in: .rect(cornerRadius: 19))
         .overlay {
             RoundedRectangle(cornerRadius: 19).strokeBorder(Palette.edge)
         }
@@ -838,9 +838,9 @@ private struct WizardDateRangePage: View {
                 VStack(spacing: 2) {
                     Text("\(day.day)")
                         .font(.system(size: 16, weight: isEndpoint ? .semibold : .regular))
-                        .foregroundStyle(isEndpoint ? Color.white : Palette.ink)
+                        .foregroundStyle(isEndpoint ? Palette.background : Palette.ink)
                     Circle()
-                        .fill(isEndpoint ? Color.white.opacity(0.9) : Palette.accent)
+                        .fill(isEndpoint ? Palette.background.opacity(0.9) : Palette.accent)
                         .frame(width: 4, height: 4)
                         .opacity(isToday ? 1 : 0)
                 }

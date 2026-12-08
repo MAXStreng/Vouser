@@ -7,22 +7,22 @@ struct MapCommercialSource: Hashable, Sendable {
 
 struct MapSourceOptions: Codable, Equatable, Sendable {
     // 底图：决定地图画面由谁绘制。
-    var mainlandAppleMap = true
+    var mainlandAppleMap = false
     var mainlandAmapMap = false
-    var globalTomTomMap = true
+    var globalTomTomMap = false
     var globalAmapMap = false
     var globalAppleMap = false
-    var vouserMainlandMap = false
-    var vouserGlobalMap = false
+    var vouserMainlandMap = true
+    var vouserGlobalMap = true
 
     // 路线测算与地点搜索：决定在线服务请求发给谁。
-    var mainlandAppleRoute = true
+    var mainlandAppleRoute = false
     var mainlandAmapRoute = false
-    var globalTomTomRoute = true
+    var globalTomTomRoute = false
     var globalAmapRoute = false
     var globalAppleRoute = false
-    var vouserMainlandRoute = false
-    var vouserGlobalRoute = false
+    var vouserMainlandRoute = true
+    var vouserGlobalRoute = true
 
     func routeSources(mainland: Bool) -> [MapCommercialSource] {
         if mainland {

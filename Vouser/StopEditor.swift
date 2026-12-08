@@ -310,8 +310,10 @@ struct StopEditor: View {
         }
     }
 
+    @AppStorage("activityReminderLead") private var activityLead = 30
+
     private func addReminder(kind: ReminderKind, label: String? = nil, minutes: Int? = nil) {
-        let lead = minutes ?? (isTransport ? mode.suggestedLead : 30)
+        let lead = minutes ?? (isTransport ? mode.suggestedLead : activityLead)
         let defaultTime = max(Date.now.addingTimeInterval(3600), start.addingTimeInterval(-Double(lead) * 60))
         let name = label ?? (isTransport ? "交通出发提醒" : "活动提醒")
         draft.reminders.append(TripReminder(label: name, kind: kind, minutesBefore: lead, fixedDate: defaultTime))

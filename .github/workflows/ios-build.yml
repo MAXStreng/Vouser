@@ -2,7 +2,7 @@ name: Build Vouser for iOS
 
 on:
   push:
-    branches: [main, 'build/vouser-1.5']
+    branches: [main, 'build/vouser-1.5', 'build/vouser-0.1.0-beta']
   workflow_dispatch:
 
 permissions:
@@ -50,16 +50,30 @@ jobs:
           extension="$app/PlugIns/VouserLive.appex"
           test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$extension/Info.plist")" = com.apple.widgetkit-extension
           xcrun lipo "$extension/VouserLive" -verify_arch arm64
+          plist=/usr/libexec/PlistBuddy
+          test "$("$plist" -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.albertmc.vouser
+          test "$("$plist" -c 'Print :CFBundleIdentifier' "$extension/Info.plist")" = com.albertmc.vouser.LiveActivity
+          for bundle in "$app" "$extension"; do
+            test "$("$plist" -c 'Print :CFBundleShortVersionString' "$bundle/Info.plist")" = 0.1.0
+            test "$("$plist" -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = 23
+            test ! -e "$bundle/embedded.mobileprovision"
+            test ! -d "$bundle/_CodeSignature"
+          done
+          test "$("$plist" -c 'Print :VouserReleaseChannel' "$app/Info.plist")" = Beta
+          "$plist" -c 'Print :CFBundleIcons:CFBundleAlternateIcons:VouserNight' "$app/Info.plist" >/dev/null
+          "$plist" -c 'Print :CFBundleIcons:CFBundleAlternateIcons:VouserGraphite' "$app/Info.plist" >/dev/null
+          test -n "$("$plist" -c 'Print :NSLocationWhenInUseUsageDescription' "$app/Info.plist")"
+          test -s "$app/SoftBell.wav" && test -s "$app/Waymark.wav"
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Vouser.app"
           cd "$package"
-          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-1.5.16-Unsigned.ipa"
-          unzip -tq "$RUNNER_TEMP/Vouser-1.5.16-Unsigned.ipa"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-0.1.0-Beta-Unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Vouser-0.1.0-Beta-Unsigned.ipa"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/Vouser-1.5.16-Unsigned.ipa
+          path: ${{ runner.temp }}/Vouser-0.1.0-Beta-Unsigned.ipa
           archive: false
           if-no-files-found: error
 

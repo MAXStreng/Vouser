@@ -2,13 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>VouserReleaseChannel</key>
+    <string>Beta</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>在行程地图中查看你当前所在的位置。</string>
     <key>NSSupportsLiveActivities</key>
     <true/>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
             <key>CFBundleURLName</key>
-            <string>dev.vouser.travel</string>
+            <string>com.albertmc.vouser</string>
             <key>CFBundleURLSchemes</key>
             <array><string>vouser</string></array>
         </dict>

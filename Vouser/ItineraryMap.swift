@@ -117,6 +117,7 @@ struct ItineraryMap: View {
     @Binding var requestedDay: TravelDay?
     var openStop: (UUID) -> Void
 
+    @StateObject private var locator = MapLocationAccess()
     @State private var position: MapCameraPosition = .automatic
     @State private var selection: String?
     @State private var mode: RouteMode = .walking
@@ -128,6 +129,7 @@ struct ItineraryMap: View {
     @State private var routeError: String?
     @State private var routeTask: Task<Void, Never>?
     @State private var suggested: [UUID]?
+    @State private var scheduling: Stop?
     @State private var choosingPlace: Stop?
     @State private var routeReminder: RouteReminderDraft?
 
@@ -212,6 +214,14 @@ struct ItineraryMap: View {
             if !values.contains(where: { $0.id == selection }) { selection = nil }
             fitMap()
         }
+        .onChange(of: locator.fix) { _, fix in
+            guard let fix else { return }
+            position = .region(MKCoordinateRegion(center: fix.coordinate, latitudinalMeters: 1800, longitudinalMeters: 1800))
+        }
+        .alert("当前位置", isPresented: Binding(get: { locator.message != nil }, set: { if !$0 { locator.message = nil } })) {
+            if locator.status == .denied { Link("打开系统设置", destination: URL(string: UIApplication.openSettingsURLString)!) }
+            Button("好", role: .cancel) {}
+        } message: { Text(locator.message ?? "") }
         .onChange(of: selection) { _, _ in resetRoute() }
         .onChange(of: mode) { _, _ in resetRoute() }
         .onChange(of: settings.sources) { _, _ in resetRoute() }
@@ -231,6 +241,16 @@ struct ItineraryMap: View {
                 customOrigin = place
                 routeOriginID = "custom"
                 resetRoute()
+            }
+        }
+        .sheet(item: $scheduling) { stop in
+            let today = trip.today()
+            let target = trip.contains(today) ? today : day
+            QuickScheduleSheet(day: target, zoneID: stop.zoneID, title: stop.title) { time in
+                guard var latest = store.trip(trip.id),
+                      latest.stops.contains(where: { $0.id == stop.id && $0.start == nil }) else { return }
+                latest.reschedule(stop.id, at: time)
+                if store.save(latest) { requestedDay = target }
             }
         }
         .sheet(item: $choosingPlace) { stop in
@@ -308,6 +328,11 @@ struct ItineraryMap: View {
         displayedMap
             .frame(height: 295)
             .clipShape(.rect(cornerRadius: 22))
+            .overlay(alignment: .topTrailing) {
+                GlassIconButton(icon: "location", title: "显示我的位置") { locator.locate() }
+                    .disabled(locator.locating)
+                    .padding(10)
+            }
             .overlay(alignment: .bottomTrailing) {
                 if !pins.isEmpty {
                     GlassIconButton(icon: "scope", title: "显示当天地点", action: fitMap)
@@ -355,6 +380,9 @@ struct ItineraryMap: View {
             Text(pin.title).font(.headline).foregroundStyle(Palette.ink)
             if !pin.place.address.isEmpty {
                 Text(pin.place.address).font(.caption).foregroundStyle(Palette.muted)
+            }
+            if let stop = dayStops.first(where: { $0.id == pin.stopID }), stop.start == nil {
+                scheduleButton(stop)
             }
             Picker("路线方式", selection: $mode) {
                 ForEach(RouteMode.allCases) { Text($0.title).tag($0) }
@@ -433,6 +461,13 @@ struct ItineraryMap: View {
             .buttonStyle(.glass)
     }
 
+    private func scheduleButton(_ stop: Stop) -> some View {
+        Button(trip.contains(trip.today()) ? "排入今日下午" : "排入所选日期", systemImage: "calendar.badge.plus") {
+            scheduling = stop
+        }
+        .font(.caption).buttonStyle(.glass)
+    }
+
     private var stopsPanel: some View {
         let order = trip.suggestedUntimedOrder(on: day)
         let current = trip.stops(on: day, timed: false).map(\.id)
@@ -453,6 +488,7 @@ struct ItineraryMap: View {
                             .font(.caption).foregroundStyle(Palette.muted)
                     }
                     Spacer()
+                    if stop.start == nil { scheduleButton(stop) }
                     if stop.navigablePlace.coordinates != nil {
                         Button("地图定位", systemImage: "mappin.circle.fill") { focus(stop) }
                             .labelStyle(.iconOnly).buttonStyle(.glass)
@@ -639,5 +675,60 @@ private struct RouteReminderSheet: View {
             } message: { Text("请检查行程时间或重新计算路线。") }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+
+struct DailyRouteSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let trip: Trip
+    let day: TravelDay
+
+    var body: some View {
+        let stops = trip.stops(on: day, timed: true)
+        let coordinates = stops.compactMap { $0.navigablePlace.coordinate }
+        NavigationStack {
+            List {
+                if !coordinates.isEmpty {
+                    Map {
+                        if coordinates.count > 1 {
+                            MapPolyline(coordinates: coordinates)
+                                .stroke(Palette.accent, style: StrokeStyle(lineWidth: 3, dash: [6, 4]))
+                        }
+                        ForEach(Array(stops.enumerated()), id: \.element.id) { index, stop in
+                            if let point = stop.navigablePlace.coordinate {
+                                Annotation(stop.title, coordinate: point) {
+                                    Text("\(index + 1)").font(.caption.bold())
+                                        .foregroundStyle(Palette.background)
+                                        .padding(7).background(Palette.accent, in: Circle())
+                                }
+                            }
+                        }
+                    }
+                    .frame(height: 300)
+                    .listRowInsets(EdgeInsets())
+                }
+                Section("行程顺序 · \(day.display("M月d日"))") {
+                    if stops.isEmpty {
+                        Text("这一天还没有定时行程。")
+                    }
+                    ForEach(Array(stops.enumerated()), id: \.element.id) { index, stop in
+                        HStack {
+                            Text("\(index + 1)").foregroundStyle(Palette.accent)
+                            Text(stop.title)
+                            Spacer()
+                            Text(stop.navigablePlace.coordinate == nil ? "\(stop.timeLabel) · 未定位" : stop.timeLabel)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if coordinates.count > 1 {
+                    Text("虚线按行程顺序连接已定位的站点。").font(.footnote)
+                }
+            }
+            .navigationTitle(day == trip.today() ? "今日路线" : "当日路线")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
     }
 }

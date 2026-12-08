@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import SwiftData
 import UIKit
 
 struct ProfilePage: View {
@@ -13,7 +14,7 @@ struct ProfilePage: View {
                 ScrollView {
                     VStack(spacing: 24) {
                         profileLink
-                        Spacer(minLength: 16)
+                        TravelToolCards()
                         NavigationLink {
                             VouserSettingsPage()
                         } label: {
@@ -38,13 +39,14 @@ struct ProfilePage: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
                     .padding(.bottom, 18)
-                    .frame(minHeight: viewport.size.height)
+                    .frame(minHeight: viewport.size.height, alignment: .top)
                 }
             }
             .background { TravelBackground() }
             .navigationTitle("我的")
             .navigationBarTitleDisplayMode(.large)
         }
+        .modelContainer(for: [TravelNote.self, WalletDocument.self, TravelExpense.self])
     }
 
     private var profileLink: some View {
@@ -181,18 +183,3 @@ private struct ProfileEditor: View {
     }
 }
 
-private struct VouserSettingsPage: View {
-    var body: some View {
-        Form {
-            NavigationLink {
-                MapProviderSettingsPage()
-            } label: {
-                Label("地图数据来源", systemImage: "map")
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background { TravelBackground() }
-        .navigationTitle("设置")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}

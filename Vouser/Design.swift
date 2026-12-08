@@ -2,22 +2,32 @@ import SwiftUI
 import UIKit
 
 enum Palette {
-    static let background = Color(red: 0.98, green: 0.98, blue: 1)
-    static let panel = Color.white.opacity(0.77)
-    static let edge = Color(red: 0.28, green: 0.32, blue: 0.60).opacity(0.16)
-    static let ink = Color(red: 0.095, green: 0.11, blue: 0.20)
-    static let muted = Color(red: 0.33, green: 0.36, blue: 0.47)
-    static let accent = Color(red: 0.25, green: 0.27, blue: 0.73)
-    static let success = Color(red: 0.12, green: 0.47, blue: 0.29)
-    static let danger = Color(red: 0.78, green: 0.20, blue: 0.22)
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
+                           green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let background = adaptive(0xFAFAFF, 0x10121D)
+    static let surface = adaptive(0xFFFFFF, 0x252838)
+    static let panel = surface.opacity(0.87)
+    static let edge = adaptive(0x485299, 0xB8BFF5).opacity(0.20)
+    static let ink = adaptive(0x181C33, 0xF4F4FF)
+    static let muted = adaptive(0x545C78, 0xBBC2D6)
+    static let accent = adaptive(0x4045BA, 0xADB0FF)
+    static let success = adaptive(0x1F784A, 0x84DFAB)
+    static let danger = adaptive(0xC73338, 0xFF9398)
     static let successOnDark = Color(red: 0.48, green: 0.91, blue: 0.65)
-    static let aqua = Color(red: 0.12, green: 0.40, blue: 0.68)
-    static let amber = Color(red: 0.60, green: 0.31, blue: 0.10)
-    static let violet = Color(red: 0.46, green: 0.26, blue: 0.68)
-    static let ice = Color(red: 0.76, green: 0.86, blue: 1)
-    static let lilac = Color(red: 0.88, green: 0.82, blue: 1)
-    static let blush = Color(red: 1, green: 0.83, blue: 0.90)
-    static let peach = Color(red: 1, green: 0.88, blue: 0.77)
+    static let aqua = adaptive(0x1F66AD, 0x8EC7FF)
+    static let amber = adaptive(0x994F1A, 0xFFBA7F)
+    static let violet = adaptive(0x7544AD, 0xCFABFF)
+    static let ice = adaptive(0xC2DBFF, 0x1E3048)
+    static let lilac = adaptive(0xE0D1FF, 0x302544)
+    static let blush = adaptive(0xFFD4E6, 0x382634)
+    static let peach = adaptive(0xFFE0C4, 0x3A302C)
 
     static func kind(_ kind: StopKind) -> Color {
         switch kind {
@@ -44,23 +54,24 @@ extension View {
 struct TravelBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("animatedBackground") private var animatedBackground = true
     @State private var visible = false
 
     var body: some View {
         ZStack {
             Palette.background
             TimelineView(.animation(minimumInterval: 1.0 / 24,
-                                    paused: reduceMotion || !visible || scenePhase != .active)) { clock in
-                let time = reduceMotion ? 0 : clock.date.timeIntervalSinceReferenceDate
+                                    paused: !animatedBackground || reduceMotion || !visible || scenePhase != .active)) { clock in
+                let time = reduceMotion || !animatedBackground ? 0 : clock.date.timeIntervalSinceReferenceDate
                 MeshGradient(width: 4, height: 4, points: grid(at: time), colors: [
-                    .white, Palette.ice, Palette.lilac, .white,
-                    Palette.blush, Palette.ice, .white, Palette.lilac,
-                    .white, Palette.peach, Palette.lilac, Palette.ice,
-                    Palette.ice, .white, Palette.blush, .white
+                    Palette.background, Palette.ice, Palette.lilac, Palette.background,
+                    Palette.blush, Palette.ice, Palette.background, Palette.lilac,
+                    Palette.background, Palette.peach, Palette.lilac, Palette.ice,
+                    Palette.ice, Palette.background, Palette.blush, Palette.background
                 ], smoothsColors: true)
             }
             Rectangle().fill(.ultraThinMaterial).opacity(0.32)
-            LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.50)],
+            LinearGradient(colors: [Palette.background.opacity(0.10), Palette.background.opacity(0.50)],
                            startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
@@ -164,6 +175,8 @@ struct TripCover: View {
     var height: CGFloat = 226
     var showsTripInfo = false
     var isCurrent = false
+    var routeTitle: String?
+    var openRoute: (() -> Void)?
 
     private static let photos: NSCache<NSData, UIImage> = {
         let cache = NSCache<NSData, UIImage>()
@@ -205,6 +218,18 @@ struct TripCover: View {
                     if showDates {
                         Text(trip.dateRange).font(.footnote.weight(.medium))
                             .foregroundStyle(hasPhoto ? .white.opacity(0.87) : Palette.muted)
+                    }
+                    if let openRoute, let routeTitle {
+                        HStack {
+                            if let plan = trip.overview, !plan.origin.label.isEmpty, !plan.destination.label.isEmpty {
+                                Text("\(plan.origin.label) → \(plan.destination.label)")
+                                    .font(.caption).lineLimit(1)
+                                    .foregroundStyle(hasPhoto ? .white : Palette.ink)
+                            }
+                            Spacer()
+                            Button(routeTitle, systemImage: "map", action: openRoute)
+                                .font(.caption.weight(.semibold)).buttonStyle(.glass)
+                        }
                     }
                     if showsTripInfo { tripInfo }
                 }
@@ -277,15 +302,15 @@ struct TripCover: View {
         .lineLimit(1)
         .minimumScaleFactor(0.75)
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(hasPhoto ? Color.black.opacity(0.30) : Color.white.opacity(0.68), in: Capsule())
+        .background(hasPhoto ? Color.black.opacity(0.30) : Palette.surface.opacity(0.68), in: Capsule())
         .padding(.top, 3)
     }
 
     private var coverColors: [Color] {
         switch trip.coverTheme ?? .coast {
-        case .coast: [.white, Palette.ice, Palette.lilac]
-        case .sunset: [.white, Palette.peach, Palette.blush]
-        case .forest: [.white, Color(red: 0.82, green: 0.94, blue: 0.89), Palette.ice]
+        case .coast: [Palette.surface, Palette.ice, Palette.lilac]
+        case .sunset: [Palette.surface, Palette.peach, Palette.blush]
+        case .forest: [Palette.surface, Palette.success.opacity(0.18), Palette.ice]
         }
     }
 

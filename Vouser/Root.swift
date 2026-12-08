@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-private enum VouserTab: Hashable, CaseIterable {
+enum VouserTab: String, Hashable, CaseIterable {
     case trips, home, map, checklist, profile
 
     var title: String {
@@ -43,7 +43,7 @@ struct VouserRoot: View {
     @Environment(TripStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("selectedTrip") private var selectedTrip = ""
-    @State private var tab: VouserTab = .home
+    @State private var tab = VouserTab(rawValue: UserDefaults.standard.string(forKey: "launchTab") ?? "") ?? .home
     @State private var sheet: VouserSheet?
     @State private var mapDay: TravelDay?
     @State private var tripMenuAnchor: CGRect?
@@ -76,25 +76,39 @@ struct VouserRoot: View {
             }
 
             Tab(VouserTab.home.title, systemImage: VouserTab.home.icon, value: VouserTab.home) {
-                ZStack {
-                    TravelBackground()
-                    if let trip = primaryTrip {
-                        Dashboard(trip: trip, addTrip: newTrip,
-                                  showMap: { day in mapDay = day; tab = .map },
-                                  addStop: { sheet = .stopEditor(trip.id, $0) },
-                                  openStop: { sheet = .stopDetail(trip.id, $0) })
-                            .id(trip.id)
-                            .opacity(tripEntrance == nil ? 1 : 0.28)
-                            .offset(y: tripEntrance == nil ? 0 : 18)
-                    } else {
-                        VStack(spacing: 20) {
-                            BrandMark()
-                            EmptyTravelState(icon: "airplane", title: "安排第一趟旅行",
-                                             message: "先选目的地和日期，再添加旅途中的每一站。")
-                            Button("新建旅行", systemImage: "plus", action: newTrip)
-                                .buttonStyle(.glassProminent)
+                NavigationStack {
+                    Group {
+                        if let trip = primaryTrip {
+                            Dashboard(trip: trip,
+                                      addStop: { sheet = .stopEditor(trip.id, $0) },
+                                      openStop: { sheet = .stopDetail(trip.id, $0) })
+                                .id(trip.id)
+                                .opacity(tripEntrance == nil ? 1 : 0.28)
+                                .offset(y: tripEntrance == nil ? 0 : 18)
+                        } else {
+                            VStack(spacing: 20) {
+                                BrandMark()
+                                EmptyTravelState(icon: "airplane", title: "安排第一趟旅行",
+                                                 message: "先选目的地和日期，再添加旅途中的每一站。")
+                                Button("新建旅行", systemImage: "plus", action: newTrip)
+                                    .buttonStyle(.glassProminent)
+                            }
+                            .padding(22)
                         }
-                        .padding(22)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { TravelBackground() }
+                    .navigationTitle("Vouser")
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar {
+                        if primaryTrip != nil {
+                            ToolbarItem(placement: .topBarLeading) {
+                                BrandMark().accessibilityHidden(true)
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("新建旅行", systemImage: "plus", action: newTrip)
+                            }
+                        }
                     }
                 }
             }

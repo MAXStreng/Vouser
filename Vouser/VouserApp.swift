@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+        notification.request.content.sound == nil ? [.banner, .list] : [.banner, .sound, .list]
     }
 }
 
@@ -34,14 +34,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 struct VouserApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("appearanceMode") private var appearance = AppearanceMode.system
+    @AppStorage("reminderTone") private var tone = ReminderTone.system
     @State private var store = TripStore()
 
     var body: some Scene {
         WindowGroup {
             VouserRoot()
                 .environment(store)
-                .preferredColorScheme(.light)
+                .preferredColorScheme(appearance.scheme)
                 .tint(Palette.accent)
+                .onChange(of: tone) { _, _ in store.syncNotifications() }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     store.setForeground(phase == .active)
                 }

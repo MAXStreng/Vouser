@@ -36,7 +36,7 @@ extension MapServiceKeys {
 @Observable
 final class MapProviderSettings {
     static let shared = MapProviderSettings()
-    private static let service = "dev.vouser.travel.mapping"
+    private static let service = "com.albertmc.vouser.mapping"
     private static let privacyKey = "amapSDKPrivacyConsent"
     private static let sourcesKey = "mapSourceOptions"
     private(set) var keys = MapServiceKeys()
@@ -322,13 +322,13 @@ private struct MapCapabilitySettingsPage: View {
     private var capabilityCopy: String {
         switch (region, capability) {
         case (.mainland, .baseMap):
-            "底图方案决定了地图绘制样式。\n默认使用Apple Map作为地图绘制方，也可自定义配置开启高德地图作为绘制方。\n当开启高德地图作为绘制方时，会优先使用高德地图数据，届时Apple Map将作为回退备选方案。"
+            "底图方案决定了地图绘制样式。\n默认启用 Vouser 配置，底层使用 Apple 地图绘制，无需额外配置。\n也可手动开启高德地图作为绘制方；届时高德地图优先，Apple 地图用于回退。"
         case (.mainland, .route):
-            "路线测算用于测算大致路程与时间\n默认使用Apple Map与OSRM测算，也可自定义配置开启高德地图测算\n当开启高德地图测算时，会优先使用高德地图数据，届时Apple Map与OSRM将作为回退备选方案。"
+            "路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置，由内置高德路线服务测算。\n也可手动开启 Apple 地图与 OSRM，或使用自己的高德 Key；商业服务不可用时会自动回退。"
         case (.global, .baseMap):
-            "底图方案决定了地图绘制样式。\n默认使用TomTom作为地图绘制方，也可自定义配置开启Amap作为绘制方。\n当开启Amap作为绘制方时，会优先使用Amap数据，届时TomTom将作为回退备选方案。\n若不使用Amap与TomTom，会由Apple Map作为最后解决路径"
+            "底图方案决定了地图绘制样式。\n默认启用 Vouser 配置，底层使用 Apple 地图绘制，无需额外配置。\n也可手动开启 TomTom 或 Amap 作为绘制方；Amap 优先，TomTom 作为回退。"
         case (.global, .route):
-            "路线测算用于测算大致路程与时间\n默认使用TomTom测算，也可自定义配置开启Amap测算\n当开启Amap测算时，会优先使用Amap数据，届时TomTom将作为回退备选方案。\n若不使用Amap与TomTom，会由Apple Map与OSRM作为最后解决路径"
+            "路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置，由内置 TomTom 路线服务测算。\n也可手动开启 Amap 或使用自己的 TomTom Key；商业服务不可用时会回退到 Apple 地图与 OSRM。"
         }
     }
 
@@ -1002,7 +1002,7 @@ private struct MapAvailabilityDetailPage: View {
                         .foregroundStyle(report.success ? Palette.success : Palette.danger)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.white.opacity(0.72), in: .rect(cornerRadius: 16))
+                        .background(Palette.surface.opacity(0.72), in: .rect(cornerRadius: 16))
                         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.edge) }
                     Button(action: rerun) {
                         Label(store.running.contains(key) ? "正在重新验证…" : "重新验证",
@@ -1063,7 +1063,7 @@ private struct MapAvailabilityDetailPage: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.72), in: .rect(cornerRadius: 14))
+        .background(Palette.surface.opacity(0.72), in: .rect(cornerRadius: 14))
         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge) }
     }
 
