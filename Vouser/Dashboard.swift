@@ -871,20 +871,43 @@ final class InterStopTransitStore {
         return String(format: "%@:%.5f,%.5f>%.5f,%.5f", profile, a.latitude, a.longitude, b.latitude, b.longitude)
     }
 
-    func load(from source: TravelPlace, to destination: TravelPlace) async {
-        guard let straight = source.approximateDistance(to: destination) else { return }
-        let profile = straight < 2_500 ? "foot" : "car"
+    func load(from source: TravelPlace, to destination: TravelPlace, profile: String) async {
+        guard source.approximateDistance(to: destination) != nil else { return }
         let key = Self.key(from: source, to: destination, profile: profile)
         guard !key.isEmpty, estimates[key] == nil, !loading.contains(key) else { return }
         loading.insert(key)
         failed.remove(key)
         defer { loading.remove(key) }
+
+        let mainland = GeographicMapProvider.route(from: source, to: destination) == .amap
+        let provider: GeographicMapProvider = mainland ? .amap : .tomTom
+        var keys = MapServiceKeys()
+        if mainland {
+            keys.amapWeb = VouserBuiltInKeys.amapWeb
+        } else {
+            keys.tomTom = VouserBuiltInKeys.tomTom
+        }
+        if let commercial = try? await CommercialMapServices.shared.route(
+            from: source, to: destination, walking: profile == "foot", provider: provider, keys: keys
+        ) {
+            estimates[key] = Estimate(profile: profile, distance: commercial.distance, duration: commercial.duration)
+            return
+        }
+
         if let route = try? await OpenStreetRoutes.shared.route(profile: profile, from: source, to: destination) {
             estimates[key] = Estimate(profile: profile, distance: route.distance, duration: route.duration)
-        } else {
-            failed.insert(key)
+            return
         }
+        failed.insert(key)
     }
+}
+
+private enum TransitMode: String {
+    case foot, car
+
+    var icon: String { self == .foot ? "figure.walk" : "car.fill" }
+    var label: String { self == .foot ? "步行" : "驾车" }
+    var toggled: TransitMode { self == .foot ? .car : .foot }
 }
 
 private struct InterStopConnectorView: View {
@@ -898,15 +921,17 @@ private struct InterStopConnectorView: View {
 
     @State private var transit = InterStopTransitStore.shared
     @State private var isDropTargeted = false
+    @State private var selectedMode: TransitMode?
     @Environment(\.openURL) private var openURL
 
     private var source: TravelPlace { current.navigablePlace }
     private var destination: TravelPlace { next.navigablePlace }
-    private var profile: String {
-        (source.approximateDistance(to: destination) ?? 0) < 2_500 ? "foot" : "car"
+    private var mode: TransitMode {
+        if let selectedMode { return selectedMode }
+        return (source.approximateDistance(to: destination) ?? 0) < 2_500 ? .foot : .car
     }
     private var key: String {
-        InterStopTransitStore.key(from: source, to: destination, profile: profile)
+        InterStopTransitStore.key(from: source, to: destination, profile: mode.rawValue)
     }
     private var estimate: InterStopTransitStore.Estimate? { transit.estimates[key] }
 
@@ -937,7 +962,7 @@ private struct InterStopConnectorView: View {
         }
         .task(id: key) {
             guard !key.isEmpty else { return }
-            await transit.load(from: source, to: destination)
+            await transit.load(from: source, to: destination, profile: mode.rawValue)
         }
         .dropDestination(for: String.self) { items, _ in
             guard gapInterval != nil,
@@ -961,29 +986,45 @@ private struct InterStopConnectorView: View {
     @ViewBuilder
     private var transitPill: some View {
         if let estimate {
-            pill(icon: estimate.profile == "foot" ? "figure.walk" : "car.fill",
-                 text: "OSRM · \(estimate.profile == "foot" ? "步行" : "驾车") \(distanceText(estimate.distance)) · 约 \(minutesText(estimate.duration))",
-                 showsMap: true)
+            pill(icon: mode.icon,
+                 text: "\(mode.label) \(distanceText(estimate.distance)) · 约 \(minutesText(estimate.duration))",
+                 showsMap: true,
+                 allowsModeToggle: true)
         } else if transit.loading.contains(key) {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
-                Text("正在用 OSRM 估算站间路线…")
+                Text("正在计算路线…")
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .font(.caption2)
             .foregroundStyle(Palette.muted)
         } else if let straight = source.approximateDistance(to: destination) {
-            pill(icon: profile == "foot" ? "figure.walk" : "car.fill",
-                 text: transit.failed.contains(key)
-                    ? "OSRM 暂不可用 · 直线 \(distanceText(straight))"
-                    : "直线 \(distanceText(straight))",
-                 showsMap: true)
+            pill(icon: mode.icon,
+                 text: "直线约 \(distanceText(straight))",
+                 showsMap: true,
+                 allowsModeToggle: true)
         }
     }
 
-    private func pill(icon: String, text: String, showsMap: Bool) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
+    private func pill(icon: String, text: String, showsMap: Bool, allowsModeToggle: Bool) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            if allowsModeToggle {
+                Button {
+                    selectedMode = mode.toggled
+                } label: {
+                    Image(systemName: icon)
+                        .font(.caption2.weight(.semibold))
+                        .frame(width: 20, height: 20)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("切换为\(mode.toggled.label)")
+            } else {
+                Image(systemName: icon)
+            }
             Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             if showsMap, let url = next.navigationURL {
                 Button("地图", systemImage: "map") { openURL(url) }
                     .font(.caption2.weight(.semibold))
@@ -994,17 +1035,18 @@ private struct InterStopConnectorView: View {
         .foregroundStyle(Palette.muted)
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(.white.opacity(0.5), in: .capsule)
-        .overlay { Capsule().strokeBorder(Palette.edge) }
+        .background(.white.opacity(0.5), in: .rect(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.edge) }
     }
 
     private func gapPill(_ text: String) -> some View {
         Label(text, systemImage: "hourglass")
             .font(.caption2)
             .foregroundStyle(Palette.amber)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Palette.peach.opacity(0.45), in: .capsule)
+            .background(Palette.peach.opacity(0.45), in: .rect(cornerRadius: 10))
     }
 
     private func distanceText(_ meters: Double) -> String {
