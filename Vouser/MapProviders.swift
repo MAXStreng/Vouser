@@ -143,6 +143,7 @@ struct MapProviderSettingsPage: View {
 
         }
         .scrollContentBackground(.hidden)
+        .listSectionSpacing(18)
         .background { TravelBackground() }
         .navigationTitle("地图数据来源")
         .navigationBarTitleDisplayMode(.inline)
@@ -169,31 +170,35 @@ struct MapProviderSettingsPage: View {
 
     private func capabilityRow(_ provider: MapCredentialProvider, capability: MapCapability,
                                enabled: WritableKeyPath<MapSourceOptions, Bool>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 12) {
             Toggle(isOn: toggle(enabled)) {
                 Label(provider.title, systemImage: provider.icon(for: capability))
             }
             if settings.sources[keyPath: enabled] {
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 10) {
                     NavigationLink {
                         MapCredentialEditor(provider: provider, capability: capability)
                     } label: {
                         Label("自定义", systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .capsule)
+                    .padding(.top, 2)
                     Text(capability == .baseMap ? provider.mapKeyStatus(with: settings.keys)
                                                : provider.routeKeyStatus(with: settings.keys))
                         .font(.caption)
                         .foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 2)
                     availabilityStatus(provider, capability: capability)
+                        .padding(.top, 2)
                 }
+                .padding(.top, 2)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 8)
         .onChange(of: settings.sources[keyPath: enabled]) { _, isOn in
             if isOn { autoRun(provider, capability: capability) }
         }
@@ -220,8 +225,8 @@ struct MapProviderSettingsPage: View {
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(report.success ? Palette.success : Palette.danger)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
