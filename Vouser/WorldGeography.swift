@@ -43,6 +43,17 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
         globalTomTomRoute = try values.decodeIfPresent(Bool.self, forKey: .globalTomTomRoute) ?? legacyGlobalTomTom
         globalAmapRoute = try values.decodeIfPresent(Bool.self, forKey: .globalAmapRoute) ?? legacyGlobalAmap
     }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(mainlandAppleMap, forKey: .mainlandAppleMap)
+        try values.encode(mainlandAmapMap, forKey: .mainlandAmapMap)
+        try values.encode(globalTomTomMap, forKey: .globalTomTomMap)
+        try values.encode(globalAmapMap, forKey: .globalAmapMap)
+        try values.encode(mainlandAmapRoute, forKey: .mainlandAmapRoute)
+        try values.encode(globalTomTomRoute, forKey: .globalTomTomRoute)
+        try values.encode(globalAmapRoute, forKey: .globalAmapRoute)
+    }
 }
 
 enum GeographicMapProvider: String, Sendable {
