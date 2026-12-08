@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 private enum VouserTab: Hashable, CaseIterable {
-    case trips, home, map, checklist
+    case trips, home, map, checklist, profile
 
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ private enum VouserTab: Hashable, CaseIterable {
         case .home: "行程"
         case .map: "地图"
         case .checklist: "清单"
+        case .profile: "我的"
         }
     }
 
@@ -19,6 +20,7 @@ private enum VouserTab: Hashable, CaseIterable {
         case .home: "point.topleft.down.to.point.bottomright.curvepath"
         case .map: "map"
         case .checklist: "checklist"
+        case .profile: "person.crop.circle"
         }
     }
 }
@@ -128,6 +130,10 @@ struct VouserRoot: View {
                         }
                     }
                 }
+            }
+
+            Tab(VouserTab.profile.title, systemImage: VouserTab.profile.icon, value: VouserTab.profile) {
+                ProfilePage()
             }
         }
         .background {

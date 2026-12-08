@@ -1,0 +1,329 @@
+import Foundation
+
+struct MapSourceOptions: Codable, Equatable, Sendable {
+    var mainlandApple = true
+    var mainlandAmap = false
+    var globalTomTom = true
+    var globalAmap = false
+
+    func commercialProviders(mainland: Bool) -> [GeographicMapProvider] {
+        if mainland { return mainlandAmap ? [.amap] : [] }
+        var providers: [GeographicMapProvider] = []
+        if globalAmap { providers.append(.amapGlobal) }
+        if globalTomTom { providers.append(.tomTom) }
+        return providers
+    }
+}
+
+enum GeographicMapProvider: String, Sendable {
+    case amap, amapGlobal, tomTom
+
+    static func country(_ code: String) -> Self? {
+        let normalized = code.trimmed.uppercased()
+        guard !normalized.isEmpty else { return nil }
+        return ["CN", "CHN"].contains(normalized) ? .amap : .tomTom
+    }
+
+    static func place(_ place: TravelPlace?) -> Self? {
+        guard let place else { return nil }
+        if let code = place.countryCode, let provider = country(code) { return provider }
+        if place.source == .amap { return .amap }
+        if place.source == .amapGlobal { return .tomTom }
+        let point = place.coordinates
+        let zone = place.zoneID ?? point.flatMap {
+            WorldTimeZoneIndex.bundled?.identifier(latitude: $0.latitude, longitude: $0.longitude)
+        }
+        guard let zone else { return nil }
+        return ["Asia/Shanghai", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Urumqi",
+                "PRC", "Asia/Kashgar"].contains(zone) ? .amap : .tomTom
+    }
+
+    static func route(from: TravelPlace, to: TravelPlace) -> Self {
+        place(from) == .amap && place(to) == .amap ? .amap : .tomTom
+    }
+}
+
+enum MainlandMapCoordinates {
+    struct Point: Equatable, Sendable {
+        let latitude: Double
+        let longitude: Double
+
+        var valid: Bool { (-90...90).contains(latitude) && (-180...180).contains(longitude) }
+        var amapText: String {
+            String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), longitude, latitude)
+        }
+        var tomTomText: String {
+            String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+        }
+
+        init(latitude: Double, longitude: Double) {
+            self.latitude = latitude
+            self.longitude = longitude
+        }
+
+        init?(amapText: String) {
+            let parts = amapText.split(separator: ",")
+            guard parts.count == 2, let longitude = Double(parts[0]), let latitude = Double(parts[1]) else { return nil }
+            self.init(latitude: latitude, longitude: longitude)
+            if !valid { return nil }
+        }
+    }
+
+    static func toGCJ(_ point: Point) -> Point {
+        let lat = point.latitude
+        let lon = point.longitude
+        guard (0.82...55.83).contains(lat), (72.0...137.84).contains(lon) else { return point }
+        let x = lon - 105
+        let y = lat - 35
+        var dLat = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
+        var dLon = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(abs(x))
+        let wave = (20 * sin(6 * x * .pi) + 20 * sin(2 * x * .pi)) * 2 / 3
+        dLat += wave + (20 * sin(y * .pi) + 40 * sin(y / 3 * .pi)) * 2 / 3
+        dLat += (160 * sin(y / 12 * .pi) + 320 * sin(y * .pi / 30)) * 2 / 3
+        dLon += wave + (20 * sin(x * .pi) + 40 * sin(x / 3 * .pi)) * 2 / 3
+        dLon += (150 * sin(x / 12 * .pi) + 300 * sin(x / 30 * .pi)) * 2 / 3
+
+        let rad = lat * .pi / 180
+        let eccentricity = 0.006693421622965943
+        let equator = 6_378_245.0
+        let magic = 1 - eccentricity * pow(sin(rad), 2)
+        let root = sqrt(magic)
+        return Point(latitude: lat + (dLat * 180) / ((equator * (1 - eccentricity)) / (magic * root) * .pi),
+                     longitude: lon + (dLon * 180) / (equator / root * cos(rad) * .pi))
+    }
+
+    static func toWGS(_ point: Point) -> Point {
+        var result = point
+        for _ in 0..<4 {
+            let projected = toGCJ(result)
+            result = Point(latitude: result.latitude - (projected.latitude - point.latitude),
+                           longitude: result.longitude - (projected.longitude - point.longitude))
+        }
+        return result
+    }
+}
+
+struct WorldCityCatalog {
+    struct City: Decodable {
+        let name: String
+        let country: String
+        let region: String
+        let latitude: Double
+        let longitude: Double
+        let zoneID: String
+        let population: Int
+        let names: [String]
+        let searchKeys: [String]
+
+        init(from decoder: Decoder) throws {
+            var fields = try decoder.unkeyedContainer()
+            name = try fields.decode(String.self)
+            country = try fields.decode(String.self)
+            region = try fields.decode(String.self)
+            latitude = try fields.decode(Double.self)
+            longitude = try fields.decode(Double.self)
+            zoneID = try fields.decode(String.self)
+            population = try fields.decode(Int.self)
+            names = [name] + (try fields.decode([String].self))
+            searchKeys = names.map(WorldCityCatalog.searchKey)
+        }
+
+        func place(matchedIndex: Int?) -> TravelPlace {
+            let name = matchedIndex.map { names[$0] } ?? self.name
+            let countryName = Locale.current.localizedString(forRegionCode: country)
+                ?? Locale(identifier: "en").localizedString(forRegionCode: country)
+                ?? country
+            let parts = [name == self.name ? "" : self.name, region, countryName]
+            return TravelPlace(name: name, address: parts.filter { !$0.isEmpty }.joined(separator: ", "),
+                               latitude: latitude, longitude: longitude,
+                               zoneID: TimeZone(identifier: zoneID)?.identifier, source: .geoNames,
+                               countryCode: country)
+        }
+    }
+
+    struct Matches {
+        let places: [TravelPlace]
+        let hasExactMatch: Bool
+        let canonicalName: String?
+    }
+
+    private let cities: [City]
+    private static let matchLocale = Locale(identifier: "en_US_POSIX")
+
+    static let bundled: WorldCityCatalog? = {
+        guard let url = Bundle.main.url(forResource: "WorldCities", withExtension: "json", subdirectory: "GeoData"),
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return try? WorldCityCatalog(data: data)
+    }()
+
+    init(data: Data) throws {
+        cities = try JSONDecoder().decode([City].self, from: data)
+    }
+
+    func find(_ query: String, country: String) -> Matches {
+        let terms = query.replacingOccurrences(of: "，", with: ",").split(separator: ",")
+        let original = terms.first.map { String($0).trimmed } ?? query.trimmed
+        let qualifier = terms.dropFirst().last.map { Self.searchKey(String($0)) } ?? ""
+        let simplified = original.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? original
+        let keys = [Self.searchKey(original), Self.searchKey(simplified)].filter { !$0.isEmpty }
+        let meaningfulKeys = keys.count == 2 && keys[0] == keys[1] ? Array(keys.prefix(1)) : keys
+        guard !meaningfulKeys.isEmpty else { return Matches(places: [], hasExactMatch: false, canonicalName: nil) }
+        let country = country.uppercased()
+
+        var candidates: [(city: City, index: Int, rank: Int)] = []
+        for city in cities where country.isEmpty || city.country == country {
+            let exact = city.searchKeys.firstIndex { meaningfulKeys.contains($0) }
+            let fuzzy = exact ?? city.searchKeys.firstIndex { name in
+                meaningfulKeys.contains { $0.count >= 2 && name.hasPrefix($0) }
+            }
+            guard let index = fuzzy else { continue }
+
+            if !qualifier.isEmpty {
+                let names = [city.country, city.region,
+                             Locale(identifier: "en").localizedString(forRegionCode: city.country) ?? "",
+                             Locale(identifier: "zh_Hans").localizedString(forRegionCode: city.country) ?? "",
+                             Locale.current.localizedString(forRegionCode: city.country) ?? ""]
+                guard names.contains(where: { Self.searchKey($0) == qualifier }) else { continue }
+            }
+            candidates.append((city, index, exact == nil ? 1 : 0))
+        }
+
+        candidates.sort { lhs, rhs in
+            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+            if lhs.city.population != rhs.city.population { return lhs.city.population > rhs.city.population }
+            return lhs.city.name < rhs.city.name
+        }
+        return Matches(places: candidates.prefix(8).map { candidate in
+            candidate.city.place(matchedIndex: candidate.rank == 0 ? candidate.index : nil)
+        }, hasExactMatch: candidates.first?.rank == 0,
+           canonicalName: candidates.first?.rank == 0 ? candidates.first?.city.name : nil)
+    }
+
+    private static func searchKey(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: matchLocale)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+struct WorldTimeZoneIndex {
+    private struct Polygon {
+        let zone: Int
+        let minX: Int32
+        let minY: Int32
+        let maxX: Int32
+        let maxY: Int32
+        let rings: [Range<Int>]
+    }
+
+    private struct Reader {
+        let data: Data
+        var offset = 0
+
+        mutating func integer<T: FixedWidthInteger>(_ type: T.Type) -> T? {
+            guard let span = take(MemoryLayout<T>.size) else { return nil }
+            return data.withUnsafeBytes {
+                $0.loadUnaligned(fromByteOffset: span.lowerBound, as: T.self).littleEndian
+            }
+        }
+
+        mutating func take(_ count: Int) -> Range<Int>? {
+            guard count >= 0, count <= data.count - offset else { return nil }
+            let span = offset..<(offset + count)
+            offset += count
+            return span
+        }
+    }
+
+    private let data: Data
+    private let zones: [String]
+    private let polygons: [Polygon]
+    private static let scale = 10_000.0
+
+    static let bundled: WorldTimeZoneIndex? = {
+        guard let url = Bundle.main.url(forResource: "WorldTimeZones", withExtension: "bin", subdirectory: "GeoData"),
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return WorldTimeZoneIndex(data: data)
+    }()
+
+    init?(data: Data) {
+        var cursor = Reader(data: data)
+        guard let prefix = cursor.take(4), String(data: data.subdata(in: prefix), encoding: .utf8) == "VTZ1",
+              let zoneCount = cursor.integer(UInt16.self), zoneCount > 0 else { return nil }
+
+        var zones: [String] = []
+        for _ in 0..<Int(zoneCount) {
+            guard let count = cursor.integer(UInt16.self), let span = cursor.take(Int(count)),
+                  let zone = String(data: data.subdata(in: span), encoding: .utf8) else { return nil }
+            zones.append(zone)
+        }
+
+        guard let polygonCount = cursor.integer(UInt32.self), Int(polygonCount) <= data.count / 20 else { return nil }
+        var polygons: [Polygon] = []
+        for _ in 0..<Int(polygonCount) {
+            guard let zone = cursor.integer(UInt16.self), Int(zone) < zones.count,
+                  let ringCount = cursor.integer(UInt16.self), ringCount > 0,
+                  let minX = cursor.integer(Int32.self), let minY = cursor.integer(Int32.self),
+                  let maxX = cursor.integer(Int32.self), let maxY = cursor.integer(Int32.self) else { return nil }
+            var rings: [Range<Int>] = []
+            for _ in 0..<Int(ringCount) {
+                guard let points = cursor.integer(UInt32.self), points >= 3,
+                      let span = cursor.take(Int(points) * 8) else { return nil }
+                rings.append(span)
+            }
+            polygons.append(Polygon(zone: Int(zone), minX: minX, minY: minY, maxX: maxX, maxY: maxY, rings: rings))
+        }
+        self.data = data
+        self.polygons = polygons
+        self.zones = zones
+    }
+
+    func identifier(latitude: Double, longitude: Double) -> String? {
+        guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
+        let x = Int32((longitude * Self.scale).rounded())
+        let y = Int32((latitude * Self.scale).rounded())
+        return data.withUnsafeBytes { bytes in
+            for polygon in polygons where x >= polygon.minX && x <= polygon.maxX
+                && y >= polygon.minY && y <= polygon.maxY {
+                guard let outer = polygon.rings.first, Self.contains(bytes, ring: outer, x: x, y: y) else { continue }
+                let inHole = polygon.rings.dropFirst().contains { Self.contains(bytes, ring: $0, x: x, y: y) }
+                if !inHole, let zone = TimeZone(identifier: zones[polygon.zone]) { return zone.identifier }
+            }
+            return nil
+        }
+    }
+
+    private static func contains(_ bytes: UnsafeRawBufferPointer, ring: Range<Int>, x: Int32, y: Int32) -> Bool {
+        func point(at offset: Int) -> (x: Int32, y: Int32) {
+            let x = bytes.loadUnaligned(fromByteOffset: offset, as: Int32.self).littleEndian
+            let y = bytes.loadUnaligned(fromByteOffset: offset + 4, as: Int32.self).littleEndian
+            return (x, y)
+        }
+        var inside = false
+        var prior = point(at: ring.upperBound - 8)
+        for offset in stride(from: ring.lowerBound, to: ring.upperBound, by: 8) {
+            let next = point(at: offset)
+            if (next.y > y) != (prior.y > y) {
+                let crossX = Double(prior.x) + Double(next.x - prior.x) * Double(y - prior.y) / Double(next.y - prior.y)
+                if Double(x) < crossX { inside.toggle() }
+            }
+            prior = next
+        }
+        return inside
+    }
+}
+
+struct WorldRouteResponse: Decodable {
+    let code: String
+    let routes: [Route]?
+
+    struct Route: Decodable {
+        let duration: Double
+        let distance: Double
+        let geometry: Geometry
+    }
+
+    struct Geometry: Decodable {
+        let type: String
+        let coordinates: [[Double]]
+    }
+}

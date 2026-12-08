@@ -11,12 +11,92 @@ private enum RouteMode: String, CaseIterable, Identifiable {
         case .transit: "公共交通"
         }
     }
+    var openStreetProfile: String? {
+        switch self {
+        case .walking: "foot"
+        case .driving: "car"
+        case .transit: nil
+        }
+    }
+
     var transport: MKDirectionsTransportType {
         switch self {
         case .walking: .walking
         case .driving: .automobile
         case .transit: .transit
         }
+    }
+}
+
+private struct ItineraryRoute {
+    enum Source: Equatable { case apple, openStreetMap, amap, tomTom }
+    let polyline: MKPolyline
+    let expectedTravelTime: TimeInterval
+    let distance: CLLocationDistance
+    let source: Source
+}
+
+private struct RouteOrigin: Identifiable {
+    let id: String
+    let title: String
+    let place: TravelPlace
+}
+
+private actor OpenStreetRoutes {
+    static let shared = OpenStreetRoutes()
+
+    private var nextRequest = Date.distantPast
+    private var cache: [URL: (retrieved: Date, route: WorldRouteResponse.Route)] = [:]
+    private let session: URLSession = {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.httpShouldSetCookies = false
+        settings.timeoutIntervalForResource = 18
+        return URLSession(configuration: settings)
+    }()
+
+    func route(profile: String, from: TravelPlace, to: TravelPlace) async throws -> WorldRouteResponse.Route? {
+        guard ["car", "foot"].contains(profile), let source = from.coordinates, let destination = to.coordinates else {
+            return nil
+        }
+
+        let key = profile == "car" ? "VouserDrivingRouteURL" : "VouserWalkingRouteURL"
+        let configured = Bundle.main.object(forInfoDictionaryKey: key) as? String
+        let root = configured ?? "https://routing.openstreetmap.de/routed-\(profile)"
+        guard var parts = URLComponents(string: root), parts.scheme == "https", parts.host != nil,
+              parts.user == nil, parts.password == nil else { return nil }
+        let coordinates = "\(source.longitude),\(source.latitude);\(destination.longitude),\(destination.latitude)"
+        parts.path = parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        parts.path = (parts.path.isEmpty ? "" : "/" + parts.path) + "/route/v1/driving/" + coordinates
+        let radius = profile == "car" ? "500;500" : "200;200"
+        parts.queryItems = [
+            URLQueryItem(name: "overview", value: "simplified"),
+            URLQueryItem(name: "geometries", value: "geojson"),
+            URLQueryItem(name: "steps", value: "false"),
+            URLQueryItem(name: "radiuses", value: radius),
+        ]
+        guard let url = parts.url else { return nil }
+
+        let now = Date.now
+        cache = cache.filter { now.timeIntervalSince($0.value.retrieved) < 600 }
+        if let entry = cache[url] { return entry.route }
+        try Task.checkCancellation()
+        let reserved = max(now, nextRequest)
+        nextRequest = reserved.addingTimeInterval(1.1)
+        if reserved > now { try await Task.sleep(for: .seconds(reserved.timeIntervalSince(now))) }
+        try Task.checkCancellation()
+
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.setValue("Vouser iOS (+https://github.com/MAXStreng/Vouser)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json, application/geo+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+        let result = try JSONDecoder().decode(WorldRouteResponse.self, from: data)
+        guard result.code == "Ok", let route = result.routes?.first else { return nil }
+        if cache.count >= 24, let oldest = cache.min(by: { $0.value.retrieved < $1.value.retrieved })?.key {
+            cache.removeValue(forKey: oldest)
+        }
+        cache[url] = (Date.now, route)
+        return route
     }
 }
 
@@ -31,6 +111,8 @@ private struct ItineraryPin: Identifiable, Hashable {
 struct ItineraryMap: View {
     @Environment(TripStore.self) private var store
     @Environment(\.openURL) private var openURL
+    @State private var settings = MapProviderSettings.shared
+    @State private var showingMapSettings = false
     let trip: Trip
     @Binding var requestedDay: TravelDay?
     var openStop: (UUID) -> Void
@@ -38,8 +120,11 @@ struct ItineraryMap: View {
     @State private var position: MapCameraPosition = .automatic
     @State private var selection: String?
     @State private var mode: RouteMode = .walking
-    @State private var route: MKRoute?
+    @State private var route: ItineraryRoute?
     @State private var routing = false
+    @State private var routeOriginID: String?
+    @State private var customOrigin: TravelPlace?
+    @State private var pickingRouteOrigin = false
     @State private var routeError: String?
     @State private var routeTask: Task<Void, Never>?
     @State private var suggested: [UUID]?
@@ -84,6 +169,25 @@ struct ItineraryMap: View {
         return from
     }
 
+    private var originChoices: [RouteOrigin] {
+        guard let selectedPin else { return [] }
+        var choices = pins.filter {
+            $0.id != selectedPin.id && $0.place.mapsDestination != selectedPin.place.mapsDestination
+        }.map { RouteOrigin(id: $0.id, title: $0.title, place: $0.place) }
+        if let customOrigin, customOrigin.mapsDestination != selectedPin.place.mapsDestination {
+            choices.insert(RouteOrigin(id: "custom", title: customOrigin.label, place: customOrigin), at: 0)
+        }
+        return choices
+    }
+
+    private var routeOrigin: TravelPlace? {
+        if let routeOriginID, let selected = originChoices.first(where: { $0.id == routeOriginID }) {
+            return selected.place
+        }
+        guard let prior = previousPin?.place, prior.mapsDestination != selectedPin?.place.mapsDestination else { return nil }
+        return prior
+    }
+
     var body: some View {
         ZStack {
             TravelBackground()
@@ -110,7 +214,25 @@ struct ItineraryMap: View {
         }
         .onChange(of: selection) { _, _ in resetRoute() }
         .onChange(of: mode) { _, _ in resetRoute() }
+        .onChange(of: settings.sources) { _, _ in resetRoute() }
+        .onChange(of: settings.keys) { _, _ in resetRoute() }
+        .onChange(of: routeOriginID) { _, _ in resetRoute() }
+        .onChange(of: day) { _, _ in
+            routeOriginID = nil
+            customOrigin = nil
+            resetRoute()
+        }
         .onDisappear { resetRoute() }
+        .sheet(isPresented: $showingMapSettings) {
+            NavigationStack { MapProviderSettingsPage(showsCancel: true) }
+        }
+        .sheet(isPresented: $pickingRouteOrigin) {
+            PlaceSearchSheet(initialQuery: "", context: trip.destination) { place in
+                customOrigin = place
+                routeOriginID = "custom"
+                resetRoute()
+            }
+        }
         .sheet(item: $choosingPlace) { stop in
             PlaceSearchSheet(initialQuery: stop.mapQuery, initialName: stop.navigablePlace.name, context: trip.destination) { place in
                 guard var latest = store.trip(trip.id),
@@ -168,6 +290,9 @@ struct ItineraryMap: View {
             HStack {
                 Text(trip.title).font(.subheadline).foregroundStyle(Palette.muted)
                 Spacer()
+                Button("地图数据来源", systemImage: "gearshape") { showingMapSettings = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
                 Picker("选择日期", selection: Binding(
                     get: { day },
                     set: { requestedDay = $0; selection = nil }
@@ -180,28 +305,48 @@ struct ItineraryMap: View {
     }
 
     private var map: some View {
-        Map(position: $position, selection: $selection) {
-            if let route { MapPolyline(route.polyline).stroke(Palette.aqua, lineWidth: 6) }
-            ForEach(pins) { pin in
-                if let coordinate = pin.place.coordinate {
-                    Marker(pin.title, systemImage: pin.arrival ? "flag.checkered" : "mappin", coordinate: coordinate)
-                        .tint(pin.arrival ? Palette.amber : Palette.aqua)
-                        .tag(pin.id)
+        displayedMap
+            .frame(height: 295)
+            .clipShape(.rect(cornerRadius: 22))
+            .overlay(alignment: .bottomTrailing) {
+                if !pins.isEmpty {
+                    GlassIconButton(icon: "scope", title: "显示当天地点", action: fitMap)
+                        .padding(10)
                 }
             }
-            if pins.isEmpty, let place = trip.overview?.destination, let coordinate = place.coordinate {
-                Marker(place.label, coordinate: coordinate).tint(Palette.aqua)
+    }
+
+    @ViewBuilder private var displayedMap: some View {
+        let focus = selectedPin?.place ?? pins.first?.place ?? trip.overview?.destination
+        if let backend = MapDisplayBackend.configured(for: focus, settings: settings) {
+            let markers = pins.compactMap { pin in
+                pin.place.coordinate.map {
+                    MapSurfacePin(id: pin.id, title: pin.title, coordinate: $0)
+                }
             }
-        }
-        .mapStyle(.standard(elevation: .flat))
-        .mapControls { MapCompass(); MapScaleView() }
-        .frame(height: 295)
-        .clipShape(.rect(cornerRadius: 22))
-        .overlay(alignment: .bottomTrailing) {
-            if !pins.isEmpty {
-                GlassIconButton(icon: "scope", title: "显示当天地点", action: fitMap)
-                    .padding(10)
+            ConfiguredMapSurface(backend: backend,
+                                 region: ConfiguredMapSurface.region(for: position, fallback: focus?.coordinate),
+                                 pins: markers, route: route?.polyline, selected: selection,
+                                 select: { selection = $0 })
+        } else if MapDisplayBackend.allowsApple(for: focus, settings: settings) {
+            Map(position: $position, selection: $selection) {
+                if let route { MapPolyline(route.polyline).stroke(Palette.aqua, lineWidth: 6) }
+                ForEach(pins) { pin in
+                    if let coordinate = pin.place.coordinate {
+                        Marker(pin.title, systemImage: pin.arrival ? "flag.checkered" : "mappin", coordinate: coordinate)
+                            .tint(pin.arrival ? Palette.amber : Palette.aqua)
+                            .tag(pin.id)
+                    }
+                }
+                if pins.isEmpty, let place = trip.overview?.destination, let coordinate = place.coordinate {
+                    Marker(place.label, coordinate: coordinate).tint(Palette.aqua)
+                }
             }
+            .mapStyle(.standard(elevation: .flat))
+            .mapControls { MapCompass(); MapScaleView() }
+        } else {
+            ContentUnavailableView("地图不可用", systemImage: "map",
+                                   description: Text("可在地图数据来源中启用中国大陆底图。"))
         }
     }
 
@@ -215,15 +360,37 @@ struct ItineraryMap: View {
                 ForEach(RouteMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-            if let previousPin {
-                Label("从 \(previousPin.place.label) 出发", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(.caption).foregroundStyle(Palette.muted)
-                if routing {
+            if !originChoices.isEmpty {
+                Picker("路线起点", selection: $routeOriginID) {
+                    Text(previousPin.map { "上一站 · \($0.place.label)" } ?? "选择起点").tag(nil as String?)
+                    ForEach(originChoices) { origin in Text(origin.title).tag(Optional(origin.id)) }
+                }
+                .pickerStyle(.menu)
+            }
+            Button("搜索其他起点", systemImage: "mappin.and.ellipse") { pickingRouteOrigin = true }
+                .buttonStyle(.glass)
+            if let routeOrigin {
+                if mode == .transit, GeographicMapProvider.route(from: routeOrigin, to: pin.place) == .amap,
+                   let link = pin.place.amapDirectionsURL(from: routeOrigin, mode: mode.rawValue) {
+                    Button("在高德地图规划公交", systemImage: "tram.fill") { openURL(link) }
+                        .buttonStyle(.glass)
+                } else if routing {
                     ProgressView("正在计算路线")
                 } else if let route {
                     let estimate = max(1, Int((route.expectedTravelTime / 60).rounded(.up)))
                     Text("约 \(estimate) 分钟 · \(route.distance / 1000, specifier: "%.1f") 公里")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
+                    if route.source == .openStreetMap {
+                        HStack(spacing: 8) {
+                            OpenStreetMapCredit()
+                            if let fix = URL(string: "https://www.openstreetmap.org/fixthemap") {
+                                Link("纠正地图", destination: fix).font(.caption2)
+                            }
+                        }
+                    } else if route.source == .amap || route.source == .tomTom {
+                        Text(route.source == .amap ? "路线由高德地图计算" : "路线由 TomTom 计算")
+                            .font(.caption2).foregroundStyle(Palette.muted)
+                    }
                     if !trip.isExample, !pin.arrival,
                        let stop = trip.stops.first(where: { $0.id == pin.stopID }),
                        let start = stop.start, start > .now {
@@ -233,9 +400,11 @@ struct ItineraryMap: View {
                         }.buttonStyle(.glass)
                     }
                 } else {
-                    Button("预览路线", systemImage: "map") { loadRoute(from: previousPin.place, to: pin.place) }
+                    Button("预览路线", systemImage: "map") { loadRoute(from: routeOrigin, to: pin.place) }
                         .buttonStyle(.glass)
                 }
+            } else {
+                Text("选定起点后可预览路线。").font(.caption).foregroundStyle(Palette.muted)
             }
             if let routeError { Text(routeError).font(.caption).foregroundStyle(Palette.amber) }
             ViewThatFits(in: .horizontal) {
@@ -247,10 +416,19 @@ struct ItineraryMap: View {
     }
 
     @ViewBuilder private func routeLinks(_ pin: ItineraryPin) -> some View {
-        if let url = pin.place.directionsURL(from: previousPin?.place, mode: mode.rawValue) {
-            Button("Apple 地图", systemImage: "location.fill") { openURL(url) }
-                .buttonStyle(.glassProminent)
+        Menu("打开地图", systemImage: "location.fill") {
+            if GeographicMapProvider.place(pin.place) == .amap,
+               let url = pin.place.amapDirectionsURL(from: routeOrigin, mode: mode.rawValue) {
+                Button("高德地图") { openURL(url) }
+            }
+            if let url = pin.place.directionsURL(from: routeOrigin, mode: mode.rawValue) {
+                Button("Apple 地图") { openURL(url) }
+            }
+            if let url = pin.place.googleDirectionsURL(from: routeOrigin, mode: mode.rawValue) {
+                Button("Google 地图") { openURL(url) }
+            }
         }
+        .buttonStyle(.glassProminent)
         Button("行程详情", systemImage: "calendar") { openStop(pin.stopID) }
             .buttonStyle(.glass)
     }
@@ -323,29 +501,81 @@ struct ItineraryMap: View {
     }
 
     private func loadRoute(from: TravelPlace, to: TravelPlace) {
-        guard let source = from.mapItem, let destination = to.mapItem else { return }
+        guard from.coordinate != nil, to.coordinate != nil, from.mapsDestination != to.mapsDestination else { return }
         resetRoute()
         routing = true
+        let requestedMode = mode
+        let keys = settings.keys
+        let sources = settings.sources
         routeTask = Task {
-            let request = MKDirections.Request()
-            request.source = source
-            request.destination = destination
-            request.transportType = mode.transport
-            do {
-                let response = try await MKDirections(request: request).calculate()
-                guard !Task.isCancelled else { return }
-                if let result = response.routes.first {
-                    route = result
-                    position = .rect(result.polyline.boundingMapRect.insetBy(dx: -5000, dy: -5000))
-                } else {
-                    routeError = "暂时没有可预览的路线，可在 Apple 地图中查看。"
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                routeError = "暂时无法计算路线，可在 Apple 地图中查看。"
+            let result = await findRoute(from: from, to: to, mode: requestedMode, keys: keys, sources: sources)
+            guard !Task.isCancelled else { return }
+            routing = false
+
+            if let result {
+                route = result
+                position = .rect(result.polyline.boundingMapRect.insetBy(dx: -5000, dy: -5000))
+            } else if requestedMode == .transit {
+                routeError = "这里暂时无法在 App 内预览公共交通。可以在「打开地图」里查看。"
+            } else {
+                routeError = "暂时没有可预览的路线。请核对两个地点，或在「打开地图」里查看。"
             }
-            if !Task.isCancelled { routing = false }
         }
+    }
+
+    private func findRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode, keys: MapServiceKeys,
+                           sources: MapSourceOptions) async -> ItineraryRoute? {
+        let mainland = GeographicMapProvider.route(from: from, to: to) == .amap
+        if mode != .transit {
+            for provider in sources.commercialProviders(mainland: mainland) {
+                guard !Task.isCancelled else { return nil }
+                guard let commercial = try? await CommercialMapServices.shared.route(
+                    from: from, to: to, walking: mode == .walking, provider: provider, keys: keys
+                ) else { continue }
+                let points = commercial.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                return ItineraryRoute(polyline: MKPolyline(coordinates: points, count: points.count),
+                                      expectedTravelTime: commercial.duration, distance: commercial.distance,
+                                      source: provider == .tomTom ? .tomTom : .amap)
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        let allowsApple = !mainland || sources.mainlandApple
+        let usesAppleFirst = mode.openStreetProfile == nil || mainland
+        if usesAppleFirst {
+            if allowsApple, let result = await appleRoute(from: from, to: to, mode: mode) { return result }
+            guard !Task.isCancelled else { return nil }
+            return await openStreetRoute(from: from, to: to, mode: mode)
+        }
+        if let result = await openStreetRoute(from: from, to: to, mode: mode) { return result }
+        guard allowsApple, !Task.isCancelled else { return nil }
+        return await appleRoute(from: from, to: to, mode: mode)
+    }
+
+    private func appleRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode) async -> ItineraryRoute? {
+        guard let source = from.mapItem, let destination = to.mapItem, !Task.isCancelled else { return nil }
+        let request = MKDirections.Request()
+        request.source = source
+        request.destination = destination
+        request.transportType = mode.transport
+        let directions = MKDirections(request: request)
+        guard let response = try? await directions.calculate(), let route = response.routes.first else { return nil }
+        return ItineraryRoute(polyline: route.polyline, expectedTravelTime: route.expectedTravelTime,
+                              distance: route.distance, source: .apple)
+    }
+
+    private func openStreetRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode) async -> ItineraryRoute? {
+        guard let profile = mode.openStreetProfile,
+              let route = try? await OpenStreetRoutes.shared.route(profile: profile, from: from, to: to),
+              route.geometry.type == "LineString", route.distance.isFinite, route.duration.isFinite,
+              route.distance > 0, route.duration > 0, route.duration < 31_536_000 else { return nil }
+        let points = route.geometry.coordinates.compactMap { pair -> CLLocationCoordinate2D? in
+            guard pair.count >= 2, (-180...180).contains(pair[0]), (-90...90).contains(pair[1]) else { return nil }
+            return CLLocationCoordinate2D(latitude: pair[1], longitude: pair[0])
+        }
+        guard points.count >= 2, points.count == route.geometry.coordinates.count else { return nil }
+        let polyline = MKPolyline(coordinates: points, count: points.count)
+        return ItineraryRoute(polyline: polyline, expectedTravelTime: route.duration,
+                              distance: route.distance, source: .openStreetMap)
     }
 }
 

@@ -50,7 +50,7 @@ enum TravelMode: String, Codable, CaseIterable, Identifiable {
 
 struct TravelPlace: Codable, Equatable, Hashable {
     enum Source: String, Codable, Hashable {
-        case openStreetMap
+        case openStreetMap, geoNames, amap, tomTom, amapGlobal
     }
 
     var name = ""
@@ -59,6 +59,7 @@ struct TravelPlace: Codable, Equatable, Hashable {
     var longitude: Double?
     var zoneID: String?
     var source: Source?
+    var countryCode: String?
 
     var label: String { name.trimmed.isEmpty ? address.trimmed : name.trimmed }
     var query: String { address.trimmed.isEmpty ? name.trimmed : address.trimmed }
@@ -73,6 +74,45 @@ struct TravelPlace: Codable, Equatable, Hashable {
             return "\(point.latitude),\(point.longitude)"
         }
         return query
+    }
+
+    func amapDirectionsURL(from origin: Self? = nil, mode: String? = nil) -> URL? {
+        guard let destination = coordinates else { return nil }
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "uri.amap.com"
+        url.path = "/navigation"
+        var options = [
+            URLQueryItem(name: "to", value: "\(destination.longitude),\(destination.latitude)"),
+            URLQueryItem(name: "src", value: "Vouser"),
+            URLQueryItem(name: "coordinate", value: "wgs84"),
+            URLQueryItem(name: "callnative", value: "1"),
+        ]
+        if let source = origin?.coordinates {
+            options.append(URLQueryItem(name: "from", value: "\(source.longitude),\(source.latitude)"))
+        }
+        if let mode {
+            let value = mode == "transit" ? "bus" : (mode == "walking" ? "walk" : "car")
+            options.append(URLQueryItem(name: "mode", value: value))
+        }
+        url.queryItems = options
+        return url.url
+    }
+
+    func googleDirectionsURL(from origin: Self? = nil, mode: String? = nil) -> URL? {
+        guard !mapsDestination.isEmpty else { return nil }
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "www.google.com"
+        url.path = "/maps/dir/"
+        var options = [URLQueryItem(name: "api", value: "1"),
+                       URLQueryItem(name: "destination", value: mapsDestination)]
+        if let origin, !origin.mapsDestination.isEmpty {
+            options.append(URLQueryItem(name: "origin", value: origin.mapsDestination))
+        }
+        if let mode { options.append(URLQueryItem(name: "travelmode", value: mode)) }
+        url.queryItems = options
+        return url.url
     }
 
     func approximateDistance(to place: Self) -> Double? {
@@ -173,7 +213,7 @@ struct PhotonPlaceResults: Decodable {
             }
             let place = TravelPlace(name: name, address: components.joined(separator: ", "),
                                     latitude: geometry.coordinates[1], longitude: geometry.coordinates[0],
-                                    source: .openStreetMap)
+                                    source: .openStreetMap, countryCode: properties.countrycode?.uppercased())
             return place.coordinates == nil ? nil : place
         }
     }
@@ -193,6 +233,7 @@ struct PhotonPlaceResults: Decodable {
         let county: String?
         let state: String?
         let country: String?
+        let countrycode: String?
         let postcode: String?
     }
 }

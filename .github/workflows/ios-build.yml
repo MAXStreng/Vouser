@@ -26,13 +26,16 @@ jobs:
 
       - name: Run model checks
         run: |
-          xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Tests/ModelChecks.swift -o "$RUNNER_TEMP/vouser-model-checks"
+          xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Vouser/WorldGeography.swift Tests/ModelChecks.swift -o "$RUNNER_TEMP/vouser-model-checks"
           "$RUNNER_TEMP/vouser-model-checks"
+
+      - name: Install Amap iOS SDK
+        run: pod install
 
       - name: Build Release app for iPhone
         run: |
           set -o pipefail
-          xcodebuild -project Vouser.xcodeproj -scheme Vouser -configuration Release \
+          xcodebuild -workspace Vouser.xcworkspace -scheme Vouser -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/vouser-device-build" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee "$RUNNER_TEMP/vouser-device-build.log"
 
@@ -50,13 +53,13 @@ jobs:
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Vouser.app"
           cd "$package"
-          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-1.5.2-Unsigned.ipa"
-          unzip -tq "$RUNNER_TEMP/Vouser-1.5.2-Unsigned.ipa"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-1.5.3-Unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Vouser-1.5.3-Unsigned.ipa"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/Vouser-1.5.2-Unsigned.ipa
+          path: ${{ runner.temp }}/Vouser-1.5.3-Unsigned.ipa
           archive: false
           if-no-files-found: error
 

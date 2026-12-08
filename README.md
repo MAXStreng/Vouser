@@ -4,7 +4,7 @@ Vouser 是一款使用 Apple 原生 Liquid Glass 的旅行行程 App。iPhone �
 
 ## 在 Mac 上运行
 
-用 Xcode 26 或更新版本打开 `Vouser.xcodeproj`，选择 `Vouser` scheme 和 iOS 26 或更新版本的 iPhone 模拟器，按 **Run**。连接 iPhone 时，在 **Signing & Capabilities** 选择你的开发团队。
+先运行 `pod install` 安装高德 iOS 地图 SDK，再用 Xcode 26 或更新版本打开 `Vouser.xcworkspace`，选择 `Vouser` scheme 和 iOS 26 或更新版本的 iPhone 模拟器，按 **Run**。连接 iPhone 时，在 **Signing & Capabilities** 选择你的开发团队。
 
 首次启动带有一趟东京示例旅行。示例提醒只用于展示。点首页右上的加号创建自己的旅行，保存第一条提醒时，系统会请求通知权限。
 
@@ -12,9 +12,19 @@ Vouser 是一款使用 Apple 原生 Liquid Glass 的旅行行程 App。iPhone �
 
 创建旅行按名称与封面、始发地和目的地、交通方式、日期和班次时间、分日安排、确认六步进行。可以保存草稿，也可以在旅行创建后继续补安排。交通支持飞机、铁路、驾车、巴士、轮渡和步行，可保存车次、航班号、登乘信息和两地时间。对有时长或到达时间的事项，保存时会提示与其他已定时间的事项是否重叠。
 
-地图按天显示地点。在地点选择页可使用 Apple 地图搜索，也可切换到「全球地点」通过 Photon 搜索并按国家或地区筛选。全球结果来自 OpenStreetMap，可用英文或当地名称搜索。直接输入纬度和经度也能选点。点按图钉查看与上一站的路线，也可以打开 Apple 地图。有开始时刻的安排可使用预计路程和自选缓冲来计算出发提醒。待安排事项的排序建议基于地点间的直线距离。地图搜索和路线预览需要联网。
+地图按天显示地点。地点搜索支持国家或地区筛选、多语言城市别名和经纬度输入。选点后，优先使用地点已有的时区或应用内的时区边界数据匹配 IANA 时区。
 
-全球地点的默认 Photon 端点适合低频搜索，只有点按搜索或提交输入才会发起请求。可通过 Vouser/Info.plist 中的 VouserPhotonSearchURL 键配置独立 HTTPS Photon 端点。
+选中图钉后，可以用上一站、当天其他地点或自行搜索的地点作为起点。搜索和驾车、步行路线按地区使用已开启的服务，查询失败时可使用公开数据回退。公共交通可通过「打开地图」交给当地地图应用。有开始时刻的安排可以用预计路程和自选缓冲计算出发提醒。
+
+### 地图服务设置
+
+在「我的 → 设置 → 地图数据来源」管理中国大陆和全球服务。中国大陆默认开启 Apple 地图，可配置高德 Web 服务及 iOS SDK Key。全球默认开启 TomTom，可配置具有海外权限的 Amap Web 服务及世界地图 iOS SDK Key。高德底图需要同意高德开放平台隐私政策。Key 保存在当前设备钥匙串。
+
+### 地理数据来源
+
+- 城市目录由 [GeoNames cities15000 和行政区数据](https://download.geonames.org/export/dump/readme.txt)生成，适用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。目录包含城市名称、别名和中心坐标。
+- 离线时区边界由 [Timezone Boundary Builder 2026d](https://github.com/evansiroky/timezone-boundary-builder/releases/tag/2026d)的完整时区数据简化生成，时区数据依 [ODbL](https://opendatacommons.org/licenses/odbl/1-0/)分发。可通过 scripts/build_world_geography.py 重新生成本地数据。
+- 默认联网服务用于低频、手动查询。Photon 地址可在 Vouser/Info.plist 中通过 VouserPhotonSearchURL 配置。OSRM 的驾车和步行服务基础地址分别由 VouserDrivingRouteURL、VouserWalkingRouteURL 配置。默认 OSRM 服务由 [FOSSGIS](https://routing.openstreetmap.de/about.html)提供，基于 OpenStreetMap 数据。
 
 本地通知支持多条提前提醒和固定时刻提醒。每项有开始时间的安排可以单独预约锁屏与灵动岛倒计时。实时活动使用 iOS 26 的本地预约，优先预约最近的四项，并受系统实时活动设置限制。班次以手动录入的时间为准，倒计时不会从运营商获取延误或站台变更。
 
@@ -29,7 +39,7 @@ Vouser 是一款使用 Apple 原生 Liquid Glass 的旅行行程 App。iPhone �
 运行模型检查：
 
 ```sh
-xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Tests/ModelChecks.swift -o /tmp/vouser-model-checks
+xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Vouser/WorldGeography.swift Tests/ModelChecks.swift -o /tmp/vouser-model-checks
 /tmp/vouser-model-checks
 ```
 

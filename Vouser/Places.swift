@@ -9,7 +9,7 @@ extension TravelPlace {
         let point = mapItem.location.coordinate
         self.init(name: mapItem.name ?? "", address: mapItem.address?.fullAddress ?? "",
                   latitude: point.latitude, longitude: point.longitude,
-                  zoneID: mapItem.timeZone?.identifier)
+                  zoneID: mapItem.timeZone?.identifier, countryCode: mapItem.placemark.isoCountryCode?.uppercased())
     }
 
     var coordinate: CLLocationCoordinate2D? {
@@ -75,15 +75,8 @@ struct PlaceEditor: View {
         place.longitude = nil
         place.zoneID = nil
         place.source = nil
+        place.countryCode = nil
     }
-}
-
-private enum PlaceLookupProvider: String, CaseIterable, Identifiable {
-    case apple
-    case worldwide
-
-    var id: Self { self }
-    var label: String { self == .apple ? "Apple 地图" : "全球地点" }
 }
 
 struct OpenStreetMapCredit: View {
@@ -115,17 +108,87 @@ private actor WorldwidePlaceSearch {
         return URLSession(configuration: settings)
     }()
 
-    func find(_ keyword: String, region: String) async throws -> [TravelPlace] {
-        if let city = WorldwideCityAliases.city(for: keyword, country: region) {
-            let matches = try await request(city.name, region: city.country, layer: "city")
-            if !matches.isEmpty { return matches }
-            let translated = try await request(city.name, region: city.country)
-            if !translated.isEmpty { return translated }
+    func find(_ keyword: String, region: String, context: String, keys: MapServiceKeys,
+              sources: MapSourceOptions) async throws -> [TravelPlace] {
+        try Task.checkCancellation()
+        let offline = WorldCityCatalog.bundled?.find(keyword, country: region)
+        let exactCity = offline?.hasExactMatch == true ? offline?.places.first : nil
+        let resolvedRegion = region.isEmpty ? (exactCity?.countryCode ?? "") : region
+        let mainland = GeographicMapProvider.country(resolvedRegion) == .amap
+        let canonicalName = offline?.canonicalName ?? keyword
+
+        if resolvedRegion.isEmpty {
+            async let domestic = mainlandPlaces(keyword, context: context, keys: keys, sources: sources)
+            async let international = commercialPlaces(keyword, canonicalName: canonicalName, region: "",
+                                                      mainland: false, keys: keys, sources: sources)
+            let (domesticHits, internationalHits) = await (domestic, international)
+            let hits = internationalHits + domesticHits
+            if !hits.isEmpty { return hits }
+        } else if mainland {
+            let hits = await mainlandPlaces(keyword, context: context, keys: keys, sources: sources)
+            if !hits.isEmpty { return hits }
+        } else {
+            let hits = await commercialPlaces(keyword, canonicalName: canonicalName, region: resolvedRegion,
+                                              mainland: false, keys: keys, sources: sources)
+            if !hits.isEmpty { return hits }
         }
-        return try await request(keyword, region: region)
+        try Task.checkCancellation()
+        if let offline, offline.hasExactMatch { return offline.places }
+
+        do {
+            let alias = WorldwideCityAliases.city(for: keyword, country: region)
+            let places = try await request(alias?.name ?? keyword, region: alias?.country ?? region)
+            if !places.isEmpty { return places }
+        } catch {
+            try Task.checkCancellation()
+            if let offline, !offline.places.isEmpty { return offline.places }
+            if !mainland {
+                let hits = await Self.applePlaces(keyword, region: resolvedRegion, context: context, allowMainland: false)
+                if !hits.isEmpty { return hits }
+            }
+            throw error
+        }
+        if let offline, !offline.places.isEmpty { return offline.places }
+        guard !mainland else { return [] }
+        return await Self.applePlaces(keyword, region: resolvedRegion, context: context, allowMainland: false)
     }
 
-    private func request(_ keyword: String, region: String, layer: String? = nil) async throws -> [TravelPlace] {
+    private func mainlandPlaces(_ keyword: String, context: String, keys: MapServiceKeys,
+                                sources: MapSourceOptions) async -> [TravelPlace] {
+        let hits = await commercialPlaces(keyword, canonicalName: keyword, region: "CN",
+                                          mainland: true, keys: keys, sources: sources)
+        guard hits.isEmpty, sources.mainlandApple else { return hits }
+        return await Self.applePlaces(keyword, region: "CN", context: context, allowMainland: true)
+    }
+
+    private func commercialPlaces(_ keyword: String, canonicalName: String, region: String, mainland: Bool,
+                                  keys: MapServiceKeys, sources: MapSourceOptions) async -> [TravelPlace] {
+        for provider in sources.commercialProviders(mainland: mainland) {
+            guard !Task.isCancelled else { break }
+            let name = provider == .tomTom ? canonicalName : keyword
+            if let hits = try? await CommercialMapServices.shared.search(name, region: region, provider: provider, keys: keys),
+               !hits.isEmpty { return hits }
+        }
+        return []
+    }
+
+    @MainActor private static func applePlaces(_ keyword: String, region: String, context: String,
+                                               allowMainland: Bool) async -> [TravelPlace] {
+        guard !Task.isCancelled else { return [] }
+        let local = context.isEmpty || !region.isEmpty || keyword.localizedCaseInsensitiveContains(context)
+            ? keyword : "\(keyword) \(context)"
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = region.isEmpty ? local : "\(local) \(PlaceRegionSelector.label(region))"
+        guard let response = try? await MKLocalSearch(request: request).start() else { return [] }
+        return response.mapItems.map(TravelPlace.init(mapItem:)).filter { place in
+            let mainland = GeographicMapProvider.place(place) == .amap
+            if allowMainland { return mainland }
+            guard !mainland else { return false }
+            return region.isEmpty || place.countryCode?.uppercased() == region
+        }
+    }
+
+    private func request(_ keyword: String, region: String) async throws -> [TravelPlace] {
         let configured = Bundle.main.object(forInfoDictionaryKey: "VouserPhotonSearchURL") as? String
         let endpoint = configured.flatMap { URLComponents(string: $0) }
             ?? URLComponents(string: "https://photon.komoot.io/api")
@@ -135,7 +198,6 @@ private actor WorldwidePlaceSearch {
             URLQueryItem(name: "limit", value: "8")
         ]
         if !region.isEmpty { url.queryItems?.append(URLQueryItem(name: "countrycode", value: region)) }
-        if let layer { url.queryItems?.append(URLQueryItem(name: "layer", value: layer)) }
         guard let address = url.url else { throw SearchError.unavailable }
 
         let now = Date.now
@@ -150,7 +212,9 @@ private actor WorldwidePlaceSearch {
         var request = URLRequest(url: address, timeoutInterval: 12)
         request.setValue("Vouser iOS (+https://github.com/MAXStreng/Vouser)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/geo+json, application/json", forHTTPHeaderField: "Accept")
-        request.setValue("en", forHTTPHeaderField: "Accept-Language")
+        let languages = Array(Locale.preferredLanguages.prefix(3))
+        request.setValue((languages + ["en;q=0.6"]).joined(separator: ", "),
+                         forHTTPHeaderField: "Accept-Language")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw SearchError.unavailable }
         if http.statusCode == 429 { throw SearchError.rateLimited }
@@ -166,7 +230,8 @@ private actor WorldwidePlaceSearch {
 
 struct PlaceSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("placeLookupProvider") private var provider = PlaceLookupProvider.apple
+    @State private var settings = MapProviderSettings.shared
+    @State private var showingMapSettings = false
     let context: String
     let initialName: String
     let selected: (TravelPlace) -> Void
@@ -194,18 +259,10 @@ struct PlaceSearchSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("搜索来源", selection: $provider) {
-                        ForEach(PlaceLookupProvider.allCases) { source in
-                            Text(source.label).tag(source)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    if provider == .worldwide {
-                        NavigationLink {
-                            PlaceRegionSelector(selection: $region)
-                        } label: {
-                            LabeledContent("国家或地区", value: PlaceRegionSelector.label(region))
-                        }
+                    NavigationLink {
+                        PlaceRegionSelector(selection: $region)
+                    } label: {
+                        LabeledContent("国家或地区", value: PlaceRegionSelector.label(region))
                     }
                     HStack {
                         TextField("地点、地址或经纬度", text: $query)
@@ -213,27 +270,41 @@ struct PlaceSearchSheet: View {
                             .onSubmit(search)
                         Button("搜索", action: search).disabled(query.trimmed.isEmpty || searching)
                     }
-                    if searching { ProgressView("正在搜索\(provider.label)") }
+                    if searching { ProgressView("正在搜索地点") }
                     if let error { Text(error).foregroundStyle(.secondary) }
                 } footer: {
-                    if provider == .worldwide {
-                        Text("支持中文、当地名称和经纬度。地点数据由 Photon 提供。")
-                        OpenStreetMapCredit()
-                    } else {
-                        Text("搜索海外地点时，可以切换到「全球地点」。")
+                    Button("地图数据来源") { showingMapSettings = true }.font(.caption)
+                    OpenStreetMapCredit()
+                    if let geonames = URL(string: "https://www.geonames.org/") {
+                        Link("城市数据 © GeoNames", destination: geonames).font(.caption2)
                     }
                 }
                 if let choice, let coordinate = choice.coordinate {
                     Section {
-                        Map(position: $position) { Marker(choice.label, coordinate: coordinate) }
-                            .frame(height: 145)
-                            .clipShape(.rect(cornerRadius: 12))
+                        Group {
+                            if let backend = MapDisplayBackend.configured(for: choice, settings: settings) {
+                                ConfiguredMapSurface(backend: backend,
+                                                     region: ConfiguredMapSurface.region(for: position, fallback: coordinate),
+                                                     pins: [MapSurfacePin(id: "preview", title: choice.label, coordinate: coordinate)],
+                                                     select: { _ in })
+                            } else if MapDisplayBackend.allowsApple(for: choice, settings: settings) {
+                                Map(position: $position) { Marker(choice.label, coordinate: coordinate) }
+                            } else {
+                                ContentUnavailableView("地图预览不可用", systemImage: "map",
+                                                       description: Text("可在地图数据来源中启用中国大陆底图。"))
+                            }
+                        }
+                        .frame(height: 145)
+                        .clipShape(.rect(cornerRadius: 12))
                         if choice.source == .openStreetMap {
                             Text(choice.mapsDestination)
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                         }
-                        if resolvingZone {
+                        if let zone = choice.zoneID {
+                            LabeledContent("当地时区", value: zone)
+                                .font(.caption)
+                        } else if resolvingZone {
                             ProgressView("正在匹配当地时区")
                         }
                         Button {
@@ -280,10 +351,11 @@ struct PlaceSearchSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }
         }
-        .task {
-            if provider == .apple && !query.trimmed.isEmpty { search() }
+        .sheet(isPresented: $showingMapSettings) {
+            NavigationStack { MapProviderSettingsPage(showsCancel: true) }
         }
-        .onChange(of: provider) { _, _ in resetSearch() }
+        .onChange(of: settings.sources) { _, _ in resetSearch() }
+        .onChange(of: settings.keys) { _, _ in resetSearch() }
         .onChange(of: region) { _, _ in resetSearch() }
         .onChange(of: query) { _, _ in resetSearch() }
         .onDisappear {
@@ -316,60 +388,30 @@ struct PlaceSearchSheet: View {
             break
         }
 
-        let source = provider
         let scope = region
+        let keys = settings.keys
+        let sources = settings.sources
         searching = true
         searchTask = Task {
             do {
-                let results: [TravelPlace]
-                switch source {
-                case .apple:
-                    let localQuery = context.isEmpty || keyword.localizedCaseInsensitiveContains(context)
-                        ? keyword : "\(keyword) \(context)"
-                    results = try await applePlaces(localQuery)
-                case .worldwide:
-                    do {
-                        let matches = try await WorldwidePlaceSearch.shared.find(keyword, region: scope)
-                        if matches.isEmpty {
-                            results = (try? await applePlaces(keyword, region: scope)) ?? []
-                        } else {
-                            results = matches
-                        }
-                    } catch {
-                        try Task.checkCancellation()
-                        guard let fallback = try? await applePlaces(keyword, region: scope),
-                              !fallback.isEmpty else { throw error }
-                        results = fallback
-                    }
-                }
+                let results = try await WorldwidePlaceSearch.shared.find(keyword, region: scope, context: context,
+                                                                         keys: keys, sources: sources)
                 guard !Task.isCancelled else { return }
                 var seen: Set<TravelPlace> = []
                 candidates = results.filter { !$0.label.isEmpty && $0.coordinate != nil && seen.insert($0).inserted }
                 if let first = candidates.first {
                     show(first)
                 } else {
-                    error = source == .apple ? "Apple 地图没有找到地点。海外地点可以改用「全球地点」。"
-                                             : "没有找到地点。可试当地语言、英文，或直接输入经纬度。"
+                    error = "没有找到地点。可试当地语言、英文，或直接输入经纬度。"
                 }
             } catch WorldwidePlaceSearch.SearchError.rateLimited {
                 if !Task.isCancelled { error = "全球搜索请求较多，请稍候再试，或直接输入经纬度。" }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = source == .apple ? "暂时无法搜索 Apple 地图。可切换到「全球地点」。"
-                                              : "暂时无法连接全球搜索。可稍后重试，或直接输入经纬度。"
+                self.error = "暂时无法连接地点搜索。可稍后重试，或直接输入经纬度。"
             }
             if !Task.isCancelled { searching = false }
         }
-    }
-
-    private func applePlaces(_ keyword: String, region: String = "") async throws -> [TravelPlace] {
-        try Task.checkCancellation()
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = region.isEmpty ? keyword : "\(keyword) \(PlaceRegionSelector.label(region))"
-        let response = try await MKLocalSearch(request: request).start()
-        return response.mapItems.filter {
-            region.isEmpty || $0.placemark.isoCountryCode?.uppercased() == region
-        }.map(TravelPlace.init(mapItem:))
     }
 
     private func confirm(_ place: TravelPlace) {
@@ -396,6 +438,10 @@ struct PlaceSearchSheet: View {
     }
 
     private func zoneIdentifier(at location: CLLocation) async -> String? {
+        if let offline = WorldTimeZoneIndex.bundled?.identifier(latitude: location.coordinate.latitude,
+                                                                 longitude: location.coordinate.longitude) {
+            return offline
+        }
         if let request = MKReverseGeocodingRequest(location: location),
            let items = try? await request.mapItems,
            let zone = items.compactMap(\.timeZone).first {
@@ -415,11 +461,16 @@ struct PlaceSearchSheet: View {
 
     private func show(_ place: TravelPlace) {
         cancelZoneLookup()
-        choice = place
+        var resolved = place
         if let coordinate = place.coordinate {
+            if resolved.zoneID == nil {
+                resolved.zoneID = WorldTimeZoneIndex.bundled?.identifier(latitude: coordinate.latitude,
+                                                                         longitude: coordinate.longitude)
+            }
             position = .region(MKCoordinateRegion(center: coordinate,
                                                   latitudinalMeters: 2_700, longitudinalMeters: 2_700))
         }
+        choice = resolved
     }
 }
 

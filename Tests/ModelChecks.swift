@@ -224,6 +224,52 @@ enum ModelChecks {
         let resumed = try JSONDecoder().decode(TripWizardDraft.self, from: JSONEncoder().encode(checklistDraft))
         precondition(resumed.flowStep == "checklist")
         precondition(resumed.finishedTrip().checklist.map(\.id) == [transfer.id])
+        let folder = URL(fileURLWithPath: "Vouser/GeoData", isDirectory: true)
+        let cities = try WorldCityCatalog(data: Data(contentsOf: folder.appendingPathComponent("WorldCities.json")))
+        for name in ["悉尼", "Sydney"] {
+            let matches = cities.find(name, country: "AU")
+            precondition(matches.hasExactMatch && matches.canonicalName == "Sydney")
+            precondition(matches.places.first?.zoneID == "Australia/Sydney")
+        }
+        precondition(cities.find("東京", country: "JP").places.first?.zoneID == "Asia/Tokyo")
+        precondition(cities.find("뉴욕", country: "US").places.first?.zoneID == "America/New_York")
+
+        let timezoneData = try Data(contentsOf: folder.appendingPathComponent("WorldTimeZones.bin"))
+        guard let zones = WorldTimeZoneIndex(data: timezoneData) else {
+            preconditionFailure("The bundled timezone index could not be read")
+        }
+        precondition(zones.identifier(latitude: -32.1629594, longitude: 147.0320469) == "Australia/Sydney")
+        precondition(zones.identifier(latitude: -31.9523, longitude: 115.8613) == "Australia/Perth")
+        precondition(zones.identifier(latitude: -12.4611, longitude: 130.8418) == "Australia/Darwin")
+        precondition(zones.identifier(latitude: 27.7172, longitude: 85.324) == "Asia/Kathmandu")
+        precondition(zones.identifier(latitude: 91, longitude: 0) == nil)
+
+        let beijing = TravelPlace(name: "北京", latitude: 39.9087, longitude: 116.3975, countryCode: "CN")
+        let shanghai = TravelPlace(name: "上海", latitude: 31.2304, longitude: 121.4737, countryCode: "CN")
+        let sydney = TravelPlace(name: "悉尼", latitude: -33.8679, longitude: 151.2073, countryCode: "AU")
+        precondition(GeographicMapProvider.route(from: beijing, to: shanghai) == .amap)
+        precondition(GeographicMapProvider.route(from: sydney, to: sydney) == .tomTom)
+        precondition(GeographicMapProvider.route(from: beijing, to: sydney) == .tomTom)
+        precondition(GeographicMapProvider.country("JP") == .tomTom)
+        precondition(GeographicMapProvider.place(TravelPlace(name: "浅草寺", source: .amapGlobal)) == .tomTom)
+        var mapSources = MapSourceOptions()
+        precondition(mapSources.mainlandApple && mapSources.commercialProviders(mainland: true).isEmpty)
+        precondition(mapSources.commercialProviders(mainland: false) == [.tomTom])
+        mapSources.mainlandAmap = true
+        mapSources.globalAmap = true
+        precondition(mapSources.commercialProviders(mainland: true) == [.amap])
+        precondition(mapSources.commercialProviders(mainland: false) == [.amapGlobal, .tomTom])
+        mapSources.globalTomTom = false
+        let savedSources = try JSONDecoder().decode(MapSourceOptions.self, from: JSONEncoder().encode(mapSources))
+        precondition(savedSources.commercialProviders(mainland: false) == [.amapGlobal])
+        let input = MainlandMapCoordinates.Point(latitude: 39.9087, longitude: 116.3975)
+        let gcj = MainlandMapCoordinates.toGCJ(input)
+        precondition(abs(gcj.longitude - input.longitude) > 0.001)
+        let restoredCoordinate = MainlandMapCoordinates.toWGS(gcj)
+        precondition(abs(restoredCoordinate.longitude - input.longitude) < 0.000001)
+        precondition(abs(restoredCoordinate.latitude - input.latitude) < 0.000001)
+        precondition(beijing.amapDirectionsURL(from: shanghai, mode: "transit")?.absoluteString.contains("mode=bus") == true)
+        precondition(sydney.googleDirectionsURL(mode: "transit")?.absoluteString.contains("travelmode=transit") == true)
         print("Vouser model checks passed")
     }
 }
