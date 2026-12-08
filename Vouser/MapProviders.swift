@@ -97,68 +97,30 @@ final class MapProviderSettings {
 }
 
 struct MapProviderSettingsPage: View {
-    private enum Route: Hashable {
-        case credentials(MapCredentialProvider, MapCapability)
-        case report(MapCredentialProvider, MapCapability)
-    }
-
     var showsCancel = false
     @Environment(\.dismiss) private var dismiss
     @State private var settings = MapProviderSettings.shared
-    @State private var availability = MapAvailabilityStore.shared
-    @State private var route: Route?
 
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: toggle(\.mainlandAppleMap)) {
-                    Label("Apple 地图", systemImage: "map.fill")
+                NavigationLink {
+                    MapRegionSettingsPage(region: .mainland)
+                } label: {
+                    regionRow(.mainland)
                 }
-                mapRow(.mainlandAmap, enabled: \.mainlandAmapMap)
-            } header: {
-                Text("中国大陆 · 底图")
+                NavigationLink {
+                    MapRegionSettingsPage(region: .global)
+                } label: {
+                    regionRow(.global)
+                }
             } footer: {
-                Text("底图决定中国大陆的地图画面由谁绘制。Apple 地图无需配置 Key，高德底图需要 iOS SDK Key。同时开启时高德优先；高德验证失败或未配置时自动回退 Apple 地图。")
+                Text("底图负责绘制地图画面，路线测算负责计算大致路程与时间。")
             }
-
-            Section {
-                routeRow(.mainlandAmap, enabled: \.mainlandAmapRoute)
-            } header: {
-                Text("中国大陆 · 路线测算")
-            } footer: {
-                Text("路线测算和地点搜索使用 Web 服务 Key，与底图开关无关。未启用高德或高德没有结果时，路线自动回退到 Apple 地图与 OSRM。")
-            }
-
-            Section {
-                mapRow(.tomTom, enabled: \.globalTomTomMap)
-                mapRow(.globalAmap, enabled: \.globalAmapMap)
-            } header: {
-                Text("全球 · 底图")
-            } footer: {
-                Text("底图决定中国大陆以外的地图画面由谁绘制。同时开启时 Amap 优先，其次 TomTom；都关闭时由 Apple 地图显示。")
-            }
-
-            Section {
-                routeRow(.tomTom, enabled: \.globalTomTomRoute)
-                routeRow(.globalAmap, enabled: \.globalAmapRoute)
-            } header: {
-                Text("全球 · 路线测算")
-            } footer: {
-                Text("地点搜索和路线测算按顺序尝试已开启的服务，Amap 优先于 TomTom。Amap 使用海外 Web 服务 Key，TomTom 使用 API Key。路线都失败时回退到 OSRM 与 Apple 地图。")
-            }
-
         }
         .scrollContentBackground(.hidden)
         .listSectionSpacing(18)
         .background { TravelBackground() }
-        .navigationDestination(item: $route) { route in
-            switch route {
-            case .credentials(let provider, let capability):
-                MapCredentialEditor(provider: provider, capability: capability)
-            case .report(let provider, let capability):
-                MapAvailabilityDetailPage(provider: provider, capability: capability)
-            }
-        }
         .navigationTitle("地图数据来源")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -166,62 +128,247 @@ struct MapProviderSettingsPage: View {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
+    }
+
+    private func regionRow(_ region: MapRegion) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(region.title).font(.body.weight(.semibold))
+            Text(regionSummary(region))
+                .font(.caption)
+                .foregroundStyle(Palette.muted)
+        }
+    }
+
+    private func regionSummary(_ region: MapRegion) -> String {
+        let map = MapSourceCatalog.enabledNames(region: region, capability: .baseMap, sources: settings.sources)
+        let route = MapSourceCatalog.enabledNames(region: region, capability: .route, sources: settings.sources)
+        let mapText = map.isEmpty ? "未设置" : map.joined(separator: "、")
+        let routeText = route.isEmpty ? "未设置" : route.joined(separator: "、")
+        return "底图：\(mapText) · 路线：\(routeText)"
+    }
+}
+
+enum MapRegion: String, CaseIterable, Hashable, Sendable {
+    case mainland, global
+
+    var title: String {
+        switch self {
+        case .mainland: "中国大陆"
+        case .global: "全球"
+        }
+    }
+}
+
+private struct MapRegionSettingsPage: View {
+    let region: MapRegion
+    @State private var settings = MapProviderSettings.shared
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink {
+                    MapCapabilitySettingsPage(region: region, capability: .baseMap)
+                } label: {
+                    capabilityRow(.baseMap)
+                }
+                NavigationLink {
+                    MapCapabilitySettingsPage(region: region, capability: .route)
+                } label: {
+                    capabilityRow(.route)
+                }
+            } footer: {
+                Text("底图负责地图画面，路线测算负责大致路程与时间。")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .listSectionSpacing(18)
+        .background { TravelBackground() }
+        .navigationTitle(region.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func capabilityRow(_ capability: MapCapability) -> some View {
+        let names = MapSourceCatalog.enabledNames(region: region, capability: capability, sources: settings.sources)
+        let summary = names.isEmpty ? "未设置" : names.joined(separator: "、")
+        return VStack(alignment: .leading, spacing: 4) {
+            Label(capability.title, systemImage: capability.icon)
+            Text(summary)
+                .font(.caption)
+                .foregroundStyle(Palette.muted)
+        }
+    }
+}
+
+private struct MapSourceOption: Identifiable {
+    let id: String
+    let title: String
+    let provider: MapCredentialProvider?
+    let enabled: WritableKeyPath<MapSourceOptions, Bool>
+}
+
+private enum MapSourceCatalog {
+    static func options(region: MapRegion, capability: MapCapability) -> [MapSourceOption] {
+        switch (region, capability) {
+        case (.mainland, .baseMap):
+            [MapSourceOption(id: "mainlandAppleMap", title: "Apple 地图", provider: nil, enabled: \.mainlandAppleMap),
+             MapSourceOption(id: "mainlandAmapMap", title: "高德地图", provider: .mainlandAmap, enabled: \.mainlandAmapMap)]
+        case (.mainland, .route):
+            [MapSourceOption(id: "mainlandAppleRoute", title: "Apple 地图", provider: nil, enabled: \.mainlandAppleRoute),
+             MapSourceOption(id: "mainlandAmapRoute", title: "高德地图", provider: .mainlandAmap, enabled: \.mainlandAmapRoute)]
+        case (.global, .baseMap):
+            [MapSourceOption(id: "globalTomTomMap", title: "TomTom", provider: .tomTom, enabled: \.globalTomTomMap),
+             MapSourceOption(id: "globalAmapMap", title: "Amap", provider: .globalAmap, enabled: \.globalAmapMap),
+             MapSourceOption(id: "globalAppleMap", title: "Apple 地图", provider: nil, enabled: \.globalAppleMap)]
+        case (.global, .route):
+            [MapSourceOption(id: "globalTomTomRoute", title: "TomTom", provider: .tomTom, enabled: \.globalTomTomRoute),
+             MapSourceOption(id: "globalAmapRoute", title: "Amap", provider: .globalAmap, enabled: \.globalAmapRoute),
+             MapSourceOption(id: "globalAppleRoute", title: "Apple 地图", provider: nil, enabled: \.globalAppleRoute)]
+        }
+    }
+
+    static func enabledNames(region: MapRegion, capability: MapCapability,
+                             sources: MapSourceOptions) -> [String] {
+        options(region: region, capability: capability)
+            .filter { sources[keyPath: $0.enabled] }
+            .map(\.title)
+    }
+}
+
+private struct MapCapabilitySettingsPage: View {
+    private enum Route: Hashable {
+        case credentials(MapCredentialProvider)
+        case report(MapCredentialProvider)
+    }
+
+    let region: MapRegion
+    let capability: MapCapability
+
+    @State private var settings = MapProviderSettings.shared
+    @State private var availability = MapAvailabilityStore.shared
+    @State private var route: Route?
+
+    private var options: [MapSourceOption] {
+        MapSourceCatalog.options(region: region, capability: capability)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(options) { option in
+                    optionRow(option)
+                }
+            } header: {
+                Label("\(region.title) · \(capability.title)", systemImage: capability.icon)
+            } footer: {
+                Text(capabilityCopy)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .listSectionSpacing(18)
+        .background { TravelBackground() }
+        .navigationDestination(item: $route) { route in
+            switch route {
+            case .credentials(let provider):
+                MapCredentialEditor(provider: provider, capability: capability)
+            case .report(let provider):
+                MapAvailabilityDetailPage(provider: provider, capability: capability)
+            }
+        }
+        .navigationTitle(capability.title)
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear { autoRunEnabledChecks() }
     }
 
-    private func toggle(_ option: WritableKeyPath<MapSourceOptions, Bool>) -> Binding<Bool> {
-        Binding(get: { settings.sources[keyPath: option] },
-                set: { settings.setSource(option, enabled: $0) })
+    private var capabilityCopy: String {
+        switch (region, capability) {
+        case (.mainland, .baseMap):
+            "底图方案决定了地图绘制样式。\n默认使用Apple Map作为地图绘制方，也可自定义配置开启高德地图作为绘制方。\n当开启高德地图作为绘制方时，会优先使用高德地图数据，届时Apple Map将作为回退备选方案。"
+        case (.mainland, .route):
+            "路线测算用于测算大致路程与时间\n默认使用Apple Map与OSRM测算，也可自定义配置开启高德地图测算\n当开启高德地图测算时，会优先使用高德地图数据，届时Apple Map与OSRM将作为回退备选方案。"
+        case (.global, .baseMap):
+            "底图方案决定了地图绘制样式。\n默认使用TomTom作为地图绘制方，也可自定义配置开启Amap作为绘制方。\n当开启Amap作为绘制方时，会优先使用Amap数据，届时TomTom将作为回退备选方案。\n若不使用Amap与TomTom，会由Apple Map作为最后解决路径"
+        case (.global, .route):
+            "路线测算用于测算大致路程与时间\n默认使用TomTom测算，也可自定义配置开启Amap测算\n当开启Amap测算时，会优先使用Amap数据，届时TomTom将作为回退备选方案。\n若不使用Amap与TomTom，会由Apple Map与OSRM作为最后解决路径"
+        }
     }
 
-    private func mapRow(_ provider: MapCredentialProvider, enabled: WritableKeyPath<MapSourceOptions, Bool>) -> some View {
-        capabilityRow(provider, capability: .baseMap, enabled: enabled)
-    }
-
-    private func routeRow(_ provider: MapCredentialProvider, enabled: WritableKeyPath<MapSourceOptions, Bool>) -> some View {
-        capabilityRow(provider, capability: .route, enabled: enabled)
-    }
-
-    private func capabilityRow(_ provider: MapCredentialProvider, capability: MapCapability,
-                               enabled: WritableKeyPath<MapSourceOptions, Bool>) -> some View {
+    private func optionRow(_ option: MapSourceOption) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle(isOn: toggle(enabled)) {
-                Label(provider.title, systemImage: provider.icon(for: capability))
+            Toggle(isOn: binding(option)) {
+                Label(option.title, systemImage: capability.icon)
             }
-            if settings.sources[keyPath: enabled] {
-                VStack(alignment: .leading, spacing: 10) {
-                    Button {
-                        route = .credentials(provider, capability)
-                    } label: {
-                        Label("自定义", systemImage: "slider.horizontal.3")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
+            .disabled(option.provider == nil && isOnlyEnabled(option))
+            if settings.sources[keyPath: option.enabled] {
+                if let provider = option.provider {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button {
+                            route = .credentials(provider)
+                        } label: {
+                            Label("自定义", systemImage: "slider.horizontal.3")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .padding(.top, 2)
+                        Text(capability == .baseMap ? provider.mapKeyStatus(with: settings.keys)
+                                                   : provider.routeKeyStatus(with: settings.keys))
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 2)
+                        availabilityStatus(provider)
+                            .padding(.top, 2)
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .capsule)
                     .padding(.top, 2)
-                    Text(capability == .baseMap ? provider.mapKeyStatus(with: settings.keys)
-                                               : provider.routeKeyStatus(with: settings.keys))
+                } else {
+                    Text(capability == .baseMap ? "Apple 地图无需配置 Key。" : "Apple 地图与 OSRM 无需配置 Key。")
                         .font(.caption)
                         .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 2)
-                    availabilityStatus(provider, capability: capability)
-                        .padding(.top, 2)
+                        .padding(.leading, 30)
                 }
-                .padding(.top, 2)
+                if option.provider == nil && isOnlyEnabled(option) {
+                    Label("兜底来源，至少保留一个开启", systemImage: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                        .padding(.leading, 30)
+                }
             }
         }
         .padding(.vertical, 8)
-        .onChange(of: settings.sources[keyPath: enabled]) { _, isOn in
-            if isOn { autoRun(provider, capability: capability) }
-        }
+    }
+
+    private func binding(_ option: MapSourceOption) -> Binding<Bool> {
+        Binding(
+            get: { settings.sources[keyPath: option.enabled] },
+            set: { isOn in
+                if !isOn && enabledCount(excluding: option) == 0 {
+                    if option.provider != nil, let apple = options.first(where: { $0.provider == nil }) {
+                        settings.setSource(apple.enabled, enabled: true)
+                        settings.setSource(option.enabled, enabled: false)
+                    }
+                    return
+                }
+                settings.setSource(option.enabled, enabled: isOn)
+                if isOn, let provider = option.provider {
+                    autoRun(provider)
+                }
+            }
+        )
+    }
+
+    private func enabledCount(excluding option: MapSourceOption) -> Int {
+        options.filter { $0.id != option.id && settings.sources[keyPath: $0.enabled] }.count
+    }
+
+    private func isOnlyEnabled(_ option: MapSourceOption) -> Bool {
+        settings.sources[keyPath: option.enabled] && enabledCount(excluding: option) == 0
     }
 
     @ViewBuilder
-    private func availabilityStatus(_ provider: MapCredentialProvider, capability: MapCapability) -> some View {
+    private func availabilityStatus(_ provider: MapCredentialProvider) -> some View {
         let key = provider.checkKey(capability)
         if availability.running.contains(key) {
             HStack(spacing: 8) {
@@ -232,7 +379,7 @@ struct MapProviderSettingsPage: View {
             }
         } else if let report = availability.reports[key] {
             Button {
-                route = .report(provider, capability)
+                route = .report(provider)
             } label: {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: report.success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
@@ -251,22 +398,21 @@ struct MapProviderSettingsPage: View {
         }
     }
 
-    private func autoRun(_ provider: MapCredentialProvider, capability: MapCapability) {
+    private func autoRun(_ provider: MapCredentialProvider) {
         guard !provider.key(for: capability, in: settings.keys).isEmpty else { return }
         guard availability.reports[provider.checkKey(capability)] == nil else { return }
-        startCheck(provider, capability: capability)
+        startCheck(provider)
     }
 
     private func autoRunEnabledChecks() {
-        if settings.sources.mainlandAmapMap { autoRun(.mainlandAmap, capability: .baseMap) }
-        if settings.sources.mainlandAmapRoute { autoRun(.mainlandAmap, capability: .route) }
-        if settings.sources.globalTomTomMap { autoRun(.tomTom, capability: .baseMap) }
-        if settings.sources.globalTomTomRoute { autoRun(.tomTom, capability: .route) }
-        if settings.sources.globalAmapMap { autoRun(.globalAmap, capability: .baseMap) }
-        if settings.sources.globalAmapRoute { autoRun(.globalAmap, capability: .route) }
+        for option in options {
+            if let provider = option.provider, settings.sources[keyPath: option.enabled] {
+                autoRun(provider)
+            }
+        }
     }
 
-    private func startCheck(_ provider: MapCredentialProvider, capability: MapCapability) {
+    private func startCheck(_ provider: MapCredentialProvider) {
         let key = provider.checkKey(capability)
         guard !availability.running.contains(key) else { return }
         availability.begin(provider, capability)
@@ -280,6 +426,7 @@ struct MapProviderSettingsPage: View {
     }
 }
 
+
 enum MapCapability: String, Codable, Hashable, Sendable {
     case baseMap, route
 
@@ -287,6 +434,13 @@ enum MapCapability: String, Codable, Hashable, Sendable {
         switch self {
         case .baseMap: "底图"
         case .route: "路线测算"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .baseMap: "map.fill"
+        case .route: "car.fill"
         }
     }
 }

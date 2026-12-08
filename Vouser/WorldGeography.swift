@@ -6,11 +6,14 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
     var mainlandAmapMap = false
     var globalTomTomMap = true
     var globalAmapMap = false
+    var globalAppleMap = false
 
     // 路线测算与地点搜索：决定在线服务请求发给谁。
+    var mainlandAppleRoute = true
     var mainlandAmapRoute = false
     var globalTomTomRoute = true
     var globalAmapRoute = false
+    var globalAppleRoute = false
 
     func routeProviders(mainland: Bool) -> [GeographicMapProvider] {
         if mainland { return mainlandAmapRoute ? [.amap] : [] }
@@ -21,8 +24,8 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case mainlandAppleMap, mainlandAmapMap, globalTomTomMap, globalAmapMap
-        case mainlandAmapRoute, globalTomTomRoute, globalAmapRoute
+        case mainlandAppleMap, mainlandAmapMap, globalTomTomMap, globalAmapMap, globalAppleMap
+        case mainlandAppleRoute, mainlandAmapRoute, globalTomTomRoute, globalAmapRoute, globalAppleRoute
         // 旧版本的合并开关，仅用于读取迁移。
         case mainlandApple, mainlandAmap, globalTomTom, globalAmap
     }
@@ -39,9 +42,12 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
         mainlandAmapMap = try values.decodeIfPresent(Bool.self, forKey: .mainlandAmapMap) ?? legacyMainlandAmap
         globalTomTomMap = try values.decodeIfPresent(Bool.self, forKey: .globalTomTomMap) ?? legacyGlobalTomTom
         globalAmapMap = try values.decodeIfPresent(Bool.self, forKey: .globalAmapMap) ?? legacyGlobalAmap
+        globalAppleMap = try values.decodeIfPresent(Bool.self, forKey: .globalAppleMap) ?? false
+        mainlandAppleRoute = try values.decodeIfPresent(Bool.self, forKey: .mainlandAppleRoute) ?? true
         mainlandAmapRoute = try values.decodeIfPresent(Bool.self, forKey: .mainlandAmapRoute) ?? legacyMainlandAmap
         globalTomTomRoute = try values.decodeIfPresent(Bool.self, forKey: .globalTomTomRoute) ?? legacyGlobalTomTom
         globalAmapRoute = try values.decodeIfPresent(Bool.self, forKey: .globalAmapRoute) ?? legacyGlobalAmap
+        globalAppleRoute = try values.decodeIfPresent(Bool.self, forKey: .globalAppleRoute) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -50,9 +56,12 @@ struct MapSourceOptions: Codable, Equatable, Sendable {
         try values.encode(mainlandAmapMap, forKey: .mainlandAmapMap)
         try values.encode(globalTomTomMap, forKey: .globalTomTomMap)
         try values.encode(globalAmapMap, forKey: .globalAmapMap)
+        try values.encode(globalAppleMap, forKey: .globalAppleMap)
+        try values.encode(mainlandAppleRoute, forKey: .mainlandAppleRoute)
         try values.encode(mainlandAmapRoute, forKey: .mainlandAmapRoute)
         try values.encode(globalTomTomRoute, forKey: .globalTomTomRoute)
         try values.encode(globalAmapRoute, forKey: .globalAmapRoute)
+        try values.encode(globalAppleRoute, forKey: .globalAppleRoute)
     }
 }
 
