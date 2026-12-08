@@ -150,6 +150,7 @@ struct Stop: Codable, Identifiable {
     var journey: JourneySegment?
     var durationMinutes: Int?
     var liveLeadMinutes: Int?
+    var completedAt: Date?
 
     init(day: TravelDay, zoneID: String) {
         self.day = day

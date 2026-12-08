@@ -61,6 +61,7 @@ struct Dashboard: View {
         let id: UUID
         let canMoveUp: Bool
         let canMoveDown: Bool
+        let manuallyCompleted: Bool
     }
 
     private struct StopMenuAnchors: PreferenceKey {
@@ -129,6 +130,7 @@ struct Dashboard: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 9)
+                .safeAreaPadding(.top, 4)
                 .padding(.bottom, 25)
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
@@ -150,7 +152,7 @@ struct Dashboard: View {
                 GeometryReader { viewport in
                     let row = viewport[anchor]
                     let width = min(248, max(1, viewport.size.width - 32))
-                    let height: CGFloat = 102
+                    let height: CGFloat = 152
                     let centerX = min(max(row.midX, width / 2 + 16), viewport.size.width - width / 2 - 16)
                     let above = row.minY - height / 2 - 7
                     let below = row.maxY + height / 2 + 7
@@ -158,17 +160,24 @@ struct Dashboard: View {
                                       viewport.size.height - height / 2 - 10)
                     ZStack(alignment: .topLeading) {
                         Color.clear.contentShape(Rectangle())
-                            .onTapGesture { self.stopMenu = nil }
+                            .onTapGesture {
+                                withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.22)) {
+                                    self.stopMenu = nil
+                                }
+                            }
                             .accessibilityHidden(true)
                         VStack(spacing: 0) {
                             moveButton("上移", icon: "arrow.up", by: -1, menu: stopMenu, enabled: stopMenu.canMoveUp)
                             moveButton("下移", icon: "arrow.down", by: 1, menu: stopMenu, enabled: stopMenu.canMoveDown)
+                            completionButton(stopMenu)
                         }
                         .padding(7)
                         .frame(width: width, height: height)
                         .glassEffect(.regular, in: .rect(cornerRadius: 24))
                         .position(x: centerX, y: centerY)
                         .accessibilityAction(.escape) { self.stopMenu = nil }
+                        .transition(.scale(scale: 0.92, anchor: .center).combined(with: .opacity))
+                        .zIndex(1)
                     }
                 }
             }
@@ -465,8 +474,11 @@ struct Dashboard: View {
             .opacity(completed ? 0.5 : 1)
             .anchorPreference(key: StopMenuAnchors.self, value: .bounds) { [stop.id: $0] }
             .simultaneousGesture(LongPressGesture().onEnded { _ in
-                guard count > 1 else { return }
-                stopMenu = StopMenu(id: stop.id, canMoveUp: index > 0, canMoveDown: index + 1 < count)
+                let menu = StopMenu(id: stop.id, canMoveUp: index > 0, canMoveDown: index + 1 < count,
+                                    manuallyCompleted: stop.completedAt != nil)
+                withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.34, bounce: 0.12)) {
+                    stopMenu = menu
+                }
             })
             .accessibilityActions {
                 if index > 0 { Button("上移") { move(stop.id, by: -1) } }
@@ -565,14 +577,20 @@ struct Dashboard: View {
     }
 
     private func connector(from current: Stop, to next: Stop, now: Date, unscheduled: [Stop]) -> some View {
+        let interval = gapInterval(from: current, to: next)
         InterStopConnectorView(
             current: current,
             next: next,
             gap: gapMinutes(from: current, to: next),
-            gapInterval: gapInterval(from: current, to: next),
+            gapInterval: interval,
             unscheduled: unscheduled,
             chooseGap: { interval, candidates in
                 activeSheet = .gapPicker(GapPickerTarget(candidates: candidates, interval: interval))
+            },
+            dropGap: { id in
+                if let interval {
+                    scheduleIntoGap(id, interval: interval)
+                }
             }
         )
     }
@@ -606,9 +624,10 @@ struct Dashboard: View {
 
     private func unscheduledRow(_ stop: Stop) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: "line.3.horizontal")
-                .font(.caption2)
-                .foregroundStyle(Palette.muted.opacity(0.55))
+            DragHandle()
+                .frame(width: 12, height: 24)
+                .contentShape(.rect)
+                .draggable(stop.id.uuidString)
                 .accessibilityHidden(true)
             Button {
                 openStop(stop.id)
@@ -688,7 +707,19 @@ struct Dashboard: View {
         }
     }
 
+    private func scheduleIntoGap(_ id: UUID, interval: DateInterval) {
+        guard var latest = store.trip(trip.id),
+              let existing = latest.stops.first(where: { $0.id == id }) else { return }
+        var stop = existing
+        stop.start = interval.start
+        latest.save(stop)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+            _ = store.save(latest)
+        }
+    }
+
     private func isCompleted(_ stop: Stop, now: Date) -> Bool {
+        if stop.completedAt != nil { return true }
         guard let start = stop.start else { return false }
         if let minutes = stop.durationMinutes {
             return start.addingTimeInterval(Double(minutes) * 60) < now
@@ -756,7 +787,9 @@ struct Dashboard: View {
 
     private func moveButton(_ title: String, icon: String, by step: Int, menu: StopMenu, enabled: Bool) -> some View {
         Button {
-            stopMenu = nil
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.22)) {
+                stopMenu = nil
+            }
             move(menu.id, by: step)
         } label: {
             HStack(spacing: 12) {
@@ -771,6 +804,38 @@ struct Dashboard: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.4)
+    }
+
+    private func completionButton(_ menu: StopMenu) -> some View {
+        Button {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.22)) {
+                stopMenu = nil
+            }
+            setCompleted(menu.id, completed: !menu.manuallyCompleted)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: menu.manuallyCompleted ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                    .foregroundStyle(menu.manuallyCompleted ? Palette.muted : Palette.success)
+                    .frame(width: 24)
+                Text(menu.manuallyCompleted ? "取消完成" : "已提前完成")
+                    .foregroundStyle(Palette.ink)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func setCompleted(_ id: UUID, completed: Bool) {
+        guard var latest = store.trip(trip.id),
+              let existing = latest.stops.first(where: { $0.id == id }) else { return }
+        var stop = existing
+        stop.completedAt = completed ? .now : nil
+        latest.save(stop)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+            _ = store.save(latest)
+        }
     }
 
     private func move(_ id: UUID, by step: Int) {
@@ -829,8 +894,10 @@ private struct InterStopConnectorView: View {
     let gapInterval: DateInterval?
     let unscheduled: [Stop]
     let chooseGap: (DateInterval, [Stop]) -> Void
+    let dropGap: (UUID) -> Void
 
     @State private var transit = InterStopTransitStore.shared
+    @State private var isDropTargeted = false
     @Environment(\.openURL) private var openURL
 
     private var source: TravelPlace { current.navigablePlace }
@@ -871,6 +938,23 @@ private struct InterStopConnectorView: View {
         .task(id: key) {
             guard !key.isEmpty else { return }
             await transit.load(from: source, to: destination)
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard gapInterval != nil,
+                  let raw = items.first,
+                  let id = UUID(uuidString: raw) else { return false }
+            dropGap(id)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted && gapInterval != nil
+        }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    .padding(2)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -1085,6 +1169,22 @@ private struct StopTicketsSheet: View {
             .sheet(item: $preview) { TicketPreview(ticket: $0) }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+private struct DragHandle: View {
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<2, id: \.self) { _ in
+                VStack(spacing: 2) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        Circle()
+                            .fill(Palette.muted.opacity(0.28))
+                            .frame(width: 2, height: 2)
+                    }
+                }
+            }
+        }
     }
 }
 
