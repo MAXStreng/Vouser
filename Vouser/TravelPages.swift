@@ -37,7 +37,7 @@ struct TripsPage: View {
     }
 
     private struct CardPose: Equatable {
-        let frame: CGRect
+        var frame: CGRect
         var scale: CGFloat = 1
         var shadowOpacity = 0.0
         var opacity = 1.0
