@@ -326,7 +326,7 @@ struct StopDetail: View {
     }
 }
 
-private struct TicketPreview: View {
+struct TicketPreview: View {
     @Environment(\.dismiss) private var dismiss
     let ticket: Ticket
     @State private var zoom: CGFloat = 1

@@ -22,13 +22,31 @@ struct Dashboard: View {
     @State private var minimumItineraryHeight: CGFloat = 0
     @State private var stopMenu: StopMenu?
     @State private var hideCompleted = false
-    @State private var quickSchedule: QuickScheduleTarget?
+    @State private var activeSheet: DashboardSheet?
 
     private struct QuickScheduleTarget: Identifiable {
         let id: UUID
         let day: TravelDay
         let zoneID: String
         let title: String
+    }
+
+    private struct TicketCollection: Identifiable {
+        let id = UUID()
+        let title: String
+        let tickets: [Ticket]
+    }
+
+    private enum DashboardSheet: Identifiable {
+        case quickSchedule(QuickScheduleTarget)
+        case tickets(TicketCollection)
+
+        var id: String {
+            switch self {
+            case .quickSchedule(let target): "schedule-\(target.id)"
+            case .tickets(let collection): "tickets-\(collection.id)"
+            }
+        }
     }
 
     private struct StopMenu {
@@ -147,9 +165,14 @@ struct Dashboard: View {
                 }
             }
         }
-        .sheet(item: $quickSchedule) { target in
-            QuickScheduleSheet(day: target.day, zoneID: target.zoneID, title: target.title) { date in
-                schedule(target.id, at: date)
+        .sheet(item: $activeSheet) { item in
+            switch item {
+            case .quickSchedule(let target):
+                QuickScheduleSheet(day: target.day, zoneID: target.zoneID, title: target.title) { date in
+                    schedule(target.id, at: date)
+                }
+            case .tickets(let collection):
+                StopTicketsSheet(title: collection.title, tickets: collection.tickets)
             }
         }
     }
@@ -400,6 +423,10 @@ struct Dashboard: View {
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(Palette.muted)
                 }
+                if !stop.tickets.isEmpty {
+                    ticketButton(stop)
+                        .padding(.top, 2)
+                }
             }
             .frame(width: 46, alignment: .trailing)
             .padding(.top, 4)
@@ -584,9 +611,12 @@ struct Dashboard: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            if !stop.tickets.isEmpty {
+                ticketButton(stop)
+            }
             Button {
-                quickSchedule = QuickScheduleTarget(id: stop.id, day: stop.day,
-                                                     zoneID: stop.zoneID, title: stop.title)
+                activeSheet = .quickSchedule(QuickScheduleTarget(id: stop.id, day: stop.day,
+                                                                 zoneID: stop.zoneID, title: stop.title))
             } label: {
                 Label("排期", systemImage: "calendar.badge.plus")
                     .font(.caption2.weight(.semibold))
@@ -600,6 +630,30 @@ struct Dashboard: View {
         .padding(12)
         .background(.white.opacity(0.68), in: .rect(cornerRadius: 14))
         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge) }
+    }
+
+    private func ticketButton(_ stop: Stop) -> some View {
+        Button {
+            activeSheet = .tickets(TicketCollection(title: stop.title, tickets: stop.tickets))
+        } label: {
+            Image(systemName: "ticket")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 24, height: 24)
+                .foregroundStyle(Palette.accent)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .overlay(alignment: .topTrailing) {
+                    if stop.tickets.count > 1 {
+                        Text("\(stop.tickets.count)")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(2)
+                            .background(Palette.accent, in: .circle)
+                            .offset(x: 4, y: -4)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("查看 \(stop.tickets.count) 张票据")
     }
 
     private func schedule(_ id: UUID, at date: Date) {
@@ -840,6 +894,67 @@ private struct InterStopConnectorView: View {
         let rest = minutes % 60
         if hours > 0 && rest > 0 { return "\(hours)h \(rest)m" }
         return hours > 0 ? "\(hours)h" : "\(minutes)m"
+    }
+}
+
+private struct StopTicketsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let tickets: [Ticket]
+    @State private var preview: Ticket?
+
+    private let columns = [GridItem(.adaptive(minimum: 140), spacing: 10)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(Palette.ink)
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(tickets) { ticket in
+                            Button {
+                                preview = ticket
+                            } label: {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    if let image = UIImage(data: ticket.image) {
+                                        Image(uiImage: image)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 112)
+                                            .clipped()
+                                            .clipShape(.rect(cornerRadius: 11))
+                                    } else {
+                                        ContentUnavailableView("无法读取", systemImage: "ticket")
+                                            .frame(height: 112)
+                                    }
+                                    Text(ticket.title)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Palette.ink)
+                                        .lineLimit(1)
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.white.opacity(0.72), in: .rect(cornerRadius: 14))
+                                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge) }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background { TravelBackground() }
+            .navigationTitle("票据与附件")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
+            .sheet(item: $preview) { TicketPreview(ticket: $0) }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
