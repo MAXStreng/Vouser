@@ -114,8 +114,6 @@ struct MapProviderSettingsPage: View {
                 } label: {
                     regionRow(.global)
                 }
-            } footer: {
-                Text("底图负责绘制地图画面，路线测算负责计算大致路程与时间。")
             }
         }
         .scrollContentBackground(.hidden)
@@ -176,8 +174,6 @@ private struct MapRegionSettingsPage: View {
                 } label: {
                     capabilityRow(.route)
                 }
-            } footer: {
-                Text("底图负责地图画面，路线测算负责大致路程与时间。")
             }
         }
         .scrollContentBackground(.hidden)
