@@ -188,7 +188,8 @@ struct TripCover: View {
                 cover.frame(width: proxy.size.width, height: proxy.size.height)
                     .clipped().accessibilityHidden(true)
                 if hasPhoto {
-                    LinearGradient(colors: [.clear, .clear, Color(red: 0.09, green: 0.10, blue: 0.22).opacity(0.84)],
+                    LinearGradient(colors: [Color.black.opacity(0.26), .clear,
+                                            .clear, Color(red: 0.09, green: 0.10, blue: 0.22).opacity(0.84)],
                                    startPoint: .top, endPoint: .bottom)
                 }
                 VStack(alignment: .leading, spacing: 6) {

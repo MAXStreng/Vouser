@@ -20,6 +20,15 @@ struct Dashboard: View {
     @State private var remainingScroll: CGFloat = .greatestFiniteMagnitude
     @State private var minimumItineraryHeight: CGFloat = 0
     @State private var stopMenu: StopMenu?
+    @State private var hideCompleted = false
+    @State private var quickSchedule: QuickScheduleTarget?
+
+    private struct QuickScheduleTarget: Identifiable {
+        let id: UUID
+        let day: TravelDay
+        let zoneID: String
+        let title: String
+    }
 
     private struct StopMenu {
         let id: UUID
@@ -135,6 +144,11 @@ struct Dashboard: View {
                         .accessibilityAction(.escape) { self.stopMenu = nil }
                     }
                 }
+            }
+        }
+        .sheet(item: $quickSchedule) { target in
+            QuickScheduleSheet(day: target.day, zoneID: target.zoneID, title: target.title) { date in
+                schedule(target.id, at: date)
             }
         }
     }
@@ -274,6 +288,7 @@ struct Dashboard: View {
             HStack(spacing: 8) {
                 ForEach(trip.days) { day in
                     let selected = day == current
+                    let count = trip.stops(on: day).count
                     Button {
                         guard day != current else { return }
                         dayDirection = day > current ? 1 : -1
@@ -288,9 +303,12 @@ struct Dashboard: View {
                             Text(day.display("M/d"))
                                 .font(.system(.subheadline, design: .rounded, weight: .bold))
                                 .monospacedDigit()
+                            Text(count == 0 ? "空" : "\(count)项")
+                                .font(.system(size: 9, weight: .medium))
+                                .opacity(selected ? 0.82 : 0.7)
                         }
                         .padding(.horizontal, 10)
-                        .frame(minWidth: 62, minHeight: 50)
+                        .frame(minWidth: 62, minHeight: 58)
                         .foregroundStyle(selected ? Palette.background : Palette.ink)
                         .background(selected ? Palette.accent : Palette.panel, in: .rect(cornerRadius: 13))
                         .overlay {
@@ -313,94 +331,403 @@ struct Dashboard: View {
         }
     }
 
+
     private func itinerary(for day: TravelDay, nextID: UUID?, now: Date) -> some View {
-        let timed = trip.stops(on: day, timed: true)
+        let allTimed = trip.stops(on: day, timed: true)
         let unscheduled = trip.stops(on: day, timed: false)
-        return VStack(alignment: .leading, spacing: 12) {
-            if timed.isEmpty && unscheduled.isEmpty {
+        let completed = allTimed.filter { isCompleted($0, now: now) }
+        let timed = hideCompleted ? allTimed.filter { !isCompleted($0, now: now) } : allTimed
+        return VStack(alignment: .leading, spacing: 14) {
+            if allTimed.isEmpty && unscheduled.isEmpty {
                 EmptyTravelState(icon: "calendar.badge.plus", title: "这一天还没有行程",
                                  message: "点按上方的加号，添加一个地点或预约。")
             } else {
-                if !timed.isEmpty { stopGroup(timed, nextID: nextID, now: now) }
-                if !unscheduled.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("待安排")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.muted)
-                            .accessibilityAddTraits(.isHeader)
-                        stopGroup(unscheduled, nextID: nil, now: now)
+                if !allTimed.isEmpty {
+                    if completed.count >= 2 {
+                        HStack {
+                            Spacer()
+                            Button {
+                                withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .snappy(duration: 0.32)) {
+                                    hideCompleted.toggle()
+                                }
+                            } label: {
+                                Label(hideCompleted ? "展开已结束 (\(completed.count))" : "收起已结束 (\(completed.count))",
+                                      systemImage: hideCompleted ? "chevron.down" : "chevron.up")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.glass)
+                        }
                     }
-                    .padding(.top, timed.isEmpty ? 0 : 5)
+                    if timed.isEmpty {
+                        Text("已结束行程已收起")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                            .padding(.vertical, 8)
+                    } else {
+                        timelineGroup(timed, nextID: nextID, now: now)
+                    }
+                }
+                if !unscheduled.isEmpty {
+                    unscheduledSection(unscheduled)
                 }
             }
         }
     }
 
-    private func stopGroup(_ stops: [Stop], nextID: UUID?, now: Date) -> some View {
+    private func timelineGroup(_ stops: [Stop], nextID: UUID?, now: Date) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(stops.enumerated()), id: \.element.id) { index, stop in
-                let hasPassed = stop.start.map { $0 < now } ?? false
-                Button {
-                    guard stopMenu == nil else { return }
-                    openStop(stop.id)
-                } label: {
-                    HStack(spacing: 10) {
-                        Text(stop.start == nil ? "–" : stop.timeLabel)
-                            .font(.system(.caption, design: .monospaced, weight: .semibold))
-                            .foregroundStyle(stop.id == nextID ? Palette.accent : Palette.muted)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .overlay {
-                                if hasPassed {
-                                    Capsule()
-                                        .fill(Palette.muted)
-                                        .frame(height: 1.5)
-                                        .padding(.horizontal, -1.5)
-                                        .allowsHitTesting(false)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .frame(minWidth: 41, alignment: .leading)
-                            .accessibilityLabel(stop.timeLabel)
-                            .accessibilityValue(hasPassed ? "开始时间已过" : "")
-                        KindIcon(kind: stop.kind, size: 34, icon: stop.displayIcon)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(stop.title).font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Palette.ink)
-                            if let arrival = stop.arrivalLabel {
-                                Text("到达 \(arrival) · \(stop.arrivalZoneID.zoneLabel)")
-                                    .font(.caption2).foregroundStyle(Palette.muted)
-                            } else if !stop.place.isEmpty {
-                                Text(stop.place).font(.caption2).foregroundStyle(Palette.muted)
-                            }
-                        }
-                        Spacer(minLength: 3)
-                        if !stop.reminders.isEmpty {
-                            Image(systemName: "bell").font(.caption2).foregroundStyle(Palette.muted)
-                                .accessibilityLabel("有提醒")
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold)).foregroundStyle(Palette.muted)
-                            .accessibilityHidden(true)
-                    }
-                    .frame(minHeight: 54)
-                    .padding(.horizontal, 11)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .anchorPreference(key: StopMenuAnchors.self, value: .bounds) { [stop.id: $0] }
-                .simultaneousGesture(LongPressGesture().onEnded { _ in
-                    guard stops.count > 1 else { return }
-                    stopMenu = StopMenu(id: stop.id, canMoveUp: index > 0, canMoveDown: index + 1 < stops.count)
-                })
-                .accessibilityActions {
-                    if index > 0 { Button("上移") { move(stop.id, by: -1) } }
-                    if index + 1 < stops.count { Button("下移") { move(stop.id, by: 1) } }
-                }
+                timelineRow(stop, index: index, count: stops.count, isNext: stop.id == nextID, now: now)
                 if index < stops.count - 1 {
-                    Divider().overlay(Palette.edge).padding(.leading, 53)
+                    connector(from: stop, to: stops[index + 1], now: now)
                 }
             }
         }
-        .travelPanel(radius: 18)
+    }
+
+    private func timelineRow(_ stop: Stop, index: Int, count: Int, isNext: Bool, now: Date) -> some View {
+        let completed = isCompleted(stop, now: now)
+        let showsReminder = !completed && !stop.reminders.isEmpty && (stop.start ?? .distantPast) > now
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(stop.timeLabel)
+                    .font(.system(.caption, design: .monospaced, weight: .semibold))
+                    .foregroundStyle(isNext ? Palette.accent : Palette.muted)
+                    .monospacedDigit()
+                if let duration = compactDuration(stop.durationMinutes) {
+                    Text(duration)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            .frame(width: 46, alignment: .trailing)
+            .padding(.top, 4)
+
+            VStack(spacing: 0) {
+                Circle()
+                    .fill(isNext ? Palette.accent : Palette.edge)
+                    .frame(width: 8, height: 8)
+                    .padding(.top, 8)
+                DashedTimelineLine()
+                    .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .frame(width: 1)
+                    .frame(maxHeight: .infinity)
+            }
+            .frame(width: 10)
+
+            Button {
+                guard stopMenu == nil else { return }
+                openStop(stop.id)
+            } label: {
+                scheduleCard(stop, isNext: isNext, completed: completed, showsReminder: showsReminder, now: now)
+            }
+            .buttonStyle(.plain)
+            .opacity(completed ? 0.5 : 1)
+            .anchorPreference(key: StopMenuAnchors.self, value: .bounds) { [stop.id: $0] }
+            .simultaneousGesture(LongPressGesture().onEnded { _ in
+                guard count > 1 else { return }
+                stopMenu = StopMenu(id: stop.id, canMoveUp: index > 0, canMoveDown: index + 1 < count)
+            })
+            .accessibilityActions {
+                if index > 0 { Button("上移") { move(stop.id, by: -1) } }
+                if index + 1 < count { Button("下移") { move(stop.id, by: 1) } }
+            }
+        }
+    }
+
+    private func scheduleCard(_ stop: Stop, isNext: Bool, completed: Bool, showsReminder: Bool, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) {
+                KindIcon(kind: stop.kind, size: 34, icon: stop.displayIcon)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(stop.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if showsReminder {
+                            Image(systemName: "bell.fill")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(Palette.violet)
+                                .accessibilityLabel("已开启提醒")
+                        }
+                    }
+                    if let arrival = stop.arrivalLabel {
+                        Text("到达 \(arrival) · \(stop.arrivalZoneID.zoneLabel)")
+                            .font(.caption2)
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if let start = stop.start, isNext {
+                    Text(countdownText(to: start, now: now))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Palette.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Palette.accent.opacity(0.12), in: .capsule)
+                        .fixedSize()
+                } else if completed {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Palette.muted)
+                        .accessibilityLabel("已完成")
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
+
+            if let line = placeLine(stop) {
+                HStack(spacing: 4) {
+                    Image(systemName: "mappin.and.ellipse")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(line)
+                        .lineLimit(1)
+                }
+                .font(.caption)
+                .foregroundStyle(Palette.muted)
+                .padding(.leading, 2)
+            }
+
+            if let memo = memoText(stop) {
+                HStack(spacing: 5) {
+                    Image(systemName: "note.text")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(memo)
+                        .lineLimit(1)
+                }
+                .font(.caption2)
+                .foregroundStyle(Palette.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.ice.opacity(0.45), in: .rect(cornerRadius: 8))
+            }
+        }
+        .padding(12)
+        .background(.white.opacity(0.74), in: .rect(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(isNext ? Palette.accent : Palette.edge, lineWidth: isNext ? 1.5 : 1)
+        }
+        .overlay(alignment: .leading) {
+            if isNext {
+                Capsule()
+                    .fill(Palette.accent)
+                    .frame(width: 3)
+                    .padding(.vertical, 11)
+                    .offset(x: -0.5)
+            }
+        }
+    }
+
+    private func connector(from current: Stop, to next: Stop, now: Date) -> some View {
+        let gap = gapMinutes(from: current, to: next)
+        let transit = transitLine(from: current, to: next)
+        return HStack(alignment: .top, spacing: 8) {
+            Color.clear.frame(width: 46, height: 1)
+            DashedTimelineLine()
+                .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .frame(width: 1)
+                .frame(maxHeight: .infinity)
+                .frame(width: 10)
+            VStack(alignment: .leading, spacing: 5) {
+                if let transit {
+                    HStack(spacing: 5) {
+                        Image(systemName: transit.icon)
+                        Text(transit.text)
+                        if let url = next.navigationURL {
+                            Button("地图", systemImage: "map") { openURL(url) }
+                                .font(.caption2.weight(.semibold))
+                                .buttonStyle(.glass)
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.white.opacity(0.5), in: .capsule)
+                    .overlay { Capsule().strokeBorder(Palette.edge) }
+                }
+                if let gap, gap > 120 {
+                    Label("中间空档约 \(gapText(gap)) · 可从待安排排入", systemImage: "hourglass")
+                        .font(.caption2)
+                        .foregroundStyle(Palette.amber)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Palette.peach.opacity(0.45), in: .capsule)
+                }
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func unscheduledSection(_ stops: [Stop]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("待安排")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(stops.count)")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.white.opacity(0.75), in: .capsule)
+                    .foregroundStyle(Palette.muted)
+                Spacer()
+                Text("可一键排期")
+                    .font(.caption2)
+                    .foregroundStyle(Palette.muted)
+            }
+            VStack(spacing: 8) {
+                ForEach(stops) { stop in
+                    unscheduledRow(stop)
+                }
+            }
+        }
+        .padding(.top, 5)
+    }
+
+    private func unscheduledRow(_ stop: Stop) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: "line.3.horizontal")
+                .font(.caption2)
+                .foregroundStyle(Palette.muted.opacity(0.55))
+                .accessibilityHidden(true)
+            Button {
+                openStop(stop.id)
+            } label: {
+                HStack(spacing: 9) {
+                    KindIcon(kind: stop.kind, size: 34, icon: unscheduledIcon(stop))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(stop.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if let memo = memoText(stop) {
+                            Text(memo)
+                                .font(.caption2)
+                                .foregroundStyle(Palette.muted)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            Button {
+                quickSchedule = QuickScheduleTarget(id: stop.id, day: stop.day,
+                                                     zoneID: stop.zoneID, title: stop.title)
+            } label: {
+                Label("排期", systemImage: "calendar.badge.plus")
+                    .font(.caption2.weight(.semibold))
+            }
+            .buttonStyle(.glass)
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Palette.muted)
+                .accessibilityHidden(true)
+        }
+        .padding(12)
+        .background(.white.opacity(0.68), in: .rect(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge) }
+    }
+
+    private func schedule(_ id: UUID, at date: Date) {
+        guard var latest = store.trip(trip.id),
+              let existing = latest.stops.first(where: { $0.id == id }) else { return }
+        var stop = existing
+        stop.start = date
+        latest.save(stop)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+            _ = store.save(latest)
+        }
+    }
+
+    private func isCompleted(_ stop: Stop, now: Date) -> Bool {
+        guard let start = stop.start else { return false }
+        if let minutes = stop.durationMinutes {
+            return start.addingTimeInterval(Double(minutes) * 60) < now
+        }
+        return start < now
+    }
+
+    private func compactDuration(_ minutes: Int?) -> String? {
+        guard let minutes, minutes > 0 else { return nil }
+        if minutes % 60 == 0 { return "\(minutes / 60)h" }
+        return String(format: "%.1fh", Double(minutes) / 60)
+    }
+
+    private func durationText(_ minutes: Int) -> String {
+        if minutes % 60 == 0 { return "约 \(minutes / 60)h" }
+        return String(format: "约 %.1fh", Double(minutes) / 60)
+    }
+
+    private func placeLine(_ stop: Stop) -> String? {
+        var parts: [String] = []
+        let place = stop.place.trimmed.isEmpty ? stop.address.trimmed : stop.place.trimmed
+        if !place.isEmpty { parts.append(place) }
+        if let minutes = stop.durationMinutes, minutes > 0 { parts.append(durationText(minutes)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func memoText(_ stop: Stop) -> String? {
+        var parts: [String] = []
+        if !stop.bookingCode.trimmed.isEmpty { parts.append("预约号 \(stop.bookingCode.trimmed)") }
+        if let first = stop.notes.split(whereSeparator: { $0.isNewline }).first {
+            let line = String(first).trimmed
+            if !line.isEmpty { parts.append(line) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func gapMinutes(from current: Stop, to next: Stop) -> Int? {
+        guard let start = current.start, let nextStart = next.start else { return nil }
+        let end = start.addingTimeInterval(Double(current.durationMinutes ?? 0) * 60)
+        let gap = Int(nextStart.timeIntervalSince(end) / 60)
+        return gap > 0 ? gap : nil
+    }
+
+    private func transitLine(from current: Stop, to next: Stop) -> (icon: String, text: String)? {
+        guard let distance = current.navigablePlace.approximateDistance(to: next.navigablePlace) else { return nil }
+        if distance < 2_500 {
+            let minutes = max(1, Int(distance / 80))
+            return ("figure.walk", "直线 \(distanceText(distance)) · 步行约 \(minutes) 分")
+        }
+        let minutes = max(1, Int(distance / 500))
+        return ("car.fill", "直线 \(distanceText(distance)) · 车程约 \(minutes) 分")
+    }
+
+    private func distanceText(_ meters: Double) -> String {
+        meters >= 1_000 ? String(format: "%.1f km", meters / 1_000) : "\(Int(meters)) m"
+    }
+
+    private func gapText(_ minutes: Int) -> String {
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours > 0 && rest > 0 { return "\(hours)h \(rest)m" }
+        return hours > 0 ? "\(hours)h" : "\(minutes)m"
+    }
+
+    private func countdownText(to date: Date, now: Date) -> String {
+        let minutes = Int(date.timeIntervalSince(now) / 60)
+        if minutes <= 0 { return "即将开始" }
+        if minutes < 60 { return "\(minutes)分钟后" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest > 0 ? "\(hours)小时\(rest)分后" : "\(hours)小时后"
+    }
+
+    private func unscheduledIcon(_ stop: Stop) -> String {
+        let title = stop.title.lowercased()
+        if title.contains("书店") || title.contains("書店") || title.contains("book") { return "book.closed.fill" }
+        if title.contains("购物") || title.contains("商场") || title.contains("shop") { return "bag.fill" }
+        return stop.displayIcon
     }
 
     private func moveButton(_ title: String, icon: String, by step: Int, menu: StopMenu, enabled: Bool) -> some View {
@@ -431,4 +758,57 @@ struct Dashboard: View {
 
 extension Stop {
     var navigationURL: URL? { navigablePlace.directionsURL() }
+}
+
+private struct DashedTimelineLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: 0))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.height))
+        return path
+    }
+}
+
+private struct QuickScheduleSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let day: TravelDay
+    let zoneID: String
+    let title: String
+    var save: (Date) -> Void
+    @State private var time: Date
+
+    init(day: TravelDay, zoneID: String, title: String, save: @escaping (Date) -> Void) {
+        self.day = day
+        self.zoneID = zoneID
+        self.title = title
+        self.save = save
+        _time = State(initialValue: day.date(in: zoneID.travelZone, hour: 15))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("开始时间", selection: $time, displayedComponents: .hourAndMinute)
+                        .environment(\.timeZone, zoneID.travelZone)
+                } header: {
+                    Text("\(day.display("M月d日")) · \(title)")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background { TravelBackground() }
+            .navigationTitle("快速排期")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("排入") {
+                        save(time)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
 }

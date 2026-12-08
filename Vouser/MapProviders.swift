@@ -13,7 +13,6 @@ struct MapServiceKeys: Equatable, Sendable {
 
 enum VouserBuiltInKeys {
     static let amapWeb = "<REDACTED_SERVER_PROXY>"
-    static let amapSDK = "b05c17a7e5a75dad301c3eac7774b96f"
     static let tomTom = "<REDACTED_SERVER_PROXY>"
 }
 
@@ -336,9 +335,9 @@ private struct MapCapabilitySettingsPage: View {
     private var amapSelected: Bool {
         switch region {
         case .mainland:
-            settings.sources.vouserMainlandMap || settings.sources.mainlandAmapMap
+            settings.sources.mainlandAmapMap
         case .global:
-            settings.sources.vouserGlobalMap || settings.sources.globalAmapMap
+            settings.sources.globalAmapMap
         }
     }
 
@@ -387,7 +386,7 @@ private struct MapCapabilitySettingsPage: View {
                         .foregroundStyle(Palette.muted)
                         .padding(.leading, 30)
                 case .vouser:
-                    Text(capability == .baseMap ? "使用 Vouser 内置高德底图，无需配置。" : "使用 Vouser 内置路线服务，无需配置。")
+                    Text(capability == .baseMap ? "使用 Apple 地图作为底图，无需配置。" : "使用 Vouser 内置路线服务，无需配置。")
                         .font(.caption)
                         .foregroundStyle(Palette.muted)
                         .padding(.leading, 30)
