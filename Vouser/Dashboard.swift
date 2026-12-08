@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Observation
 
 struct Dashboard: View {
     @Environment(TripStore.self) private var store
@@ -525,44 +526,7 @@ struct Dashboard: View {
     }
 
     private func connector(from current: Stop, to next: Stop, now: Date) -> some View {
-        let gap = gapMinutes(from: current, to: next)
-        let transit = transitLine(from: current, to: next)
-        return HStack(alignment: .top, spacing: 8) {
-            Color.clear.frame(width: 46, height: 1)
-            DashedTimelineLine()
-                .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                .frame(width: 1)
-                .frame(maxHeight: .infinity)
-                .frame(width: 10)
-            VStack(alignment: .leading, spacing: 5) {
-                if let transit {
-                    HStack(spacing: 5) {
-                        Image(systemName: transit.icon)
-                        Text(transit.text)
-                        if let url = next.navigationURL {
-                            Button("地图", systemImage: "map") { openURL(url) }
-                                .font(.caption2.weight(.semibold))
-                                .buttonStyle(.glass)
-                        }
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.white.opacity(0.5), in: .capsule)
-                    .overlay { Capsule().strokeBorder(Palette.edge) }
-                }
-                if let gap, gap > 120 {
-                    Label("中间空档约 \(gapText(gap)) · 可从待安排排入", systemImage: "hourglass")
-                        .font(.caption2)
-                        .foregroundStyle(Palette.amber)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Palette.peach.opacity(0.45), in: .capsule)
-                }
-            }
-            .padding(.vertical, 6)
-        }
+        InterStopConnectorView(current: current, next: next, gap: gapMinutes(from: current, to: next))
     }
 
     private func unscheduledSection(_ stops: [Stop]) -> some View {
@@ -693,27 +657,6 @@ struct Dashboard: View {
         return gap > 0 ? gap : nil
     }
 
-    private func transitLine(from current: Stop, to next: Stop) -> (icon: String, text: String)? {
-        guard let distance = current.navigablePlace.approximateDistance(to: next.navigablePlace) else { return nil }
-        if distance < 2_500 {
-            let minutes = max(1, Int(distance / 80))
-            return ("figure.walk", "直线 \(distanceText(distance)) · 步行约 \(minutes) 分")
-        }
-        let minutes = max(1, Int(distance / 500))
-        return ("car.fill", "直线 \(distanceText(distance)) · 车程约 \(minutes) 分")
-    }
-
-    private func distanceText(_ meters: Double) -> String {
-        meters >= 1_000 ? String(format: "%.1f km", meters / 1_000) : "\(Int(meters)) m"
-    }
-
-    private func gapText(_ minutes: Int) -> String {
-        let hours = minutes / 60
-        let rest = minutes % 60
-        if hours > 0 && rest > 0 { return "\(hours)h \(rest)m" }
-        return hours > 0 ? "\(hours)h" : "\(minutes)m"
-    }
-
     private func countdownText(to date: Date, now: Date) -> String {
         let minutes = Int(date.timeIntervalSince(now) / 60)
         if minutes <= 0 { return "即将开始" }
@@ -758,6 +701,146 @@ struct Dashboard: View {
 
 extension Stop {
     var navigationURL: URL? { navigablePlace.directionsURL() }
+}
+
+@MainActor
+@Observable
+final class InterStopTransitStore {
+    struct Estimate: Equatable {
+        let profile: String
+        let distance: Double
+        let duration: Double
+    }
+
+    static let shared = InterStopTransitStore()
+
+    private(set) var estimates: [String: Estimate] = [:]
+    private(set) var loading: Set<String> = []
+    private(set) var failed: Set<String> = []
+
+    private init() {}
+
+    static func key(from source: TravelPlace, to destination: TravelPlace, profile: String) -> String {
+        guard let a = source.coordinates, let b = destination.coordinates else { return "" }
+        return String(format: "%@:%.5f,%.5f>%.5f,%.5f", profile, a.latitude, a.longitude, b.latitude, b.longitude)
+    }
+
+    func load(from source: TravelPlace, to destination: TravelPlace) async {
+        guard let straight = source.approximateDistance(to: destination) else { return }
+        let profile = straight < 2_500 ? "foot" : "car"
+        let key = Self.key(from: source, to: destination, profile: profile)
+        guard !key.isEmpty, estimates[key] == nil, !loading.contains(key) else { return }
+        loading.insert(key)
+        failed.remove(key)
+        defer { loading.remove(key) }
+        if let route = try? await OpenStreetRoutes.shared.route(profile: profile, from: source, to: destination) {
+            estimates[key] = Estimate(profile: profile, distance: route.distance, duration: route.duration)
+        } else {
+            failed.insert(key)
+        }
+    }
+}
+
+private struct InterStopConnectorView: View {
+    let current: Stop
+    let next: Stop
+    let gap: Int?
+
+    @State private var transit = InterStopTransitStore.shared
+    @Environment(\.openURL) private var openURL
+
+    private var source: TravelPlace { current.navigablePlace }
+    private var destination: TravelPlace { next.navigablePlace }
+    private var profile: String {
+        (source.approximateDistance(to: destination) ?? 0) < 2_500 ? "foot" : "car"
+    }
+    private var key: String {
+        InterStopTransitStore.key(from: source, to: destination, profile: profile)
+    }
+    private var estimate: InterStopTransitStore.Estimate? { transit.estimates[key] }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Color.clear.frame(width: 46, height: 1)
+            DashedTimelineLine()
+                .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .frame(width: 1)
+                .frame(maxHeight: .infinity)
+                .frame(width: 10)
+            VStack(alignment: .leading, spacing: 5) {
+                transitPill
+                if let gap, gap > 120 {
+                    Label("中间空档约 \(gapText(gap)) · 可从待安排排入", systemImage: "hourglass")
+                        .font(.caption2)
+                        .foregroundStyle(Palette.amber)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Palette.peach.opacity(0.45), in: .capsule)
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .task(id: key) {
+            guard !key.isEmpty else { return }
+            await transit.load(from: source, to: destination)
+        }
+    }
+
+    @ViewBuilder
+    private var transitPill: some View {
+        if let estimate {
+            pill(icon: estimate.profile == "foot" ? "figure.walk" : "car.fill",
+                 text: "OSRM · \(estimate.profile == "foot" ? "步行" : "驾车") \(distanceText(estimate.distance)) · 约 \(minutesText(estimate.duration))",
+                 showsMap: true)
+        } else if transit.loading.contains(key) {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("正在用 OSRM 估算站间路线…")
+            }
+            .font(.caption2)
+            .foregroundStyle(Palette.muted)
+        } else if let straight = source.approximateDistance(to: destination) {
+            pill(icon: profile == "foot" ? "figure.walk" : "car.fill",
+                 text: transit.failed.contains(key)
+                    ? "OSRM 暂不可用 · 直线 \(distanceText(straight))"
+                    : "直线 \(distanceText(straight))",
+                 showsMap: true)
+        }
+    }
+
+    private func pill(icon: String, text: String, showsMap: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+            Text(text)
+            if showsMap, let url = next.navigationURL {
+                Button("地图", systemImage: "map") { openURL(url) }
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.glass)
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(Palette.muted)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.white.opacity(0.5), in: .capsule)
+        .overlay { Capsule().strokeBorder(Palette.edge) }
+    }
+
+    private func distanceText(_ meters: Double) -> String {
+        meters >= 1_000 ? String(format: "%.1f km", meters / 1_000) : "\(Int(meters.rounded())) m"
+    }
+
+    private func minutesText(_ seconds: Double) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        return "\(minutes) 分钟"
+    }
+
+    private func gapText(_ minutes: Int) -> String {
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours > 0 && rest > 0 { return "\(hours)h \(rest)m" }
+        return hours > 0 ? "\(hours)h" : "\(minutes)m"
+    }
 }
 
 private struct DashedTimelineLine: Shape {

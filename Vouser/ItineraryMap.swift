@@ -42,7 +42,7 @@ private struct RouteOrigin: Identifiable {
     let place: TravelPlace
 }
 
-private actor OpenStreetRoutes {
+actor OpenStreetRoutes {
     static let shared = OpenStreetRoutes()
 
     private var nextRequest = Date.distantPast
