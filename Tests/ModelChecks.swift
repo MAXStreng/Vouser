@@ -253,15 +253,26 @@ enum ModelChecks {
         precondition(GeographicMapProvider.country("JP") == .tomTom)
         precondition(GeographicMapProvider.place(TravelPlace(name: "浅草寺", source: .amapGlobal)) == .tomTom)
         var mapSources = MapSourceOptions()
-        precondition(mapSources.mainlandApple && mapSources.commercialProviders(mainland: true).isEmpty)
-        precondition(mapSources.commercialProviders(mainland: false) == [.tomTom])
-        mapSources.mainlandAmap = true
-        mapSources.globalAmap = true
-        precondition(mapSources.commercialProviders(mainland: true) == [.amap])
-        precondition(mapSources.commercialProviders(mainland: false) == [.amapGlobal, .tomTom])
-        mapSources.globalTomTom = false
+        precondition(mapSources.mainlandAppleMap)
+        precondition(mapSources.routeProviders(mainland: true).isEmpty)
+        precondition(mapSources.routeProviders(mainland: false) == [.tomTom])
+        mapSources.mainlandAmapMap = true
+        mapSources.globalAmapMap = true
+        precondition(mapSources.routeProviders(mainland: true).isEmpty)
+        precondition(mapSources.routeProviders(mainland: false) == [.tomTom])
+        mapSources.mainlandAmapRoute = true
+        mapSources.globalAmapRoute = true
+        precondition(mapSources.routeProviders(mainland: true) == [.amap])
+        precondition(mapSources.routeProviders(mainland: false) == [.amapGlobal, .tomTom])
+        mapSources.globalTomTomRoute = false
         let savedSources = try JSONDecoder().decode(MapSourceOptions.self, from: JSONEncoder().encode(mapSources))
-        precondition(savedSources.commercialProviders(mainland: false) == [.amapGlobal])
+        precondition(savedSources.globalAmapMap && savedSources.globalAmapRoute)
+        precondition(savedSources.routeProviders(mainland: false) == [.amapGlobal])
+        let legacySources = Data(#"{"mainlandApple":true,"mainlandAmap":true,"globalTomTom":false,"globalAmap":true}"#.utf8)
+        let migratedSources = try JSONDecoder().decode(MapSourceOptions.self, from: legacySources)
+        precondition(migratedSources.mainlandAmapMap && migratedSources.mainlandAmapRoute)
+        precondition(!migratedSources.globalTomTomMap && !migratedSources.globalTomTomRoute)
+        precondition(migratedSources.globalAmapMap && migratedSources.globalAmapRoute)
         let input = MainlandMapCoordinates.Point(latitude: 39.9087, longitude: 116.3975)
         let gcj = MainlandMapCoordinates.toGCJ(input)
         precondition(abs(gcj.longitude - input.longitude) > 0.001)

@@ -109,7 +109,7 @@ private actor WorldwidePlaceSearch {
     }()
 
     func find(_ keyword: String, region: String, context: String, keys: MapServiceKeys,
-              sources: MapSourceOptions) async throws -> [TravelPlace] {
+              sources: MapSourceOptions, failedRouteProviders: Set<String>) async throws -> [TravelPlace] {
         try Task.checkCancellation()
         let offline = WorldCityCatalog.bundled?.find(keyword, country: region)
         let exactCity = offline?.hasExactMatch == true ? offline?.places.first : nil
@@ -118,18 +118,22 @@ private actor WorldwidePlaceSearch {
         let canonicalName = offline?.canonicalName ?? keyword
 
         if resolvedRegion.isEmpty {
-            async let domestic = mainlandPlaces(keyword, context: context, keys: keys, sources: sources)
+            async let domestic = mainlandPlaces(keyword, context: context, keys: keys, sources: sources,
+                                                failedRouteProviders: failedRouteProviders)
             async let international = commercialPlaces(keyword, canonicalName: canonicalName, region: "",
-                                                      mainland: false, keys: keys, sources: sources)
+                                                      mainland: false, keys: keys, sources: sources,
+                                                      failedRouteProviders: failedRouteProviders)
             let (domesticHits, internationalHits) = await (domestic, international)
             let hits = internationalHits + domesticHits
             if !hits.isEmpty { return hits }
         } else if mainland {
-            let hits = await mainlandPlaces(keyword, context: context, keys: keys, sources: sources)
+            let hits = await mainlandPlaces(keyword, context: context, keys: keys, sources: sources,
+                                            failedRouteProviders: failedRouteProviders)
             if !hits.isEmpty { return hits }
         } else {
             let hits = await commercialPlaces(keyword, canonicalName: canonicalName, region: resolvedRegion,
-                                              mainland: false, keys: keys, sources: sources)
+                                              mainland: false, keys: keys, sources: sources,
+                                              failedRouteProviders: failedRouteProviders)
             if !hits.isEmpty { return hits }
         }
         try Task.checkCancellation()
@@ -154,16 +158,20 @@ private actor WorldwidePlaceSearch {
     }
 
     private func mainlandPlaces(_ keyword: String, context: String, keys: MapServiceKeys,
-                                sources: MapSourceOptions) async -> [TravelPlace] {
+                                sources: MapSourceOptions,
+                                failedRouteProviders: Set<String>) async -> [TravelPlace] {
         let hits = await commercialPlaces(keyword, canonicalName: keyword, region: "CN",
-                                          mainland: true, keys: keys, sources: sources)
-        guard hits.isEmpty, sources.mainlandApple else { return hits }
+                                          mainland: true, keys: keys, sources: sources,
+                                          failedRouteProviders: failedRouteProviders)
+        guard hits.isEmpty else { return hits }
         return await Self.applePlaces(keyword, region: "CN", context: context, allowMainland: true)
     }
 
     private func commercialPlaces(_ keyword: String, canonicalName: String, region: String, mainland: Bool,
-                                  keys: MapServiceKeys, sources: MapSourceOptions) async -> [TravelPlace] {
-        for provider in sources.commercialProviders(mainland: mainland) {
+                                  keys: MapServiceKeys, sources: MapSourceOptions,
+                                  failedRouteProviders: Set<String>) async -> [TravelPlace] {
+        for provider in sources.routeProviders(mainland: mainland) {
+            if failedRouteProviders.contains(provider.credentialProvider.rawValue) { continue }
             guard !Task.isCancelled else { break }
             let name = provider == .tomTom ? canonicalName : keyword
             if let hits = try? await CommercialMapServices.shared.search(name, region: region, provider: provider, keys: keys),
@@ -391,11 +399,15 @@ struct PlaceSearchSheet: View {
         let scope = region
         let keys = settings.keys
         let sources = settings.sources
+        let failedRouteProviders = Set(MapCredentialProvider.all
+            .filter { MapAvailabilityStore.shared.hasFailed($0, .route) }
+            .map(\.rawValue))
         searching = true
         searchTask = Task {
             do {
                 let results = try await WorldwidePlaceSearch.shared.find(keyword, region: scope, context: context,
-                                                                         keys: keys, sources: sources)
+                                                                         keys: keys, sources: sources,
+                                                                         failedRouteProviders: failedRouteProviders)
                 guard !Task.isCancelled else { return }
                 var seen: Set<TravelPlace> = []
                 candidates = results.filter { !$0.label.isEmpty && $0.coordinate != nil && seen.insert($0).inserted }

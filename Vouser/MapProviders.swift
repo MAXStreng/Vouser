@@ -100,27 +100,47 @@ struct MapProviderSettingsPage: View {
     var showsCancel = false
     @Environment(\.dismiss) private var dismiss
     @State private var settings = MapProviderSettings.shared
+    @State private var availability = MapAvailabilityStore.shared
 
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: toggle(\.mainlandApple)) {
-                    Label("Apple 地图", systemImage: "map")
+                Toggle(isOn: toggle(\.mainlandAppleMap)) {
+                    Label("Apple 地图", systemImage: "map.fill")
                 }
-                sourceRow(.mainlandAmap, enabled: \.mainlandAmap)
+                mapRow(.mainlandAmap, enabled: \.mainlandAmapMap)
             } header: {
-                Text("中国大陆")
+                Text("中国大陆 · 底图")
             } footer: {
-                Text("默认使用 Apple 地图。开启并配置高德后，优先使用高德已配置的服务。")
+                Text("底图决定中国大陆的地图画面由谁绘制。Apple 地图无需配置 Key，高德底图需要 iOS SDK Key。同时开启时高德优先；高德验证失败或未配置时自动回退 Apple 地图。")
             }
+
             Section {
-                sourceRow(.tomTom, enabled: \.globalTomTom)
-                sourceRow(.globalAmap, enabled: \.globalAmap)
+                routeRow(.mainlandAmap, enabled: \.mainlandAmapRoute)
             } header: {
-                Text("全球")
+                Text("中国大陆 · 路线测算")
             } footer: {
-                Text("适用于中国大陆以外的地点。默认使用 TomTom，开启并配置 Amap 后优先使用 Amap 已配置的服务。")
+                Text("路线测算和地点搜索使用 Web 服务 Key，与底图开关无关。未启用高德或高德没有结果时，路线自动回退到 Apple 地图与 OSRM。")
             }
+
+            Section {
+                mapRow(.tomTom, enabled: \.globalTomTomMap)
+                mapRow(.globalAmap, enabled: \.globalAmapMap)
+            } header: {
+                Text("全球 · 底图")
+            } footer: {
+                Text("底图决定中国大陆以外的地图画面由谁绘制。同时开启时 Amap 优先，其次 TomTom；都关闭时由 Apple 地图显示。")
+            }
+
+            Section {
+                routeRow(.tomTom, enabled: \.globalTomTomRoute)
+                routeRow(.globalAmap, enabled: \.globalAmapRoute)
+            } header: {
+                Text("全球 · 路线测算")
+            } footer: {
+                Text("地点搜索和路线测算按顺序尝试已开启的服务，Amap 优先于 TomTom。Amap 使用海外 Web 服务 Key，TomTom 使用 API Key。路线都失败时回退到 OSRM 与 Apple 地图。")
+            }
+
         }
         .scrollContentBackground(.hidden)
         .background { TravelBackground() }
@@ -131,6 +151,7 @@ struct MapProviderSettingsPage: View {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
+        .onAppear { autoRunEnabledChecks() }
     }
 
     private func toggle(_ option: WritableKeyPath<MapSourceOptions, Bool>) -> Binding<Bool> {
@@ -138,31 +159,121 @@ struct MapProviderSettingsPage: View {
                 set: { settings.setSource(option, enabled: $0) })
     }
 
-    private func sourceRow(_ provider: MapCredentialProvider, enabled: WritableKeyPath<MapSourceOptions, Bool>) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+    private func mapRow(_ provider: MapCredentialProvider, enabled: WritableKeyPath<MapSourceOptions, Bool>) -> some View {
+        capabilityRow(provider, capability: .baseMap, enabled: enabled)
+    }
+
+    private func routeRow(_ provider: MapCredentialProvider, enabled: WritableKeyPath<MapSourceOptions, Bool>) -> some View {
+        capabilityRow(provider, capability: .route, enabled: enabled)
+    }
+
+    private func capabilityRow(_ provider: MapCredentialProvider, capability: MapCapability,
+                               enabled: WritableKeyPath<MapSourceOptions, Bool>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: toggle(enabled)) {
-                Label(provider.title, systemImage: provider == .tomTom ? "globe" : "map")
+                Label(provider.title, systemImage: provider.icon(for: capability))
             }
-            HStack {
-                Text(provider.isConfigured(with: settings.keys) ? "已填写 Key" : "待配置")
-                    .font(.caption)
-                    .foregroundStyle(Palette.muted)
-                Spacer()
-                NavigationLink {
-                    MapCredentialEditor(provider: provider)
-                } label: {
-                    Text("自定义").font(.subheadline.weight(.semibold))
+            if settings.sources[keyPath: enabled] {
+                VStack(alignment: .leading, spacing: 7) {
+                    NavigationLink {
+                        MapCredentialEditor(provider: provider, capability: capability)
+                    } label: {
+                        Label("自定义", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    Text(capability == .baseMap ? provider.mapKeyStatus(with: settings.keys)
+                                               : provider.routeKeyStatus(with: settings.keys))
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                    availabilityStatus(provider, capability: capability)
                 }
-                .buttonStyle(.glass)
-                .accessibilityLabel("自定义\(provider.title)")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
+        .onChange(of: settings.sources[keyPath: enabled]) { _, isOn in
+            if isOn { autoRun(provider, capability: capability) }
+        }
+    }
+
+    @ViewBuilder
+    private func availabilityStatus(_ provider: MapCredentialProvider, capability: MapCapability) -> some View {
+        let key = provider.checkKey(capability)
+        if availability.running.contains(key) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini)
+                Text("正在验证可用性…")
+                    .font(.caption)
+                    .foregroundStyle(Palette.muted)
+            }
+        } else if let report = availability.reports[key] {
+            NavigationLink {
+                MapAvailabilityDetailPage(provider: provider, capability: capability)
+            } label: {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: report.success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    Text(report.success ? "可用性验证已通过" : "可用性验证未通过，点击查看具体信息！")
+                        .multilineTextAlignment(.leading)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(report.success ? Palette.success : Palette.danger)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 14))
+        }
+    }
+
+    private func autoRun(_ provider: MapCredentialProvider, capability: MapCapability) {
+        guard !provider.key(for: capability, in: settings.keys).isEmpty else { return }
+        guard availability.reports[provider.checkKey(capability)] == nil else { return }
+        startCheck(provider, capability: capability)
+    }
+
+    private func autoRunEnabledChecks() {
+        if settings.sources.mainlandAmapMap { autoRun(.mainlandAmap, capability: .baseMap) }
+        if settings.sources.mainlandAmapRoute { autoRun(.mainlandAmap, capability: .route) }
+        if settings.sources.globalTomTomMap { autoRun(.tomTom, capability: .baseMap) }
+        if settings.sources.globalTomTomRoute { autoRun(.tomTom, capability: .route) }
+        if settings.sources.globalAmapMap { autoRun(.globalAmap, capability: .baseMap) }
+        if settings.sources.globalAmapRoute { autoRun(.globalAmap, capability: .route) }
+    }
+
+    private func startCheck(_ provider: MapCredentialProvider, capability: MapCapability) {
+        let key = provider.checkKey(capability)
+        guard !availability.running.contains(key) else { return }
+        availability.begin(provider, capability)
+        let keys = settings.keys
+        let consent = settings.amapConsent
+        Task {
+            let report = await MapAvailabilityTester.shared.test(provider: provider, capability: capability,
+                                                                 keys: keys, consent: consent)
+            await MainActor.run { availability.finish(report) }
+        }
     }
 }
 
-private enum MapCredentialProvider {
+enum MapCapability: String, Codable, Hashable, Sendable {
+    case baseMap, route
+
+    var title: String {
+        switch self {
+        case .baseMap: "底图"
+        case .route: "路线测算"
+        }
+    }
+}
+
+enum MapCredentialProvider: String, Codable, Hashable, Sendable {
     case mainlandAmap, tomTom, globalAmap
+
+    static let all: [MapCredentialProvider] = [.mainlandAmap, .tomTom, .globalAmap]
 
     var title: String {
         switch self {
@@ -172,17 +283,63 @@ private enum MapCredentialProvider {
         }
     }
 
-    func isConfigured(with keys: MapServiceKeys) -> Bool {
+    func icon(for capability: MapCapability) -> String {
+        switch capability {
+        case .baseMap: "map.fill"
+        case .route: "car.fill"
+        }
+    }
+
+    func mapKeyStatus(with keys: MapServiceKeys) -> String {
         switch self {
-        case .mainlandAmap: !keys.amapWeb.isEmpty || !keys.amapSDK.isEmpty
-        case .tomTom: !keys.tomTom.isEmpty
-        case .globalAmap: !keys.globalAmapWeb.isEmpty || !keys.globalAmapSDK.isEmpty
+        case .mainlandAmap:
+            keys.amapSDK.isEmpty ? "底图 Key 待配置" : "底图 Key 已配置"
+        case .tomTom:
+            keys.tomTom.isEmpty ? "底图 Key 待配置" : "底图 Key 已配置"
+        case .globalAmap:
+            keys.globalAmapSDK.isEmpty ? "世界地图 SDK Key 待配置" : "世界地图 SDK Key 已配置"
+        }
+    }
+
+    func routeKeyStatus(with keys: MapServiceKeys) -> String {
+        switch self {
+        case .mainlandAmap:
+            keys.amapWeb.isEmpty ? "Web 服务 Key 待配置" : "Web 服务 Key 已配置"
+        case .tomTom:
+            keys.tomTom.isEmpty ? "API Key 待配置" : "API Key 已配置"
+        case .globalAmap:
+            keys.globalAmapWeb.isEmpty ? "海外 Web 服务 Key 待配置" : "海外 Web 服务 Key 已配置"
+        }
+    }
+
+    func key(for capability: MapCapability, in keys: MapServiceKeys) -> String {
+        switch (self, capability) {
+        case (.mainlandAmap, .baseMap): keys.amapSDK
+        case (.mainlandAmap, .route): keys.amapWeb
+        case (.globalAmap, .baseMap): keys.globalAmapSDK
+        case (.globalAmap, .route): keys.globalAmapWeb
+        case (.tomTom, _): keys.tomTom
+        }
+    }
+
+    func checkKey(_ capability: MapCapability) -> String {
+        "\(rawValue).\(capability.rawValue)"
+    }
+}
+
+extension GeographicMapProvider {
+    var credentialProvider: MapCredentialProvider {
+        switch self {
+        case .amap: .mainlandAmap
+        case .amapGlobal: .globalAmap
+        case .tomTom: .tomTom
         }
     }
 }
 
 private struct MapCredentialEditor: View {
     let provider: MapCredentialProvider
+    let capability: MapCapability
     @Environment(\.dismiss) private var dismiss
     @State private var settings = MapProviderSettings.shared
     @State private var keys = MapServiceKeys()
@@ -192,20 +349,24 @@ private struct MapCredentialEditor: View {
     var body: some View {
         Form {
             Section {
-                switch provider {
-                case .mainlandAmap:
-                    SecureField("Web 服务 Key", text: $keys.amapWeb)
-                    SecureField("iOS 地图 SDK Key", text: $keys.amapSDK)
-                case .tomTom:
-                    SecureField("TomTom API Key", text: $keys.tomTom)
-                case .globalAmap:
-                    SecureField("海外 Web 服务 Key", text: $keys.globalAmapWeb)
-                    SecureField("世界地图 iOS SDK Key", text: $keys.globalAmapSDK)
+                switch (provider, capability) {
+                case (.mainlandAmap, .baseMap):
+                    SecureField("iOS SDK Key · 底图", text: $keys.amapSDK)
+                case (.mainlandAmap, .route):
+                    SecureField("Web 服务 Key · 路线与搜索", text: $keys.amapWeb)
+                case (.globalAmap, .baseMap):
+                    SecureField("世界地图 SDK Key · 底图", text: $keys.globalAmapSDK)
+                case (.globalAmap, .route):
+                    SecureField("海外 Web 服务 Key · 路线与搜索", text: $keys.globalAmapWeb)
+                case (.tomTom, .baseMap), (.tomTom, .route):
+                    SecureField("API Key · \(capability.title)", text: $keys.tomTom)
                 }
+            } header: {
+                Label(capability.title, systemImage: provider.icon(for: capability))
             } footer: {
                 Text(credentialHelp)
             }
-            if provider != .tomTom {
+            if provider != .tomTom && capability == .baseMap {
                 Section {
                     if let privacy = URL(string: "https://lbs.amap.com/pages/privacy/") {
                         Link("高德开放平台隐私政策", destination: privacy)
@@ -219,11 +380,11 @@ private struct MapCredentialEditor: View {
         .background { TravelBackground() }
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .navigationTitle(provider.title)
+        .navigationTitle("\(provider.title) · \(capability.title)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("保存", action: save)
+                Button("保存并验证", action: save)
             }
         }
         .onAppear {
@@ -237,28 +398,455 @@ private struct MapCredentialEditor: View {
 
     private func save() {
         var updated = settings.keys
-        switch provider {
-        case .mainlandAmap:
-            updated.amapWeb = keys.amapWeb
-            updated.amapSDK = keys.amapSDK
-        case .tomTom:
-            updated.tomTom = keys.tomTom
-        case .globalAmap:
-            updated.globalAmapWeb = keys.globalAmapWeb
-            updated.globalAmapSDK = keys.globalAmapSDK
+        switch (provider, capability) {
+        case (.mainlandAmap, .baseMap): updated.amapSDK = keys.amapSDK
+        case (.mainlandAmap, .route): updated.amapWeb = keys.amapWeb
+        case (.globalAmap, .baseMap): updated.globalAmapSDK = keys.globalAmapSDK
+        case (.globalAmap, .route): updated.globalAmapWeb = keys.globalAmapWeb
+        case (.tomTom, .baseMap), (.tomTom, .route): updated.tomTom = keys.tomTom
         }
-        if settings.save(updated, amapConsent: provider == .tomTom ? settings.amapConsent : consent) { dismiss() }
-        else { savingFailed = true }
+        let consentValue = provider != .tomTom && capability == .baseMap ? consent : settings.amapConsent
+        guard settings.save(updated, amapConsent: consentValue) else {
+            savingFailed = true
+            return
+        }
+        MapAvailabilityStore.shared.begin(provider, capability)
+        let savedKeys = settings.keys
+        let savedConsent = settings.amapConsent
+        Task {
+            let report = await MapAvailabilityTester.shared.test(provider: provider, capability: capability,
+                                                                 keys: savedKeys, consent: savedConsent)
+            await MainActor.run { MapAvailabilityStore.shared.finish(report) }
+        }
+        dismiss()
     }
 
     private var credentialHelp: String {
-        switch provider {
-        case .mainlandAmap:
-            "Web 服务 Key 用于搜索和路线，iOS SDK Key 用于高德底图。Key 保存在本机钥匙串。"
-        case .tomTom:
-            "Key 需启用搜索、路线和地图瓦片服务。Key 保存在本机钥匙串。"
-        case .globalAmap:
-            "搜索和路线使用已开通海外权限的 Web Key，底图使用已开通世界地图权限的 iOS SDK Key。Key 保存在本机钥匙串。"
+        switch (provider, capability) {
+        case (.mainlandAmap, .baseMap):
+            "底图使用 iOS SDK Key，并需要同意高德隐私政策。Key 保存在本机钥匙串。"
+        case (.mainlandAmap, .route):
+            "路线与搜索使用 Web 服务 Key，和底图 Key 互相独立。Key 保存在本机钥匙串。"
+        case (.globalAmap, .baseMap):
+            "底图使用已开通世界地图权限的 iOS SDK Key，并需要同意高德隐私政策。Key 保存在本机钥匙串。"
+        case (.globalAmap, .route):
+            "路线与搜索使用已开通海外权限的 Web 服务 Key，和底图 Key 互相独立。Key 保存在本机钥匙串。"
+        case (.tomTom, .baseMap):
+            "同一个 API Key 同时用于底图瓦片、路线和搜索，需开启地图瓦片权限。Key 保存在本机钥匙串。"
+        case (.tomTom, .route):
+            "同一个 API Key 同时用于底图瓦片、路线和搜索，需开启路线权限。Key 保存在本机钥匙串。"
+        }
+    }
+}
+
+struct MapAvailabilityStep: Codable, Identifiable, Hashable, Sendable {
+    var id = UUID()
+    var title: String
+    var detail: String
+    var passed: Bool
+    var explanation: String?
+}
+
+struct MapAvailabilityReport: Codable, Identifiable, Hashable, Sendable {
+    var id = UUID()
+    var provider: MapCredentialProvider
+    var capability: MapCapability
+    var createdAt: Date
+    var success: Bool
+    var summary: String
+    var steps: [MapAvailabilityStep]
+
+    var key: String { provider.checkKey(capability) }
+}
+
+@MainActor
+@Observable
+final class MapAvailabilityStore {
+    static let shared = MapAvailabilityStore()
+    private static let defaultsKey = "mapAvailabilityReportsV1"
+
+    private(set) var reports: [String: MapAvailabilityReport] = [:]
+    private(set) var running: Set<String> = []
+
+    private init() { load() }
+
+    func report(_ provider: MapCredentialProvider, _ capability: MapCapability) -> MapAvailabilityReport? {
+        reports[provider.checkKey(capability)]
+    }
+
+    func hasFailed(_ provider: MapCredentialProvider, _ capability: MapCapability) -> Bool {
+        report(provider, capability)?.success == false
+    }
+
+    func begin(_ provider: MapCredentialProvider, _ capability: MapCapability) {
+        running.insert(provider.checkKey(capability))
+    }
+
+    func finish(_ report: MapAvailabilityReport) {
+        reports[report.key] = report
+        running.remove(report.key)
+        persist()
+    }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
+              let decoded = try? JSONDecoder().decode([MapAvailabilityReport].self, from: data) else { return }
+        reports = Dictionary(uniqueKeysWithValues: decoded.map { ($0.key, $0) })
+    }
+
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(Array(reports.values)) else { return }
+        UserDefaults.standard.set(data, forKey: Self.defaultsKey)
+    }
+}
+
+actor MapAvailabilityTester {
+    static let shared = MapAvailabilityTester()
+
+    private struct Response {
+        var status: Int?
+        var data: Data
+        var contentType: String
+        var error: String?
+    }
+
+    private let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 12
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration)
+    }()
+
+    func test(provider: MapCredentialProvider, capability: MapCapability,
+              keys: MapServiceKeys, consent: Bool) async -> MapAvailabilityReport {
+        switch (provider, capability) {
+        case (.mainlandAmap, .route):
+            return await amapRoute(provider: .mainlandAmap, worldwide: false, keys: keys)
+        case (.globalAmap, .route):
+            return await amapRoute(provider: .globalAmap, worldwide: true, keys: keys)
+        case (.tomTom, .route):
+            return await tomTomRoute(keys: keys)
+        case (.mainlandAmap, .baseMap):
+            return await amapBaseMap(provider: .mainlandAmap, worldwide: false, keys: keys, consent: consent)
+        case (.globalAmap, .baseMap):
+            return await amapBaseMap(provider: .globalAmap, worldwide: true, keys: keys, consent: consent)
+        case (.tomTom, .baseMap):
+            return await tomTomTile(keys: keys)
+        }
+    }
+
+    private func amapRoute(provider: MapCredentialProvider, worldwide: Bool,
+                           keys: MapServiceKeys) async -> MapAvailabilityReport {
+        let key = worldwide ? keys.globalAmapWeb : keys.amapWeb
+        var steps = [keyStep(title: "Web 服务 Key", key: key,
+                             missing: "未填写\(worldwide ? "海外" : "") Web 服务 Key")]
+        guard !key.isEmpty else {
+            return makeReport(provider, .route, steps: steps, summary: "路线 Key 未配置")
+        }
+        var address = URLComponents()
+        address.scheme = "https"
+        address.host = worldwide ? "sg-restapi.opnavi.com" : "restapi.amap.com"
+        address.path = "/v3/direction/driving"
+        address.queryItems = [
+            URLQueryItem(name: "key", value: key),
+            URLQueryItem(name: "origin", value: worldwide ? "139.767125,35.681236" : "116.397428,39.90923"),
+            URLQueryItem(name: "destination", value: worldwide ? "139.796655,35.713749" : "116.410880,39.881950")
+        ]
+        guard let url = address.url else {
+            return makeReport(provider, .route, steps: steps, summary: "验证地址构造失败")
+        }
+        let response = await fetch(url)
+        let reachable = response.error == nil && response.status == 200
+        steps.append(MapAvailabilityStep(
+            title: "网络请求",
+            detail: response.error.map { "连接失败：\($0)" } ?? "HTTP \(response.status ?? -1)",
+            passed: reachable,
+            explanation: reachable ? nil : "无法连接高德路线服务，请检查网络或稍后重试。"
+        ))
+        guard reachable else {
+            return makeReport(provider, .route, steps: steps, summary: "高德路线服务不可达")
+        }
+        let json = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any]
+        let status = json?["status"] as? String
+        let info = json?["info"] as? String
+        let code = json?["infocode"] as? String
+        let accepted = status == "1"
+        steps.append(MapAvailabilityStep(
+            title: "接口鉴权",
+            detail: info.map { "\($0)" } ?? "无业务状态",
+            passed: accepted,
+            explanation: accepted ? nil : amapExplanation(info, code)
+        ))
+        guard accepted else {
+            return makeReport(provider, .route, steps: steps, summary: "高德拒绝了路线请求")
+        }
+        let paths = (json?["route"] as? [String: Any])?["paths"] as? [[String: Any]]
+        let distance = paths?.first?["distance"] as? String
+        let duration = paths?.first?["duration"] as? String
+        let hasRoute = paths?.isEmpty == false
+        steps.append(MapAvailabilityStep(
+            title: "路线结果",
+            detail: hasRoute ? "距离 \(distance ?? "-") 米 · 用时 \(duration ?? "-") 秒" : "没有返回路线",
+            passed: hasRoute,
+            explanation: hasRoute ? nil : "服务可用，但该测试路线没有返回结果。"
+        ))
+        return makeReport(provider, .route, steps: steps,
+                          summary: hasRoute ? "高德路线接口可用" : "高德没有返回可用路线")
+    }
+
+    private func amapBaseMap(provider: MapCredentialProvider, worldwide: Bool,
+                             keys: MapServiceKeys, consent: Bool) async -> MapAvailabilityReport {
+        let key = worldwide ? keys.globalAmapSDK : keys.amapSDK
+        let sdkAvailable = await MainActor.run { VOUAmapMapView.hasSDK() }
+        var steps = [keyStep(title: worldwide ? "世界地图 SDK Key" : "iOS SDK Key", key: key,
+                             missing: "未填写底图 SDK Key")]
+        steps.append(MapAvailabilityStep(
+            title: "隐私授权",
+            detail: consent ? "已同意高德隐私政策" : "尚未同意",
+            passed: consent,
+            explanation: consent ? nil : "需要同意高德开放平台隐私政策后才能启用高德底图。"
+        ))
+        steps.append(MapAvailabilityStep(
+            title: "地图 SDK",
+            detail: sdkAvailable ? "已链接 MAMapKit" : "应用未包含高德地图 SDK",
+            passed: sdkAvailable,
+            explanation: sdkAvailable ? nil : "当前构建没有链接高德地图 SDK，无法绘制高德底图。"
+        ))
+        steps.append(MapAvailabilityStep(
+            title: "验证方式",
+            detail: "SDK Key 只能在设备端由地图 SDK 使用，这里检查 Key、隐私授权与 SDK 链接状态。",
+            passed: true,
+            explanation: nil
+        ))
+        return makeReport(provider, .baseMap, steps: steps,
+                          summary: steps.allSatisfy(\.passed) ? "高德底图必要条件已满足" : "高德底图配置不完整")
+    }
+
+    private func tomTomRoute(keys: MapServiceKeys) async -> MapAvailabilityReport {
+        var steps = [keyStep(title: "API Key", key: keys.tomTom, missing: "未填写 TomTom API Key")]
+        guard !keys.tomTom.isEmpty else {
+            return makeReport(.tomTom, .route, steps: steps, summary: "路线 Key 未配置")
+        }
+        var address = URLComponents()
+        address.scheme = "https"
+        address.host = "api.tomtom.com"
+        address.path = "/routing/1/calculateRoute/52.50931,13.42936:52.50274,13.43872/json"
+        address.queryItems = [URLQueryItem(name: "key", value: keys.tomTom),
+                              URLQueryItem(name: "travelMode", value: "car"),
+                              URLQueryItem(name: "traffic", value: "false")]
+        guard let url = address.url else {
+            return makeReport(.tomTom, .route, steps: steps, summary: "验证地址构造失败")
+        }
+        let response = await fetch(url)
+        let reachable = response.error == nil && response.status == 200
+        steps.append(MapAvailabilityStep(
+            title: "接口请求",
+            detail: response.error.map { "连接失败：\($0)" } ?? "HTTP \(response.status ?? -1)",
+            passed: reachable,
+            explanation: reachable ? nil : httpExplanation(response.status)
+        ))
+        guard reachable else {
+            return makeReport(.tomTom, .route, steps: steps, summary: "TomTom 路线服务不可用")
+        }
+        let json = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any]
+        let routes = json?["routes"] as? [[String: Any]]
+        let summary = routes?.first?["summary"] as? [String: Any]
+        let length = summary?["lengthInMeters"] as? Double
+        let duration = summary?["travelTimeInSeconds"] as? Double
+        let hasRoute = routes?.isEmpty == false
+        steps.append(MapAvailabilityStep(
+            title: "路线结果",
+            detail: hasRoute ? "距离 \(Int(length ?? 0)) 米 · 用时 \(Int(duration ?? 0)) 秒" : "没有返回路线",
+            passed: hasRoute,
+            explanation: hasRoute ? nil : "接口可用，但测试路线没有返回结果。"
+        ))
+        return makeReport(.tomTom, .route, steps: steps,
+                          summary: hasRoute ? "TomTom 路线接口可用" : "TomTom 没有返回可用路线")
+    }
+
+    private func tomTomTile(keys: MapServiceKeys) async -> MapAvailabilityReport {
+        var steps = [keyStep(title: "API Key", key: keys.tomTom, missing: "未填写 TomTom API Key")]
+        guard !keys.tomTom.isEmpty else {
+            return makeReport(.tomTom, .baseMap, steps: steps, summary: "底图 Key 未配置")
+        }
+        var address = URLComponents()
+        address.scheme = "https"
+        address.host = "api.tomtom.com"
+        address.path = "/map/1/tile/basic/main/0/0/0.png"
+        address.queryItems = [URLQueryItem(name: "key", value: keys.tomTom)]
+        guard let url = address.url else {
+            return makeReport(.tomTom, .baseMap, steps: steps, summary: "验证地址构造失败")
+        }
+        let response = await fetch(url)
+        let reachable = response.error == nil && response.status == 200
+        steps.append(MapAvailabilityStep(
+            title: "瓦片请求",
+            detail: response.error.map { "连接失败：\($0)" } ?? "HTTP \(response.status ?? -1)",
+            passed: reachable,
+            explanation: reachable ? nil : httpExplanation(response.status)
+        ))
+        let image = response.contentType.contains("image")
+        steps.append(MapAvailabilityStep(
+            title: "瓦片内容",
+            detail: image ? "返回图片（\(response.contentType)）" : "返回内容不是图片",
+            passed: image,
+            explanation: image ? nil : "底图接口没有返回图片，可能 Key 没有地图瓦片权限。"
+        ))
+        return makeReport(.tomTom, .baseMap, steps: steps,
+                          summary: reachable && image ? "TomTom 底图瓦片可用" : "TomTom 底图不可用")
+    }
+
+    private func fetch(_ url: URL) async -> Response {
+        do {
+            let (data, response) = try await session.data(from: url)
+            let http = response as? HTTPURLResponse
+            return Response(status: http?.statusCode, data: data,
+                            contentType: http?.value(forHTTPHeaderField: "Content-Type") ?? "",
+                            error: nil)
+        } catch {
+            return Response(status: nil, data: Data(), contentType: "", error: error.localizedDescription)
+        }
+    }
+
+    private func keyStep(title: String, key: String, missing: String) -> MapAvailabilityStep {
+        MapAvailabilityStep(title: title,
+                            detail: key.isEmpty ? "未填写" : "已填写（长度 \(key.count)）",
+                            passed: !key.isEmpty,
+                            explanation: key.isEmpty ? missing : nil)
+    }
+
+    private func makeReport(_ provider: MapCredentialProvider, _ capability: MapCapability,
+                            steps: [MapAvailabilityStep], summary: String) -> MapAvailabilityReport {
+        MapAvailabilityReport(provider: provider, capability: capability, createdAt: Date(),
+                              success: steps.allSatisfy(\.passed), summary: summary, steps: steps)
+    }
+
+    private func amapExplanation(_ info: String?, _ code: String?) -> String {
+        switch code ?? "" {
+        case "10001": return "Key 无效或已过期。"
+        case "10002": return "该 Key 没有启用路线规划服务。"
+        case "10009": return "Key 类型不是 Web 服务，平台不匹配。"
+        case "10012": return "该 Key 没有路线权限，海外路线需要单独开通。"
+        case "10029": return "海外接口调用额度已用完。"
+        case "10044": return "账号或 Key 的当日调用额度已用完。"
+        case "10003": return "访问已超出日访问量。"
+        case "10004": return "单位时间访问过于频繁。"
+        default: return info.map { "高德返回：\($0)" } ?? "高德拒绝了请求。"
+        }
+    }
+
+    private func httpExplanation(_ status: Int?) -> String {
+        switch status {
+        case .some(401), .some(403): return "Key 无效，或该 Key 没有开通此服务权限。"
+        case .some(404): return "验证地址不存在，服务可能已调整。"
+        case .some(429): return "调用额度已用完，请稍后重试或升级套餐。"
+        case .some(let status): return "服务返回 HTTP \(status)。"
+        case .none: return "未能连接服务，请检查网络。"
+        }
+    }
+}
+
+private struct MapAvailabilityDetailPage: View {
+    let provider: MapCredentialProvider
+    let capability: MapCapability
+
+    @State private var store = MapAvailabilityStore.shared
+    @State private var settings = MapProviderSettings.shared
+
+    private var key: String { provider.checkKey(capability) }
+    private var report: MapAvailabilityReport? { store.reports[key] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let report {
+                    resultHeader(report)
+                    ForEach(report.steps) { step in
+                        stepRow(step)
+                    }
+                    Text(report.success
+                         ? "恭喜，\(provider.title) 的\(capability.title)配置已通过轻量验证，请求、权限和返回数据都正常。"
+                         : "\(report.summary)。应用会自动回退到其他已启用且可用的服务；如果没有可用配置，则使用 Apple 地图与 OSRM 的默认回退。")
+                        .font(.subheadline)
+                        .foregroundStyle(report.success ? Palette.success : Palette.danger)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.white.opacity(0.72), in: .rect(cornerRadius: 16))
+                        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.edge) }
+                    Button(action: rerun) {
+                        Label(store.running.contains(key) ? "正在重新验证…" : "重新验证",
+                              systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(store.running.contains(key))
+                } else {
+                    ProgressView("正在验证…")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+        }
+        .background { TravelBackground() }
+        .navigationTitle("\(provider.title) · \(capability.title)验证")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func resultHeader(_ report: MapAvailabilityReport) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: report.success ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                .font(.title2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(report.success ? "可用性验证已通过" : "可用性验证未通过")
+                    .font(.headline)
+                Text(report.createdAt.formatted(date: .abbreviated, time: .standard))
+                    .font(.caption)
+                    .foregroundStyle(Palette.muted)
+            }
+            Spacer()
+        }
+        .foregroundStyle(report.success ? Palette.success : Palette.danger)
+        .padding(14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+    }
+
+    private func stepRow(_ step: MapAvailabilityStep) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: step.passed ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                .foregroundStyle(step.passed ? Palette.success : Palette.danger)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(step.title).font(.subheadline.weight(.semibold))
+                Text(step.detail)
+                    .font(.caption)
+                    .foregroundStyle(Palette.muted)
+                if let explanation = step.explanation {
+                    Text(explanation)
+                        .font(.caption)
+                        .foregroundStyle(Palette.danger)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.72), in: .rect(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge) }
+    }
+
+    private func rerun() {
+        guard !store.running.contains(key) else { return }
+        store.begin(provider, capability)
+        let keys = settings.keys
+        let consent = settings.amapConsent
+        Task {
+            let report = await MapAvailabilityTester.shared.test(provider: provider, capability: capability,
+                                                                 keys: keys, consent: consent)
+            await MainActor.run {
+                store.finish(report)
+            }
         }
     }
 }

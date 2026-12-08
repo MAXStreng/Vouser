@@ -507,8 +507,12 @@ struct ItineraryMap: View {
         let requestedMode = mode
         let keys = settings.keys
         let sources = settings.sources
+        let failedRoute = Set(MapCredentialProvider.all
+            .filter { MapAvailabilityStore.shared.hasFailed($0, .route) }
+            .map(\.rawValue))
         routeTask = Task {
-            let result = await findRoute(from: from, to: to, mode: requestedMode, keys: keys, sources: sources)
+            let result = await findRoute(from: from, to: to, mode: requestedMode, keys: keys,
+                                         sources: sources, failedRoute: failedRoute)
             guard !Task.isCancelled else { return }
             routing = false
 
@@ -524,10 +528,11 @@ struct ItineraryMap: View {
     }
 
     private func findRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode, keys: MapServiceKeys,
-                           sources: MapSourceOptions) async -> ItineraryRoute? {
+                           sources: MapSourceOptions, failedRoute: Set<String>) async -> ItineraryRoute? {
         let mainland = GeographicMapProvider.route(from: from, to: to) == .amap
         if mode != .transit {
-            for provider in sources.commercialProviders(mainland: mainland) {
+            for provider in sources.routeProviders(mainland: mainland) {
+                if failedRoute.contains(provider.credentialProvider.rawValue) { continue }
                 guard !Task.isCancelled else { return nil }
                 guard let commercial = try? await CommercialMapServices.shared.route(
                     from: from, to: to, walking: mode == .walking, provider: provider, keys: keys
@@ -539,15 +544,14 @@ struct ItineraryMap: View {
             }
         }
         guard !Task.isCancelled else { return nil }
-        let allowsApple = !mainland || sources.mainlandApple
         let usesAppleFirst = mode.openStreetProfile == nil || mainland
         if usesAppleFirst {
-            if allowsApple, let result = await appleRoute(from: from, to: to, mode: mode) { return result }
+            if let result = await appleRoute(from: from, to: to, mode: mode) { return result }
             guard !Task.isCancelled else { return nil }
             return await openStreetRoute(from: from, to: to, mode: mode)
         }
         if let result = await openStreetRoute(from: from, to: to, mode: mode) { return result }
-        guard allowsApple, !Task.isCancelled else { return nil }
+        guard !Task.isCancelled else { return nil }
         return await appleRoute(from: from, to: to, mode: mode)
     }
 

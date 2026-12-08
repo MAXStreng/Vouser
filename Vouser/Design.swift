@@ -9,6 +9,7 @@ enum Palette {
     static let muted = Color(red: 0.33, green: 0.36, blue: 0.47)
     static let accent = Color(red: 0.25, green: 0.27, blue: 0.73)
     static let success = Color(red: 0.12, green: 0.47, blue: 0.29)
+    static let danger = Color(red: 0.78, green: 0.20, blue: 0.22)
     static let successOnDark = Color(red: 0.48, green: 0.91, blue: 0.65)
     static let aqua = Color(red: 0.12, green: 0.40, blue: 0.68)
     static let amber = Color(red: 0.60, green: 0.31, blue: 0.10)
@@ -332,7 +333,6 @@ struct WizardArtwork: View {
                 .frame(width: 37, height: 37)
         }
         .frame(width: 66, height: 66)
-        .glassEffect(.regular.tint(tint.opacity(0.12)), in: .circle)
         .transaction { if reduceMotion { $0.animation = nil } }
         .accessibilityHidden(true)
     }

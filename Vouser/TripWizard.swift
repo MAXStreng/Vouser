@@ -131,7 +131,7 @@ struct TripWizard: View {
             VStack(spacing: 0) {
                 heading
                 ZStack {
-                    stepForm
+                    stepBody
                         .id(step)
                         .transition(.travelStep(direction: direction, reduceMotion: reduceMotion))
                 }
@@ -227,7 +227,7 @@ struct TripWizard: View {
             case .boardingOrigin: boardingOriginPage
             case .boardingDestination: boardingDestinationPage
             case .service: servicePage
-            case .dates: dates
+            case .dates: EmptyView()
             case .departure: departurePage
             case .arrival: arrivalPage
             case .reminder: reminderPage
@@ -240,6 +240,14 @@ struct TripWizard: View {
         .contentMargins(.top, 9, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder private var stepBody: some View {
+        if step == .dates {
+            WizardDateRangePage(start: draft.trip.start, end: draft.trip.end, onChange: applyDateRange)
+        } else {
+            stepForm
+        }
     }
 
     private var heading: some View {
@@ -337,16 +345,6 @@ struct TripWizard: View {
                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
             TextField("航站楼、站台或检票口（选填）", text: $draft.boarding)
         }
-    }
-
-    private var dates: some View {
-        Section("旅行日期") {
-            DatePicker("开始日", selection: tripDate(\.start), displayedComponents: .date)
-            DatePicker("结束日", selection: tripDate(\.end),
-                       in: draft.trip.start.date(in: .gmt)..., displayedComponents: .date)
-        }
-        .environment(\.calendar, TravelDay.calendar(.gmt))
-        .environment(\.timeZone, .gmt)
     }
 
     private var departurePage: some View {
@@ -577,17 +575,12 @@ struct TripWizard: View {
         draft.trip.end.adding(1).date(in: draft.originZone, hour: 0).addingTimeInterval(-1)
     }
 
-    private func tripDate(_ key: WritableKeyPath<Trip, TravelDay>) -> Binding<Date> {
-        Binding(
-            get: { draft.trip[keyPath: key].date(in: .gmt) },
-            set: { date in
-                draft.trip[keyPath: key] = TravelDay(date, in: .gmt)
-                if draft.trip.end < draft.trip.start { draft.trip.end = draft.trip.start }
-                if !(firstDeparture...lastDeparture).contains(draft.departure) {
-                    draft.departure = draft.trip.start.at(hour: 9, in: draft.originZone)
-                }
-            }
-        )
+    private func applyDateRange(_ newStart: TravelDay, _ newEnd: TravelDay) {
+        draft.trip.start = min(newStart, newEnd)
+        draft.trip.end = max(newStart, newEnd)
+        if !(firstDeparture...lastDeparture).contains(draft.departure) {
+            draft.departure = draft.trip.start.at(hour: 9, in: draft.originZone)
+        }
     }
 
     private var includesArrival: Binding<Bool> {
@@ -665,6 +658,219 @@ struct TripWizard: View {
             store.clearWizardDraft()
             saved(trip)
             dismiss()
+        }
+    }
+}
+
+private struct WizardDateRangePage: View {
+    let start: TravelDay
+    let end: TravelDay
+    var onChange: (TravelDay, TravelDay) -> Void
+
+    @State private var anchor: TravelDay?
+    @State private var windowStart: Date
+
+    private static let calendar = TravelDay.calendar(.gmt)
+    private static let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+
+    init(start: TravelDay, end: TravelDay, onChange: @escaping (TravelDay, TravelDay) -> Void) {
+        self.start = start
+        self.end = end
+        self.onChange = onChange
+        let calendar = TravelDay.calendar(.gmt)
+        let source = start.date(in: .gmt)
+        let firstOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: source)) ?? source
+        _windowStart = State(initialValue: calendar.date(byAdding: .month, value: -6, to: firstOfMonth) ?? firstOfMonth)
+    }
+
+    private var months: [Date] {
+        (0..<36).compactMap { Self.calendar.date(byAdding: .month, value: $0, to: windowStart) }
+    }
+
+    private var startMonth: Date? {
+        let source = start.date(in: .gmt)
+        return Self.calendar.date(from: Self.calendar.dateComponents([.year, .month], from: source))
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    rangeHeader
+                    LazyVStack(alignment: .leading, spacing: 24, pinnedViews: [.sectionHeaders]) {
+                        Section {
+                            ForEach(months, id: \.self) { month in
+                                monthView(month).id(month)
+                            }
+                        } header: {
+                            weekdayHeader
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity)
+                                .background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+            .scrollIndicators(.hidden)
+            .onAppear {
+                guard let startMonth else { return }
+                Task { @MainActor in
+                    await Task.yield()
+                    proxy.scrollTo(startMonth, anchor: .top)
+                }
+            }
+        }
+    }
+
+    private var rangeHeader: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("已选日期")
+                    .font(.caption)
+                    .foregroundStyle(Palette.muted)
+                Text(start.display("yyyy年M月d日"))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Palette.ink)
+                Text("→ " + end.display("yyyy年M月d日"))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Palette.ink)
+            }
+            Spacer(minLength: 8)
+            Text("\(dayCount) 天")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Palette.accent.opacity(0.12), in: .capsule)
+        }
+        .padding(14)
+        .background(.white.opacity(0.72), in: .rect(cornerRadius: 19))
+        .overlay {
+            RoundedRectangle(cornerRadius: 19).strokeBorder(Palette.edge)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var weekdayHeader: some View {
+        HStack(spacing: 0) {
+            ForEach(Self.weekdays, id: \.self) { weekday in
+                Text(weekday)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func monthView(_ month: Date) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(month.travelText("yyyy年M月", in: .gmt))
+                .font(.headline)
+                .foregroundStyle(Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 2) {
+                ForEach(Array(grid(for: month).enumerated()), id: \.offset) { _, row in
+                    weekRow(row)
+                }
+            }
+        }
+    }
+
+    private func grid(for month: Date) -> [[TravelDay?]] {
+        let calendar = Self.calendar
+        let components = calendar.dateComponents([.year, .month], from: month)
+        guard let first = calendar.date(from: DateComponents(year: components.year, month: components.month, day: 1, hour: 12)),
+              let range = calendar.range(of: .day, in: .month, for: first) else { return [] }
+        let weekday = calendar.component(.weekday, from: first)
+        let leading = (weekday + 5) % 7
+        var cells: [TravelDay?] = Array(repeating: nil, count: leading)
+        for day in 1...range.count {
+            if let date = calendar.date(from: DateComponents(year: components.year, month: components.month, day: day, hour: 12)) {
+                cells.append(TravelDay(date, in: .gmt))
+            } else {
+                cells.append(nil)
+            }
+        }
+        while !cells.isEmpty && cells.count % 7 != 0 { cells.append(nil) }
+        return stride(from: 0, to: cells.count, by: 7).map { Array(cells[$0..<min($0 + 7, cells.count)]) }
+    }
+
+    private func weekRow(_ row: [TravelDay?]) -> some View {
+        let today = TravelDay(Date(), in: .gmt)
+        let selected = row.indices.filter { index in
+            guard let day = row[index] else { return false }
+            return day >= start && day <= end
+        }
+        let firstSelected = selected.first
+        let lastSelected = selected.last
+        return GeometryReader { proxy in
+            let cellWidth = proxy.size.width / 7
+            ZStack(alignment: .leading) {
+                if let firstSelected, let lastSelected, firstSelected != lastSelected {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Palette.accent.opacity(0.16))
+                        .frame(width: CGFloat(lastSelected - firstSelected + 1) * cellWidth, height: 38)
+                        .offset(x: CGFloat(firstSelected) * cellWidth)
+                }
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { column in
+                        dayCell(row[column], width: cellWidth, today: today)
+                    }
+                }
+            }
+        }
+        .frame(height: 44)
+    }
+
+    @ViewBuilder
+    private func dayCell(_ day: TravelDay?, width: CGFloat, today: TravelDay) -> some View {
+        if let day {
+            let isEndpoint = day == start || day == end
+            let isToday = day == today
+            ZStack {
+                if isEndpoint {
+                    Circle().fill(Palette.accent).frame(width: 34, height: 34)
+                }
+                VStack(spacing: 2) {
+                    Text("\(day.day)")
+                        .font(.system(size: 16, weight: isEndpoint ? .semibold : .regular))
+                        .foregroundStyle(isEndpoint ? Color.white : Palette.ink)
+                    Circle()
+                        .fill(isEndpoint ? Color.white.opacity(0.9) : Palette.accent)
+                        .frame(width: 4, height: 4)
+                        .opacity(isToday ? 1 : 0)
+                }
+            }
+            .frame(width: width, height: 44)
+            .contentShape(Rectangle())
+            .onTapGesture { tap(day) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(day.display("M月d日"))
+            .accessibilityValue(isEndpoint ? "已选" : "")
+            .accessibilityAddTraits(.isButton)
+        } else {
+            Color.clear.frame(width: width, height: 44)
+        }
+    }
+
+    private var dayCount: Int {
+        let calendar = Self.calendar
+        let from = start.date(in: .gmt)
+        let to = end.date(in: .gmt)
+        return (calendar.dateComponents([.day], from: from, to: to).day ?? 0) + 1
+    }
+
+    private func tap(_ day: TravelDay) {
+        if let anchor {
+            onChange(min(anchor, day), max(anchor, day))
+            self.anchor = nil
+        } else {
+            onChange(day, day)
+            anchor = day
         }
     }
 }

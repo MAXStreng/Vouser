@@ -1,17 +1,47 @@
 import Foundation
 
 struct MapSourceOptions: Codable, Equatable, Sendable {
-    var mainlandApple = true
-    var mainlandAmap = false
-    var globalTomTom = true
-    var globalAmap = false
+    // 底图：决定地图画面由谁绘制。
+    var mainlandAppleMap = true
+    var mainlandAmapMap = false
+    var globalTomTomMap = true
+    var globalAmapMap = false
 
-    func commercialProviders(mainland: Bool) -> [GeographicMapProvider] {
-        if mainland { return mainlandAmap ? [.amap] : [] }
+    // 路线测算与地点搜索：决定在线服务请求发给谁。
+    var mainlandAmapRoute = false
+    var globalTomTomRoute = true
+    var globalAmapRoute = false
+
+    func routeProviders(mainland: Bool) -> [GeographicMapProvider] {
+        if mainland { return mainlandAmapRoute ? [.amap] : [] }
         var providers: [GeographicMapProvider] = []
-        if globalAmap { providers.append(.amapGlobal) }
-        if globalTomTom { providers.append(.tomTom) }
+        if globalAmapRoute { providers.append(.amapGlobal) }
+        if globalTomTomRoute { providers.append(.tomTom) }
         return providers
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case mainlandAppleMap, mainlandAmapMap, globalTomTomMap, globalAmapMap
+        case mainlandAmapRoute, globalTomTomRoute, globalAmapRoute
+        // 旧版本的合并开关，仅用于读取迁移。
+        case mainlandApple, mainlandAmap, globalTomTom, globalAmap
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let legacyMainlandAmap = try values.decodeIfPresent(Bool.self, forKey: .mainlandAmap) ?? false
+        let legacyGlobalTomTom = try values.decodeIfPresent(Bool.self, forKey: .globalTomTom) ?? true
+        let legacyGlobalAmap = try values.decodeIfPresent(Bool.self, forKey: .globalAmap) ?? false
+        mainlandAppleMap = try values.decodeIfPresent(Bool.self, forKey: .mainlandAppleMap)
+            ?? values.decodeIfPresent(Bool.self, forKey: .mainlandApple) ?? true
+        mainlandAmapMap = try values.decodeIfPresent(Bool.self, forKey: .mainlandAmapMap) ?? legacyMainlandAmap
+        globalTomTomMap = try values.decodeIfPresent(Bool.self, forKey: .globalTomTomMap) ?? legacyGlobalTomTom
+        globalAmapMap = try values.decodeIfPresent(Bool.self, forKey: .globalAmapMap) ?? legacyGlobalAmap
+        mainlandAmapRoute = try values.decodeIfPresent(Bool.self, forKey: .mainlandAmapRoute) ?? legacyMainlandAmap
+        globalTomTomRoute = try values.decodeIfPresent(Bool.self, forKey: .globalTomTomRoute) ?? legacyGlobalTomTom
+        globalAmapRoute = try values.decodeIfPresent(Bool.self, forKey: .globalAmapRoute) ?? legacyGlobalAmap
     }
 }
 

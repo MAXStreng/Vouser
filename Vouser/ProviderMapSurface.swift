@@ -24,15 +24,19 @@ enum MapDisplayBackend: Equatable {
     @MainActor static func configured(for place: TravelPlace?, settings: MapProviderSettings) -> Self? {
         guard let region = GeographicMapProvider.place(place) else { return nil }
         let canDisplayAmap = settings.amapConsent && VOUAmapMapView.hasSDK()
+        let checks = MapAvailabilityStore.shared
         if region == .amap {
-            if settings.sources.mainlandAmap && canDisplayAmap && !settings.keys.amapSDK.isEmpty {
+            if settings.sources.mainlandAmapMap && canDisplayAmap && !settings.keys.amapSDK.isEmpty
+                && !checks.hasFailed(.mainlandAmap, .baseMap) {
                 return .amap(settings.keys.amapSDK, worldwide: false)
             }
         } else {
-            if settings.sources.globalAmap && canDisplayAmap && !settings.keys.globalAmapSDK.isEmpty {
+            if settings.sources.globalAmapMap && canDisplayAmap && !settings.keys.globalAmapSDK.isEmpty
+                && !checks.hasFailed(.globalAmap, .baseMap) {
                 return .amap(settings.keys.globalAmapSDK, worldwide: true)
             }
-            if settings.sources.globalTomTom && !settings.keys.tomTom.isEmpty {
+            if settings.sources.globalTomTomMap && !settings.keys.tomTom.isEmpty
+                && !checks.hasFailed(.tomTom, .baseMap) {
                 return .tomTom(settings.keys.tomTom)
             }
         }
@@ -40,7 +44,14 @@ enum MapDisplayBackend: Equatable {
     }
 
     @MainActor static func allowsApple(for place: TravelPlace?, settings: MapProviderSettings) -> Bool {
-        GeographicMapProvider.place(place) != .amap || settings.sources.mainlandApple
+        guard GeographicMapProvider.place(place) == .amap else { return true }
+        if settings.sources.mainlandAppleMap { return true }
+        let amapUsable = settings.sources.mainlandAmapMap
+            && settings.amapConsent
+            && VOUAmapMapView.hasSDK()
+            && !settings.keys.amapSDK.isEmpty
+            && !MapAvailabilityStore.shared.hasFailed(.mainlandAmap, .baseMap)
+        return !amapUsable
     }
 }
 
