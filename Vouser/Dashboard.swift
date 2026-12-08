@@ -37,14 +37,22 @@ struct Dashboard: View {
         let tickets: [Ticket]
     }
 
+    private struct GapPickerTarget: Identifiable {
+        let id = UUID()
+        let candidates: [Stop]
+        let interval: DateInterval
+    }
+
     private enum DashboardSheet: Identifiable {
         case quickSchedule(QuickScheduleTarget)
         case tickets(TicketCollection)
+        case gapPicker(GapPickerTarget)
 
         var id: String {
             switch self {
             case .quickSchedule(let target): "schedule-\(target.id)"
             case .tickets(let collection): "tickets-\(collection.id)"
+            case .gapPicker(let target): "gap-\(target.id)"
             }
         }
     }
@@ -173,6 +181,10 @@ struct Dashboard: View {
                 }
             case .tickets(let collection):
                 StopTicketsSheet(title: collection.title, tickets: collection.tickets)
+            case .gapPicker(let target):
+                GapPickerSheet(candidates: target.candidates, interval: target.interval) { stop, date in
+                    schedule(stop.id, at: date)
+                }
             }
         }
     }
@@ -388,7 +400,7 @@ struct Dashboard: View {
                             .foregroundStyle(Palette.muted)
                             .padding(.vertical, 8)
                     } else {
-                        timelineGroup(timed, nextID: nextID, now: now)
+                        timelineGroup(timed, unscheduled: unscheduled, nextID: nextID, now: now)
                     }
                 }
                 if !unscheduled.isEmpty {
@@ -398,12 +410,12 @@ struct Dashboard: View {
         }
     }
 
-    private func timelineGroup(_ stops: [Stop], nextID: UUID?, now: Date) -> some View {
+    private func timelineGroup(_ stops: [Stop], unscheduled: [Stop], nextID: UUID?, now: Date) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(stops.enumerated()), id: \.element.id) { index, stop in
                 timelineRow(stop, index: index, count: stops.count, isNext: stop.id == nextID, now: now)
                 if index < stops.count - 1 {
-                    connector(from: stop, to: stops[index + 1], now: now)
+                    connector(from: stop, to: stops[index + 1], now: now, unscheduled: unscheduled)
                 }
             }
         }
@@ -552,8 +564,17 @@ struct Dashboard: View {
         }
     }
 
-    private func connector(from current: Stop, to next: Stop, now: Date) -> some View {
-        InterStopConnectorView(current: current, next: next, gap: gapMinutes(from: current, to: next))
+    private func connector(from current: Stop, to next: Stop, now: Date, unscheduled: [Stop]) -> some View {
+        InterStopConnectorView(
+            current: current,
+            next: next,
+            gap: gapMinutes(from: current, to: next),
+            gapInterval: gapInterval(from: current, to: next),
+            unscheduled: unscheduled,
+            chooseGap: { interval, candidates in
+                activeSheet = .gapPicker(GapPickerTarget(candidates: candidates, interval: interval))
+            }
+        )
     }
 
     private func unscheduledSection(_ stops: [Stop]) -> some View {
@@ -711,6 +732,12 @@ struct Dashboard: View {
         return gap > 0 ? gap : nil
     }
 
+    private func gapInterval(from current: Stop, to next: Stop) -> DateInterval? {
+        guard let start = current.start, let nextStart = next.start else { return nil }
+        let end = start.addingTimeInterval(Double(current.durationMinutes ?? 0) * 60)
+        return nextStart > end ? DateInterval(start: end, end: nextStart) : nil
+    }
+
     private func countdownText(to date: Date, now: Date) -> String {
         let minutes = Int(date.timeIntervalSince(now) / 60)
         if minutes <= 0 { return "即将开始" }
@@ -799,6 +826,9 @@ private struct InterStopConnectorView: View {
     let current: Stop
     let next: Stop
     let gap: Int?
+    let gapInterval: DateInterval?
+    let unscheduled: [Stop]
+    let chooseGap: (DateInterval, [Stop]) -> Void
 
     @State private var transit = InterStopTransitStore.shared
     @Environment(\.openURL) private var openURL
@@ -823,13 +853,17 @@ private struct InterStopConnectorView: View {
                 .frame(width: 10)
             VStack(alignment: .leading, spacing: 5) {
                 transitPill
-                if let gap, gap > 120 {
-                    Label("中间空档约 \(gapText(gap)) · 可从待安排排入", systemImage: "hourglass")
-                        .font(.caption2)
-                        .foregroundStyle(Palette.amber)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Palette.peach.opacity(0.45), in: .capsule)
+                if let gap, gap > 120, let gapInterval {
+                    if unscheduled.isEmpty {
+                        gapPill("空档期约 \(gapText(gap))")
+                    } else {
+                        Button {
+                            chooseGap(gapInterval, unscheduled)
+                        } label: {
+                            gapPill("空档期约 \(gapText(gap)) · 点击排入")
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
             .padding(.vertical, 6)
@@ -880,6 +914,15 @@ private struct InterStopConnectorView: View {
         .overlay { Capsule().strokeBorder(Palette.edge) }
     }
 
+    private func gapPill(_ text: String) -> some View {
+        Label(text, systemImage: "hourglass")
+            .font(.caption2)
+            .foregroundStyle(Palette.amber)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Palette.peach.opacity(0.45), in: .capsule)
+    }
+
     private func distanceText(_ meters: Double) -> String {
         meters >= 1_000 ? String(format: "%.1f km", meters / 1_000) : "\(Int(meters.rounded())) m"
     }
@@ -894,6 +937,93 @@ private struct InterStopConnectorView: View {
         let rest = minutes % 60
         if hours > 0 && rest > 0 { return "\(hours)h \(rest)m" }
         return hours > 0 ? "\(hours)h" : "\(minutes)m"
+    }
+}
+
+private struct GapPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let candidates: [Stop]
+    let interval: DateInterval
+    var save: (Stop, Date) -> Void
+
+    @State private var selected: Stop?
+    @State private var time: Date
+
+    init(candidates: [Stop], interval: DateInterval, save: @escaping (Stop, Date) -> Void) {
+        self.candidates = candidates
+        self.interval = interval
+        self.save = save
+        _time = State(initialValue: interval.start)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(candidates) { stop in
+                        Button {
+                            selected = stop
+                            let now = Date()
+                            time = min(max(now, interval.start), interval.end)
+                        } label: {
+                            HStack(spacing: 10) {
+                                KindIcon(kind: stop.kind, size: 34, icon: stop.displayIcon)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(stop.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Palette.ink)
+                                    if !stop.place.trimmed.isEmpty {
+                                        Text(stop.place)
+                                            .font(.caption2)
+                                            .foregroundStyle(Palette.muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                                if selected?.id == stop.id {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(Palette.accent)
+                                }
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    Text("选择待安排事项")
+                }
+
+                if let selected {
+                    Section {
+                        DatePicker("开始时间", selection: $time,
+                                   in: interval.start...interval.end,
+                                   displayedComponents: .hourAndMinute)
+                            .environment(\.timeZone, selected.zone)
+                        Text("只能选择空档期 \(interval.start.travelText("HH:mm", in: selected.zone))–\(interval.end.travelText("HH:mm", in: selected.zone))")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                    } header: {
+                        Text("排入「\(selected.title)」")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background { TravelBackground() }
+            .navigationTitle("填补空档")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("排入") {
+                        guard let selected else { return }
+                        save(selected, time)
+                        dismiss()
+                    }
+                    .disabled(selected == nil)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
