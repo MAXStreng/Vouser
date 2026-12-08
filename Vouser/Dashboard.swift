@@ -288,7 +288,7 @@ struct Dashboard: View {
             HStack(spacing: 8) {
                 ForEach(trip.days) { day in
                     let selected = day == current
-                    let count = trip.stops(on: day).count
+                    let count = trip.stops(on: day, timed: true).count + trip.stops(on: day, timed: false).count
                     Button {
                         guard day != current else { return }
                         dayDirection = day > current ? 1 : -1
