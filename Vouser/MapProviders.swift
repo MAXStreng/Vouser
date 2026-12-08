@@ -97,10 +97,16 @@ final class MapProviderSettings {
 }
 
 struct MapProviderSettingsPage: View {
+    private enum Route: Hashable {
+        case credentials(MapCredentialProvider, MapCapability)
+        case report(MapCredentialProvider, MapCapability)
+    }
+
     var showsCancel = false
     @Environment(\.dismiss) private var dismiss
     @State private var settings = MapProviderSettings.shared
     @State private var availability = MapAvailabilityStore.shared
+    @State private var route: Route?
 
     var body: some View {
         Form {
@@ -145,6 +151,14 @@ struct MapProviderSettingsPage: View {
         .scrollContentBackground(.hidden)
         .listSectionSpacing(18)
         .background { TravelBackground() }
+        .navigationDestination(item: $route) { route in
+            switch route {
+            case .credentials(let provider, let capability):
+                MapCredentialEditor(provider: provider, capability: capability)
+            case .report(let provider, let capability):
+                MapAvailabilityDetailPage(provider: provider, capability: capability)
+            }
+        }
         .navigationTitle("地图数据来源")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -176,13 +190,15 @@ struct MapProviderSettingsPage: View {
             }
             if settings.sources[keyPath: enabled] {
                 VStack(alignment: .leading, spacing: 10) {
-                    NavigationLink {
-                        MapCredentialEditor(provider: provider, capability: capability)
+                    Button {
+                        route = .credentials(provider, capability)
                     } label: {
                         Label("自定义", systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .capsule)
@@ -215,8 +231,8 @@ struct MapProviderSettingsPage: View {
                     .foregroundStyle(Palette.muted)
             }
         } else if let report = availability.reports[key] {
-            NavigationLink {
-                MapAvailabilityDetailPage(provider: provider, capability: capability)
+            Button {
+                route = .report(provider, capability)
             } label: {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: report.success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
