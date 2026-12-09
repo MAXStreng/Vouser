@@ -115,106 +115,180 @@ private actor WorldwidePlaceSearch {
     }()
 
     func find(_ keyword: String, region: String, context: String, keys: MapServiceKeys,
-              sources: MapSourceOptions, failedRouteProviders: Set<String>) async throws -> [TravelPlace] {
+              sources: MapSourceOptions, failedRouteProviders: Set<String>,
+              biasRegion: MKCoordinateRegion? = nil) async throws -> [TravelPlace] {
         try Task.checkCancellation()
-        let offline = WorldCityCatalog.bundled?.find(keyword, country: region)
+        let explicitRegion = region.trimmed.uppercased()
+        let offline = WorldCityCatalog.bundled?.find(keyword, country: explicitRegion)
         let exactCity = offline?.hasExactMatch == true ? offline?.places.first : nil
-        let resolvedRegion = region.isEmpty ? (exactCity?.countryCode ?? "") : region
+        let resolvedRegion = explicitRegion.isEmpty ? (exactCity?.countryCode?.uppercased() ?? "") : explicitRegion
         let mainland = GeographicMapProvider.country(resolvedRegion) == .amap
         let canonicalName = offline?.canonicalName ?? keyword
+        let countryBounds = resolvedRegion.isEmpty ? nil : WorldCityCatalog.bundled?.countryBounds(for: resolvedRegion)
+        let targetRegion = Self.effectiveMKRegion(biasRegion: biasRegion, bounds: countryBounds)
+        let near = targetRegion.map { ($0.center.latitude, $0.center.longitude) }
+
+        let allowsMainlandApple = sources.mainlandAppleRoute || sources.vouserMainlandRoute
+            || sources.routeSources(mainland: true).isEmpty
+        let allowsGlobalApple = sources.globalAppleRoute || sources.vouserGlobalRoute
+            || sources.routeSources(mainland: false).isEmpty
 
         if resolvedRegion.isEmpty {
             async let domestic = mainlandPlaces(keyword, context: context, keys: keys, sources: sources,
-                                                failedRouteProviders: failedRouteProviders)
+                                                failedRouteProviders: failedRouteProviders,
+                                                allowsApple: allowsMainlandApple, biasRegion: targetRegion, near: near)
             async let international = commercialPlaces(keyword, canonicalName: canonicalName, region: "",
                                                       mainland: false, keys: keys, sources: sources,
-                                                      failedRouteProviders: failedRouteProviders)
+                                                      failedRouteProviders: failedRouteProviders, near: near)
             let (domesticHits, internationalHits) = await (domestic, international)
             let hits = internationalHits + domesticHits
             if !hits.isEmpty { return hits }
         } else if mainland {
             let hits = await mainlandPlaces(keyword, context: context, keys: keys, sources: sources,
-                                            failedRouteProviders: failedRouteProviders)
+                                            failedRouteProviders: failedRouteProviders,
+                                            allowsApple: allowsMainlandApple, biasRegion: targetRegion, near: near)
             if !hits.isEmpty { return hits }
         } else {
             let hits = await commercialPlaces(keyword, canonicalName: canonicalName, region: resolvedRegion,
                                               mainland: false, keys: keys, sources: sources,
-                                              failedRouteProviders: failedRouteProviders)
+                                              failedRouteProviders: failedRouteProviders, near: near)
             if !hits.isEmpty { return hits }
         }
         try Task.checkCancellation()
         if let offline, offline.hasExactMatch { return offline.places }
 
+        if !mainland && allowsGlobalApple {
+            let appleHits = await Self.applePlaces(keyword, region: resolvedRegion, context: context,
+                                                   allowMainland: false, biasRegion: targetRegion)
+            if !appleHits.isEmpty { return appleHits }
+        }
+        try Task.checkCancellation()
+
         do {
-            let alias = WorldwideCityAliases.city(for: keyword, country: region)
-            let places = try await request(alias?.name ?? keyword, region: alias?.country ?? region)
+            let alias = WorldwideCityAliases.city(for: keyword, country: explicitRegion)
+            let places = try await request(alias?.name ?? keyword, region: alias?.country ?? resolvedRegion)
             if !places.isEmpty { return places }
         } catch {
             try Task.checkCancellation()
             if let offline, !offline.places.isEmpty { return offline.places }
             if !mainland {
-                let hits = await Self.applePlaces(keyword, region: resolvedRegion, context: context, allowMainland: false)
+                let hits = await Self.applePlaces(keyword, region: resolvedRegion, context: context,
+                                                  allowMainland: false, biasRegion: targetRegion)
                 if !hits.isEmpty { return hits }
             }
             throw error
         }
         if let offline, !offline.places.isEmpty { return offline.places }
         guard !mainland else { return [] }
-        return await Self.applePlaces(keyword, region: resolvedRegion, context: context, allowMainland: false)
+        return await Self.applePlaces(keyword, region: resolvedRegion, context: context,
+                                      allowMainland: false, biasRegion: targetRegion)
+    }
+
+    static func matchesRegion(_ place: TravelPlace, region: String) -> Bool {
+        let target = region.trimmed.uppercased()
+        guard !target.isEmpty else { return true }
+        if let code = place.countryCode?.trimmed.uppercased(), !code.isEmpty {
+            return code == target
+        }
+        if target == "CN" {
+            return GeographicMapProvider.place(place) == .amap
+        }
+        if GeographicMapProvider.place(place) == .amap {
+            return false
+        }
+        if let coord = place.coordinates,
+           let bounds = WorldCityCatalog.bundled?.countryBounds(for: target) {
+            return ((bounds.minLatitude - 2)...(bounds.maxLatitude + 2)).contains(coord.latitude)
+                && ((bounds.minLongitude - 2)...(bounds.maxLongitude + 2)).contains(coord.longitude)
+        }
+        return false
+    }
+
+    private static func effectiveMKRegion(biasRegion: MKCoordinateRegion?,
+                                          bounds: WorldCityCatalog.CountryBounds?) -> MKCoordinateRegion? {
+        guard let bounds else { return biasRegion }
+        if let biasRegion {
+            let latOK = ((bounds.minLatitude - 2)...(bounds.maxLatitude + 2)).contains(biasRegion.center.latitude)
+            let lonOK = ((bounds.minLongitude - 2)...(bounds.maxLongitude + 2)).contains(biasRegion.center.longitude)
+            if latOK && lonOK { return biasRegion }
+        }
+        return MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: bounds.centerLatitude, longitude: bounds.centerLongitude),
+            span: MKCoordinateSpan(latitudeDelta: bounds.latitudeDelta, longitudeDelta: bounds.longitudeDelta)
+        )
     }
 
     private func mainlandPlaces(_ keyword: String, context: String, keys: MapServiceKeys,
                                 sources: MapSourceOptions,
-                                failedRouteProviders: Set<String>) async -> [TravelPlace] {
+                                failedRouteProviders: Set<String>,
+                                allowsApple: Bool,
+                                biasRegion: MKCoordinateRegion?,
+                                near: (latitude: Double, longitude: Double)?) async -> [TravelPlace] {
         let hits = await commercialPlaces(keyword, canonicalName: keyword, region: "CN",
                                           mainland: true, keys: keys, sources: sources,
-                                          failedRouteProviders: failedRouteProviders)
+                                          failedRouteProviders: failedRouteProviders, near: near)
         guard hits.isEmpty else { return hits }
-        return await Self.applePlaces(keyword, region: "CN", context: context, allowMainland: true)
+        guard allowsApple else { return [] }
+        return await Self.applePlaces(keyword, region: "CN", context: context, allowMainland: true, biasRegion: biasRegion)
     }
 
     private func commercialPlaces(_ keyword: String, canonicalName: String, region: String, mainland: Bool,
                                   keys: MapServiceKeys, sources: MapSourceOptions,
-                                  failedRouteProviders: Set<String>) async -> [TravelPlace] {
+                                  failedRouteProviders: Set<String>,
+                                  near: (latitude: Double, longitude: Double)?) async -> [TravelPlace] {
+        let targetRegion = region.trimmed.uppercased()
         for source in sources.routeSources(mainland: mainland) {
             if !source.usesVouserKeys && failedRouteProviders.contains(source.provider.credentialProvider.rawValue) {
                 continue
             }
             guard !Task.isCancelled else { break }
             let name = source.provider == .tomTom ? canonicalName : keyword
-            if let hits = try? await CommercialMapServices.shared.search(name, region: region, provider: source.provider,
-                                                                         keys: keys.applying(source)),
-               !hits.isEmpty { return hits }
+            if let hits = try? await CommercialMapServices.shared.search(name, region: targetRegion, provider: source.provider,
+                                                                         keys: keys.applying(source), near: near) {
+                let scoped = hits.filter { Self.matchesRegion($0, region: targetRegion) }
+                if !scoped.isEmpty { return scoped }
+            }
         }
         return []
     }
 
     @MainActor private static func applePlaces(_ keyword: String, region: String, context: String,
-                                               allowMainland: Bool) async -> [TravelPlace] {
+                                               allowMainland: Bool,
+                                               biasRegion: MKCoordinateRegion?) async -> [TravelPlace] {
         guard !Task.isCancelled else { return [] }
-        let local = context.isEmpty || !region.isEmpty || keyword.localizedCaseInsensitiveContains(context)
+        let targetRegion = region.trimmed.uppercased()
+        let local = context.isEmpty || !targetRegion.isEmpty || keyword.localizedCaseInsensitiveContains(context)
             ? keyword : "\(keyword) \(context)"
         let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = region.isEmpty ? local : "\(local) \(PlaceRegionSelector.label(region))"
+        request.naturalLanguageQuery = targetRegion.isEmpty ? local : "\(local) \(PlaceRegionSelector.label(targetRegion))"
+        if let biasRegion {
+            request.region = biasRegion
+        }
         guard let response = try? await MKLocalSearch(request: request).start() else { return [] }
         return response.mapItems.map(TravelPlace.init(mapItem:)).filter { place in
             let mainland = GeographicMapProvider.place(place) == .amap
-            if allowMainland { return mainland }
+            if allowMainland { return mainland && matchesRegion(place, region: targetRegion) }
             guard !mainland else { return false }
-            return region.isEmpty || place.countryCode?.uppercased() == region
+            return matchesRegion(place, region: targetRegion)
         }
     }
 
     private func request(_ keyword: String, region: String) async throws -> [TravelPlace] {
+        let targetRegion = region.trimmed.uppercased()
         let configured = Bundle.main.object(forInfoDictionaryKey: "VouserPhotonSearchURL") as? String
         let endpoint = configured.flatMap { URLComponents(string: $0) }
             ?? URLComponents(string: "https://photon.komoot.io/api")
         guard var url = endpoint, url.scheme == "https", url.host != nil else { throw SearchError.unavailable }
-        url.queryItems = [
+        var items = [
             URLQueryItem(name: "q", value: keyword),
-            URLQueryItem(name: "limit", value: "8")
+            URLQueryItem(name: "limit", value: targetRegion.isEmpty ? "8" : "15")
         ]
-        if !region.isEmpty { url.queryItems?.append(URLQueryItem(name: "countrycode", value: region)) }
+        if !targetRegion.isEmpty, let bounds = WorldCityCatalog.bundled?.countryBounds(for: targetRegion) {
+            let bbox = String(format: "%.4f,%.4f,%.4f,%.4f", locale: Locale(identifier: "en_US_POSIX"),
+                              bounds.minLongitude, bounds.minLatitude, bounds.maxLongitude, bounds.maxLatitude)
+            items.append(URLQueryItem(name: "bbox", value: bbox))
+        }
+        url.queryItems = items
         guard let address = url.url else { throw SearchError.unavailable }
 
         let now = Date.now
@@ -236,7 +310,8 @@ private actor WorldwidePlaceSearch {
         guard let http = response as? HTTPURLResponse else { throw SearchError.unavailable }
         if http.statusCode == 429 { throw SearchError.rateLimited }
         guard (200..<300).contains(http.statusCode) else { throw SearchError.unavailable }
-        let places = try JSONDecoder().decode(PhotonPlaceResults.self, from: data).places
+        let decoded = try JSONDecoder().decode(PhotonPlaceResults.self, from: data).places
+        let places = Array(decoded.filter { Self.matchesRegion($0, region: targetRegion) }.prefix(8))
         if cache.count >= 32, let oldest = cache.min(by: { $0.value.date < $1.value.date })?.key {
             cache.removeValue(forKey: oldest)
         }
@@ -293,7 +368,7 @@ private struct PlaceCandidate: Identifiable, Hashable {
     static func make(from mapItem: MKMapItem) -> Self {
         let place = TravelPlace(mapItem: mapItem)
         let meta = categoryMetadata(for: mapItem.pointOfInterestCategory)
-        return make(from: place, categoryTitle: meta.title, icon: meta.icon)
+        return make(from: place, categoryTitle: meta.title ?? "Apple 地图", icon: meta.icon)
     }
 
     private static func sourceCategory(_ source: TravelPlace.Source?) -> String? {
@@ -352,6 +427,7 @@ private struct PlaceCandidate: Identifiable, Hashable {
 private final class PlaceSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
     private(set) var completions: [MKLocalSearchCompletion] = []
     @ObservationIgnored private let completer: MKLocalSearchCompleter
+    @ObservationIgnored private var activeCountryCode = ""
 
     override init() {
         let completer = MKLocalSearchCompleter()
@@ -361,12 +437,13 @@ private final class PlaceSearchCompleter: NSObject, MKLocalSearchCompleterDelega
         completer.delegate = self
     }
 
-    func update(query: String, region: MKCoordinateRegion?) {
+    func update(query: String, region: MKCoordinateRegion?, countryCode: String) {
         let trimmed = query.trimmed
         guard !trimmed.isEmpty, case .text = PlaceCoordinateInput.parse(trimmed) else {
             cancel()
             return
         }
+        activeCountryCode = countryCode.trimmed.uppercased()
         if let region {
             completer.region = region
         }
@@ -379,9 +456,10 @@ private final class PlaceSearchCompleter: NSObject, MKLocalSearchCompleterDelega
     }
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
-        let results = Array(completer.results.prefix(8))
+        let results = Array(completer.results.prefix(12))
         Task { @MainActor [weak self] in
-            self?.completions = results
+            guard let self else { return }
+            self.completions = self.prioritized(results)
         }
     }
 
@@ -389,6 +467,21 @@ private final class PlaceSearchCompleter: NSObject, MKLocalSearchCompleterDelega
         Task { @MainActor [weak self] in
             self?.completions = []
         }
+    }
+
+    private func prioritized(_ items: [MKLocalSearchCompletion]) -> [MKLocalSearchCompletion] {
+        guard !activeCountryCode.isEmpty else { return Array(items.prefix(8)) }
+        let zhName = PlaceRegionSelector.label(activeCountryCode)
+        let enName = Locale(identifier: "en").localizedString(forRegionCode: activeCountryCode) ?? ""
+        let matching = items.filter { item in
+            let text = "\(item.title) \(item.subtitle)"
+            return (!zhName.isEmpty && text.localizedCaseInsensitiveContains(zhName))
+                || (!enName.isEmpty && text.localizedCaseInsensitiveContains(enName))
+        }
+        let others = items.filter { item in
+            !matching.contains { $0 === item }
+        }
+        return Array((matching + others).prefix(8))
     }
 }
 
@@ -514,14 +607,20 @@ struct PlaceSearchSheet: View {
         let icon: String
         let tint: Color
         let query: String
+        let fallbackQuery: String
     }
 
     private static let quickCategories: [QuickCategory] = [
-        QuickCategory(id: "sight", title: "景点", icon: "camera.fill", tint: Palette.accent, query: "景点"),
-        QuickCategory(id: "dining", title: "餐厅", icon: "fork.knife", tint: Palette.amber, query: "餐厅"),
-        QuickCategory(id: "hotel", title: "酒店", icon: "bed.double.fill", tint: Palette.violet, query: "酒店"),
-        QuickCategory(id: "transit", title: "车站", icon: "tram.fill", tint: Palette.aqua, query: "火车站 地铁站"),
-        QuickCategory(id: "airport", title: "机场", icon: "airplane", tint: Palette.aqua, query: "机场")
+        QuickCategory(id: "sight", title: "景点", icon: "camera.fill", tint: Palette.accent,
+                      query: "景点", fallbackQuery: "tourist attraction"),
+        QuickCategory(id: "dining", title: "餐厅", icon: "fork.knife", tint: Palette.amber,
+                      query: "餐厅", fallbackQuery: "restaurant"),
+        QuickCategory(id: "hotel", title: "酒店", icon: "bed.double.fill", tint: Palette.violet,
+                      query: "酒店", fallbackQuery: "hotel"),
+        QuickCategory(id: "transit", title: "车站", icon: "tram.fill", tint: Palette.aqua,
+                      query: "火车站 地铁站", fallbackQuery: "train station"),
+        QuickCategory(id: "airport", title: "机场", icon: "airplane", tint: Palette.aqua,
+                      query: "机场", fallbackQuery: "airport")
     ]
 
     init(initialQuery: String, initialName: String = "", context: String = "",
@@ -546,18 +645,75 @@ struct PlaceSearchSheet: View {
         return WorldCityCatalog.bundled?.find(key, country: "").places.first
     }
 
+    private var selectedCountryBounds: WorldCityCatalog.CountryBounds? {
+        guard !region.isEmpty else { return nil }
+        return WorldCityCatalog.bundled?.countryBounds(for: region)
+    }
+
+    private var selectedCountryRegion: MKCoordinateRegion? {
+        guard let bounds = selectedCountryBounds else { return nil }
+        return MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: bounds.centerLatitude, longitude: bounds.centerLongitude),
+            span: MKCoordinateSpan(latitudeDelta: bounds.latitudeDelta, longitudeDelta: bounds.longitudeDelta)
+        )
+    }
+
+    private var regionFocusPlace: TravelPlace? {
+        guard !region.isEmpty else { return nil }
+        let bounds = selectedCountryBounds
+        return TravelPlace(
+            name: PlaceRegionSelector.label(region),
+            latitude: bounds?.centerLatitude,
+            longitude: bounds?.centerLongitude,
+            countryCode: region
+        )
+    }
+
     private var focusPlace: TravelPlace? {
-        choice?.place ?? candidates.first?.place ?? initialPlace ?? contextPlace
+        choice?.place ?? candidates.first?.place ?? regionFocusPlace ?? initialPlace ?? contextPlace
     }
 
     private var usingCustomBackend: Bool {
         MapDisplayBackend.configured(for: focusPlace, settings: settings) != nil
     }
 
+    private var allowsAppleSuggestions: Bool {
+        let isMainland = region.isEmpty ? (GeographicMapProvider.place(focusPlace) == .amap)
+            : (GeographicMapProvider.country(region) == .amap)
+        if isMainland {
+            return settings.sources.mainlandAppleRoute || settings.sources.vouserMainlandRoute
+                || settings.sources.routeSources(mainland: true).isEmpty
+        }
+        return settings.sources.globalAppleRoute || settings.sources.vouserGlobalRoute
+            || settings.sources.routeSources(mainland: false).isEmpty
+    }
+
+    private var activeMapRegionSummary: String {
+        let isMainland = region.isEmpty ? (GeographicMapProvider.place(focusPlace) == .amap)
+            : (GeographicMapProvider.country(region) == .amap)
+        let mapRegion: MapRegion = isMainland ? .mainland : .global
+        let baseNames = MapSourceCatalog.enabledNames(region: mapRegion, capability: .baseMap, sources: settings.sources)
+        let routeNames = MapSourceCatalog.enabledNames(region: mapRegion, capability: .route, sources: settings.sources)
+        let base = baseNames.isEmpty ? "默认" : baseNames.joined(separator: "、")
+        let route = routeNames.isEmpty ? "默认" : routeNames.joined(separator: "、")
+        return "当前配置（\(mapRegion.title)）· 底图：\(base) · 搜索与路线：\(route)"
+    }
+
     private var offlineSuggestions: [TravelPlace] {
         let keyword = query.trimmed
         guard !keyword.isEmpty, case .text = PlaceCoordinateInput.parse(keyword) else { return [] }
         return WorldCityCatalog.bundled?.find(keyword, country: region).places ?? []
+    }
+
+    private var scopedRecents: [TravelPlace] {
+        region.isEmpty ? recents : recents.filter { WorldwidePlaceSearch.matchesRegion($0, region: region) }
+    }
+
+    private var contextMatchesSelectedRegion: Bool {
+        guard !context.trimmed.isEmpty else { return false }
+        guard !region.isEmpty else { return true }
+        guard let contextPlace else { return false }
+        return WorldwidePlaceSearch.matchesRegion(contextPlace, region: region)
     }
 
     var body: some View {
@@ -612,11 +768,27 @@ struct PlaceSearchSheet: View {
         .onChange(of: settings.sources) { _, _ in resetSearchResults() }
         .onChange(of: settings.keys) { _, _ in resetSearchResults() }
         .onChange(of: region) { _, _ in
+            clearChoice()
             resetSearchResults()
+            if let countryRegion = selectedCountryRegion {
+                visibleRegion = countryRegion
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    position = .region(countryRegion)
+                }
+            }
+            if allowsAppleSuggestions {
+                completer.update(query: query, region: selectedCountryRegion ?? visibleRegion, countryCode: region)
+            } else {
+                completer.cancel()
+            }
             if !query.trimmed.isEmpty { search() }
         }
         .onChange(of: query) { _, value in
-            completer.update(query: value, region: visibleRegion)
+            if allowsAppleSuggestions {
+                completer.update(query: value, region: selectedCountryRegion ?? visibleRegion, countryCode: region)
+            } else {
+                completer.cancel()
+            }
             if value.trimmed.isEmpty {
                 searchTask?.cancel()
                 candidates = []
@@ -1105,7 +1277,7 @@ struct PlaceSearchSheet: View {
             }
         }
 
-        if !completer.completions.isEmpty {
+        if allowsAppleSuggestions && !completer.completions.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("地点建议")
                     .font(.subheadline.weight(.semibold))
@@ -1171,14 +1343,16 @@ struct PlaceSearchSheet: View {
     }
 
     private var idleExploreSection: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let popularCities = region.isEmpty ? [] : (WorldCityCatalog.bundled?.topCities(in: region, limit: 6) ?? [])
+        let recentsList = scopedRecents
+        return VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("快捷探索")
+                Text(region.isEmpty ? "快捷探索" : "快捷探索 · \(PlaceRegionSelector.label(region))")
                     .font(.headline)
                     .foregroundStyle(Palette.ink)
                 ScrollView(.horizontal) {
                     HStack(spacing: 14) {
-                        if let ctx = context.trimmed.isEmpty ? nil : context.trimmed {
+                        if contextMatchesSelectedRegion, let ctx = context.trimmed.isEmpty ? nil : context.trimmed {
                             quickExploreButton(title: ctx, icon: "mappin.and.ellipse", tint: Palette.success) {
                                 query = ctx
                                 search()
@@ -1186,10 +1360,7 @@ struct PlaceSearchSheet: View {
                         }
                         ForEach(Self.quickCategories) { item in
                             quickExploreButton(title: item.title, icon: item.icon, tint: item.tint) {
-                                let trimmedContext = context.trimmed
-                                let fullQuery = trimmedContext.isEmpty ? item.query : "\(trimmedContext) \(item.query)"
-                                query = fullQuery
-                                search()
+                                searchCategory(item)
                             }
                         }
                     }
@@ -1198,7 +1369,35 @@ struct PlaceSearchSheet: View {
                 .scrollIndicators(.hidden)
             }
 
-            if !recents.isEmpty {
+            if !popularCities.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("热门城市 · \(PlaceRegionSelector.label(region))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.muted)
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(popularCities, id: \.self) { city in
+                                Button {
+                                    let candidate = PlaceCandidate.make(from: city, categoryTitle: "热门城市", icon: "building.2.fill")
+                                    selectCandidate(candidate, mapItem: nil)
+                                } label: {
+                                    Label(city.label, systemImage: "building.2.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Palette.ink)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .contentShape(.capsule)
+                                }
+                                .buttonStyle(.plain)
+                                .glassEffect(.regular.interactive(), in: .capsule)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+            }
+
+            if !recentsList.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("最近使用")
@@ -1213,7 +1412,7 @@ struct PlaceSearchSheet: View {
                         .foregroundStyle(Palette.muted)
                     }
                     VStack(spacing: 8) {
-                        ForEach(recents, id: \.self) { recent in
+                        ForEach(recentsList, id: \.self) { recent in
                             let candidate = PlaceCandidate.make(from: recent)
                             Button {
                                 selectCandidate(candidate, mapItem: nil)
@@ -1282,11 +1481,16 @@ struct PlaceSearchSheet: View {
     }
 
     private var sheetFooterCredits: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(activeMapRegionSummary)
+                .font(.caption2)
+                .foregroundStyle(Palette.muted)
             Button("地图数据来源") { showingMapSettings = true }
                 .font(.caption)
             HStack(spacing: 10) {
-                OpenStreetMapCredit()
+                if displayedPins.contains(where: { $0.place.source == .openStreetMap }) {
+                    OpenStreetMapCredit()
+                }
                 if let geonames = URL(string: "https://www.geonames.org/") {
                     Link("城市数据 © GeoNames", destination: geonames).font(.caption2)
                 }
@@ -1328,7 +1532,17 @@ struct PlaceSearchSheet: View {
         }
     }
 
-    private func search() {
+    private func searchCategory(_ item: QuickCategory) {
+        let trimmedContext = contextMatchesSelectedRegion ? context.trimmed : ""
+        let primary = trimmedContext.isEmpty ? item.query : "\(trimmedContext) \(item.query)"
+        query = primary
+        let fallback = (!region.isEmpty && region.uppercased() != "CN")
+            ? (trimmedContext.isEmpty ? item.fallbackQuery : "\(trimmedContext) \(item.fallbackQuery)")
+            : nil
+        search(fallbackKeyword: fallback)
+    }
+
+    private func search(fallbackKeyword: String? = nil) {
         let keyword = query.trimmed
         guard !keyword.isEmpty else { return }
         searchFocused = false
@@ -1350,6 +1564,8 @@ struct PlaceSearchSheet: View {
         }
 
         let scope = region
+        let scopedContext = contextMatchesSelectedRegion ? context : ""
+        let bias = scope.isEmpty ? visibleRegion : (selectedCountryRegion ?? visibleRegion)
         let keys = settings.keys
         let sources = settings.sources
         let failedRouteProviders = Set(MapCredentialProvider.all
@@ -1358,13 +1574,21 @@ struct PlaceSearchSheet: View {
         searching = true
         searchTask = Task {
             do {
-                let results = try await WorldwidePlaceSearch.shared.find(keyword, region: scope, context: context,
+                var results = try await WorldwidePlaceSearch.shared.find(keyword, region: scope, context: scopedContext,
                                                                          keys: keys, sources: sources,
-                                                                         failedRouteProviders: failedRouteProviders)
+                                                                         failedRouteProviders: failedRouteProviders,
+                                                                         biasRegion: bias)
+                if results.isEmpty, let fallbackKeyword, !Task.isCancelled {
+                    results = try await WorldwidePlaceSearch.shared.find(fallbackKeyword, region: scope, context: scopedContext,
+                                                                         keys: keys, sources: sources,
+                                                                         failedRouteProviders: failedRouteProviders,
+                                                                         biasRegion: bias)
+                }
                 guard !Task.isCancelled else { return }
                 var seen: Set<String> = []
                 var built: [PlaceCandidate] = []
-                for place in results where !place.label.isEmpty && place.coordinate != nil {
+                for place in results where !place.label.isEmpty && place.coordinate != nil
+                    && WorldwidePlaceSearch.matchesRegion(place, region: scope) {
                     let candidate = PlaceCandidate.make(from: place)
                     if seen.insert(candidate.id).inserted {
                         built.append(candidate)
@@ -1398,8 +1622,11 @@ struct PlaceSearchSheet: View {
         searchTask?.cancel()
         error = nil
         searching = true
+        let scope = region
         let request = MKLocalSearch.Request(completion: completion)
-        if let visibleRegion { request.region = visibleRegion }
+        if let regionBias = scope.isEmpty ? visibleRegion : (selectedCountryRegion ?? visibleRegion) {
+            request.region = regionBias
+        }
         searchTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             guard let response = try? await MKLocalSearch(request: request).start(),
@@ -1412,7 +1639,8 @@ struct PlaceSearchSheet: View {
             var itemMap: [String: MKMapItem] = [:]
             for item in response.mapItems {
                 let candidate = PlaceCandidate.make(from: item)
-                guard !candidate.place.label.isEmpty, candidate.place.coordinate != nil else { continue }
+                guard !candidate.place.label.isEmpty, candidate.place.coordinate != nil,
+                      WorldwidePlaceSearch.matchesRegion(candidate.place, region: scope) else { continue }
                 if seen.insert(candidate.id).inserted {
                     built.append(candidate)
                     itemMap[candidate.id] = item

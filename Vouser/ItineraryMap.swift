@@ -73,6 +73,8 @@ enum ItineraryRouting {
         }
         guard !Task.isCancelled else { return nil }
         let usesAppleFirst = mode.openStreetProfile == nil || mainland
+            || configuration.sources.globalAppleRoute
+            || configuration.sources.vouserGlobalRoute
         if usesAppleFirst {
             if let result = await appleRoute(from: from, to: to, mode: mode) { return result }
             guard !Task.isCancelled else { return nil }
@@ -477,14 +479,19 @@ struct ItineraryMap: View {
                     Text("约 \(estimate) 分钟 · \(distanceStyle.text(meters: route.distance))")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
                     if route.source == .openStreetMap {
-                        HStack(spacing: 8) {
-                            OpenStreetMapCredit()
-                            if let fix = URL(string: "https://www.openstreetmap.org/fixthemap") {
-                                Link("纠正地图", destination: fix).font(.caption2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("已回退至 OSRM (OpenStreetMap) 路线")
+                                .font(.caption2).foregroundStyle(Palette.muted)
+                            HStack(spacing: 8) {
+                                OpenStreetMapCredit()
+                                if let fix = URL(string: "https://www.openstreetmap.org/fixthemap") {
+                                    Link("纠正地图", destination: fix).font(.caption2)
+                                }
                             }
                         }
-                    } else if route.source == .amap || route.source == .tomTom {
-                        Text(route.source == .amap ? "路线由高德地图计算" : "路线由 TomTom 计算")
+                    } else if route.source == .amap || route.source == .tomTom || route.source == .apple {
+                        Text(route.source == .amap ? "路线由高德地图计算" :
+                             (route.source == .tomTom ? "路线由 TomTom 计算" : "路线由 Apple 地图计算"))
                             .font(.caption2).foregroundStyle(Palette.muted)
                     }
                     if !trip.isExample, !pin.arrival,

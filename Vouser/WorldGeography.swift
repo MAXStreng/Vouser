@@ -214,6 +214,39 @@ struct WorldCityCatalog {
                                zoneID: TimeZone(identifier: zoneID)?.identifier, source: .geoNames,
                                countryCode: country)
         }
+
+        func preferredChinesePlace() -> TravelPlace {
+            let cjkIndices = names.indices.filter { index in
+                let candidate = names[index]
+                return candidate.count >= 2 && candidate.unicodeScalars.allSatisfy {
+                    (0x4E00...0x9FFF).contains($0.value)
+                }
+            }
+            let simplifiedIndices = cjkIndices.filter { index in
+                let candidate = names[index]
+                let simplified = candidate.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? candidate
+                return simplified == candidate
+            }
+            let pool = simplifiedIndices.isEmpty ? cjkIndices : simplifiedIndices
+            let clean = pool.filter { index in
+                let candidate = names[index]
+                return !candidate.hasSuffix("市") && !candidate.hasSuffix("区") && !candidate.hasSuffix("區")
+                    && !candidate.hasSuffix("县") && !candidate.hasSuffix("縣") && !candidate.hasSuffix("都")
+            }
+            let chosen = (clean.isEmpty ? pool : clean).min { names[$0].count < names[$1].count }
+            return place(matchedIndex: chosen)
+        }
+    }
+
+    struct CountryBounds: Equatable, Sendable {
+        let centerLatitude: Double
+        let centerLongitude: Double
+        let latitudeDelta: Double
+        let longitudeDelta: Double
+        let minLatitude: Double
+        let maxLatitude: Double
+        let minLongitude: Double
+        let maxLongitude: Double
     }
 
     struct Matches {
@@ -277,6 +310,63 @@ struct WorldCityCatalog {
     private static func searchKey(_ name: String) -> String {
         name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: matchLocale)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func topCities(in country: String, limit: Int = 6) -> [TravelPlace] {
+        let code = country.trimmed.uppercased()
+        guard !code.isEmpty, limit > 0 else { return [] }
+        return cities
+            .filter { $0.country == code }
+            .sorted { lhs, rhs in
+                if lhs.population != rhs.population { return lhs.population > rhs.population }
+                return lhs.name < rhs.name
+            }
+            .prefix(limit)
+            .map { $0.preferredChinesePlace() }
+    }
+
+    func countryBounds(for country: String) -> CountryBounds? {
+        let code = country.trimmed.uppercased()
+        guard !code.isEmpty else { return nil }
+        let matched = cities
+            .filter { $0.country == code }
+            .sorted { $0.population > $1.population }
+        guard let anchor = matched.first else { return nil }
+        let cluster = Array(matched.filter {
+            abs($0.latitude - anchor.latitude) <= 28 && abs($0.longitude - anchor.longitude) <= 45
+        }.prefix(40))
+        let points = cluster.isEmpty ? [anchor] : cluster
+
+        var minLat = points[0].latitude
+        var maxLat = points[0].latitude
+        var minLon = points[0].longitude
+        var maxLon = points[0].longitude
+        for city in points.dropFirst() {
+            minLat = min(minLat, city.latitude)
+            maxLat = max(maxLat, city.latitude)
+            minLon = min(minLon, city.longitude)
+            maxLon = max(maxLon, city.longitude)
+        }
+
+        let latPad = max(0.4, (maxLat - minLat) * 0.15)
+        let lonPad = max(0.4, (maxLon - minLon) * 0.15)
+        let paddedMinLat = max(-85.0, minLat - latPad)
+        let paddedMaxLat = min(85.0, maxLat + latPad)
+        let paddedMinLon = max(-180.0, minLon - lonPad)
+        let paddedMaxLon = min(180.0, maxLon + lonPad)
+        let latDelta = max(1.2, (paddedMaxLat - paddedMinLat) * 1.15)
+        let lonDelta = max(1.2, (paddedMaxLon - paddedMinLon) * 1.15)
+
+        return CountryBounds(
+            centerLatitude: (paddedMinLat + paddedMaxLat) / 2,
+            centerLongitude: (paddedMinLon + paddedMaxLon) / 2,
+            latitudeDelta: latDelta,
+            longitudeDelta: lonDelta,
+            minLatitude: paddedMinLat,
+            maxLatitude: paddedMaxLat,
+            minLongitude: paddedMinLon,
+            maxLongitude: paddedMaxLon
+        )
     }
 }
 

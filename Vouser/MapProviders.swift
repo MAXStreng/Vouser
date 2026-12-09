@@ -235,7 +235,7 @@ private struct MapSourceOption: Identifiable {
     let enabled: WritableKeyPath<MapSourceOptions, Bool>
 }
 
-private enum MapSourceCatalog {
+enum MapSourceCatalog {
     static func options(region: MapRegion, capability: MapCapability) -> [MapSourceOption] {
         switch (region, capability) {
         case (.mainland, .baseMap):
@@ -1099,7 +1099,9 @@ actor CommercialMapServices {
         return URLSession(configuration: configuration)
     }()
 
-    func search(_ keyword: String, region: String, provider: GeographicMapProvider, keys: MapServiceKeys) async throws -> [TravelPlace] {
+    func search(_ keyword: String, region: String, provider: GeographicMapProvider, keys: MapServiceKeys,
+                near: (latitude: Double, longitude: Double)? = nil) async throws -> [TravelPlace] {
+        let targetRegion = region.trimmed.uppercased()
         if provider != .tomTom {
             let worldwide = provider == .amapGlobal
             let key = worldwide ? keys.globalAmapWeb : keys.amapWeb
@@ -1108,8 +1110,8 @@ actor CommercialMapServices {
                           URLQueryItem(name: "keywords", value: String(keyword.prefix(80))),
                           URLQueryItem(name: "offset", value: "8"),
                           URLQueryItem(name: "extensions", value: "base")]
-            if worldwide {
-                params.append(URLQueryItem(name: "city", value: AMapWorldRegion.adcode(for: region)))
+            if worldwide && !targetRegion.isEmpty {
+                params.append(URLQueryItem(name: "city", value: AMapWorldRegion.adcode(for: targetRegion)))
             }
             let host = worldwide ? "sg-restapi.opnavi.com" : "restapi.amap.com"
             let response: AMapSearch = try await request(host: host, path: "/v3/place/text", items: params)
@@ -1123,7 +1125,7 @@ actor CommercialMapServices {
                                         latitude: point.latitude, longitude: point.longitude, countryCode: country)
                 if worldwide {
                     guard GeographicMapProvider.place(place) != .amap,
-                          region.isEmpty || country == nil || country == region else { return nil }
+                          targetRegion.isEmpty || country == nil || country == targetRegion else { return nil }
                 }
                 var sourced = place
                 sourced.source = worldwide ? .amapGlobal : .amap
@@ -1138,12 +1140,17 @@ actor CommercialMapServices {
         var params = [URLQueryItem(name: "key", value: keys.tomTom),
                       URLQueryItem(name: "limit", value: "8"),
                       URLQueryItem(name: "language", value: "zh-CN")]
-        if !region.isEmpty { params.append(URLQueryItem(name: "countrySet", value: region)) }
+        if !targetRegion.isEmpty { params.append(URLQueryItem(name: "countrySet", value: targetRegion)) }
+        if let near {
+            params.append(URLQueryItem(name: "lat", value: String(format: "%.5f", locale: Locale(identifier: "en_US_POSIX"), near.latitude)))
+            params.append(URLQueryItem(name: "lon", value: String(format: "%.5f", locale: Locale(identifier: "en_US_POSIX"), near.longitude)))
+        }
         let response: TomTomSearch = try await request(host: "api.tomtom.com", path: "/search/2/search/\(encoded).json",
                                                        items: params, encodedPath: true)
         return response.results.compactMap { item in
             let country = item.address?.countryCode?.uppercased()
-            guard country != "CN", country != "CHN", item.position.point.valid else { return nil }
+            guard country != "CN", country != "CHN", item.position.point.valid,
+                  targetRegion.isEmpty || country == targetRegion else { return nil }
             let address = item.address?.freeformAddress ?? ""
             return TravelPlace(name: item.poi?.name ?? item.address?.municipality ?? address,
                                address: address, latitude: item.position.lat, longitude: item.position.lon,

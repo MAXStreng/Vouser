@@ -292,6 +292,22 @@ enum ModelChecks {
         }
         precondition(cities.find("東京", country: "JP").places.first?.zoneID == "Asia/Tokyo")
         precondition(cities.find("뉴욕", country: "US").places.first?.zoneID == "America/New_York")
+        let jpCities = cities.topCities(in: "JP", limit: 3)
+        precondition(!jpCities.isEmpty && jpCities.allSatisfy { $0.countryCode == "JP" })
+        let auCities = cities.topCities(in: "AU", limit: 3)
+        precondition(!auCities.isEmpty && auCities.allSatisfy { $0.countryCode == "AU" })
+        if let jpBounds = cities.countryBounds(for: "JP") {
+            precondition((jpBounds.minLatitude...jpBounds.maxLatitude).contains(35.68))
+            precondition((jpBounds.minLongitude...jpBounds.maxLongitude).contains(139.76))
+        } else {
+            preconditionFailure("Expected country bounds for JP")
+        }
+        if let auBounds = cities.countryBounds(for: "AU") {
+            precondition((auBounds.minLatitude...auBounds.maxLatitude).contains(-33.86))
+            precondition((auBounds.minLongitude...auBounds.maxLongitude).contains(151.20))
+        } else {
+            preconditionFailure("Expected country bounds for AU")
+        }
 
         let timezoneData = try Data(contentsOf: folder.appendingPathComponent("WorldTimeZones.bin"))
         guard let zones = WorldTimeZoneIndex(data: timezoneData) else {
