@@ -635,42 +635,15 @@ private final class PlaceSearchCompleter: NSObject, MKLocalSearchCompleterDelega
     }
 }
 
-private struct ApplePlaceDetailView: UIViewControllerRepresentable {
-    let mapItem: MKMapItem
-    let onDismiss: () -> Void
-
-    final class Coordinator: NSObject, MKMapItemDetailViewControllerDelegate {
-        var onDismiss: () -> Void
-
-        init(onDismiss: @escaping () -> Void) {
-            self.onDismiss = onDismiss
-        }
-
-        func mapItemDetailViewControllerDidFinish(_ detailViewController: MKMapItemDetailViewController) {
-            Task { @MainActor in onDismiss() }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onDismiss: onDismiss)
-    }
-
-    func makeUIViewController(context: Context) -> MKMapItemDetailViewController {
-        let controller = MKMapItemDetailViewController(mapItem: mapItem, displaysMap: false)
-        controller.delegate = context.coordinator
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: MKMapItemDetailViewController, context: Context) {
-        context.coordinator.onDismiss = onDismiss
-        if uiViewController.mapItem !== mapItem {
-            uiViewController.mapItem = mapItem
-        }
-    }
-}
-
 @MainActor
 private enum PlaceDetailsEnrichment {
+    static func hasRichPlaceDetails(_ item: MKMapItem) -> Bool {
+        item.identifier != nil
+            || item.pointOfInterestCategory != nil
+            || !(item.phoneNumber?.trimmed ?? "").isEmpty
+            || item.url != nil
+    }
+
     static func resolveAppleMapItem(for place: TravelPlace) async -> MKMapItem? {
         guard let coord = place.coordinate else { return nil }
         let targetLocation = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
@@ -681,15 +654,19 @@ private enum PlaceDetailsEnrichment {
             request.naturalLanguageQuery = label
             request.region = MKCoordinateRegion(center: coord, latitudinalMeters: 2_000, longitudinalMeters: 2_000)
             if let response = try? await MKLocalSearch(request: request).start() {
-                let nearest = response.mapItems
-                    .map { item -> (item: MKMapItem, distance: CLLocationDistance) in
+                let candidates = response.mapItems
+                    .map { item -> (item: MKMapItem, distance: CLLocationDistance, rich: Bool) in
                         let loc = CLLocation(latitude: item.location.coordinate.latitude,
                                              longitude: item.location.coordinate.longitude)
-                        return (item, targetLocation.distance(from: loc))
+                        return (item, targetLocation.distance(from: loc), hasRichPlaceDetails(item))
                     }
                     .filter { $0.distance <= 1_500 }
-                    .min { $0.distance < $1.distance }
-                if let nearest { return nearest.item }
+                if let bestRich = candidates.filter(\.rich).min(by: { $0.distance < $1.distance }) {
+                    return bestRich.item
+                }
+                if let nearest = candidates.min(by: { $0.distance < $1.distance }) {
+                    return nearest.item
+                }
             }
         }
 
@@ -738,6 +715,7 @@ struct PlaceSearchSheet: View {
     @State private var candidateMapItems: [String: MKMapItem] = [:]
     @State private var choice: PlaceCandidate?
     @State private var choiceMapItem: MKMapItem?
+    @State private var presentedAppleDetail: MKMapItem?
     @State private var loadingDetail = false
     @State private var lookAroundScene: MKLookAroundScene?
     @State private var recents: [TravelPlace] = RecentPlacesStore.load()
@@ -1065,27 +1043,31 @@ struct PlaceSearchSheet: View {
         .sheet(isPresented: $showingMapSettings) {
             NavigationStack { MapProviderSettingsPage(showsCancel: true) }
         }
+        .mapItemDetailSheet(item: $presentedAppleDetail, displaysMap: false)
     }
 
     private func placeDetailSheet(for active: PlaceCandidate) -> some View {
-        Group {
-            if let detailItem = choiceMapItem {
-                ApplePlaceDetailView(mapItem: detailItem) {
-                    clearChoice()
-                }
-                .id(active.id)
-                .ignoresSafeArea(edges: .top)
-            } else {
-                fallbackDetailView(for: active)
+        placeDetailCard(for: active)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                confirmationFooter(for: active.place)
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            confirmationFooter(for: active.place)
-        }
     }
 
-    private func fallbackDetailView(for active: PlaceCandidate) -> some View {
-        ScrollView {
+    private static func phoneURL(for number: String) -> URL? {
+        let cleaned = number.filter { $0.isNumber || $0 == "+" }
+        guard !cleaned.isEmpty else { return nil }
+        return URL(string: "tel:\(cleaned)")
+    }
+
+    private func placeDetailCard(for active: PlaceCandidate) -> some View {
+        let resolvedAddress = active.place.address.trimmed.isEmpty
+            ? (choiceMapItem?.address?.fullAddress?.trimmed ?? "")
+            : active.place.address.trimmed
+        let phone = choiceMapItem?.phoneNumber?.trimmed ?? ""
+        let website = choiceMapItem?.url
+        let richAppleItem = choiceMapItem.flatMap { PlaceDetailsEnrichment.hasRichPlaceDetails($0) ? $0 : nil }
+
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -1108,7 +1090,7 @@ struct PlaceSearchSheet: View {
 
                 if let scene = lookAroundScene {
                     LookAroundPreview(initialScene: scene)
-                        .frame(height: 168)
+                        .frame(height: 172)
                         .clipShape(.rect(cornerRadius: 18))
                         .overlay {
                             RoundedRectangle(cornerRadius: 18)
@@ -1124,20 +1106,79 @@ struct PlaceSearchSheet: View {
                             .font(.caption)
                             .foregroundStyle(Palette.muted)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 2)
                 }
+
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        if let richAppleItem {
+                            Button {
+                                presentedAppleDetail = richAppleItem
+                            } label: {
+                                Label("营业时间与更多详情", systemImage: "info.circle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Palette.accent)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+                                    .contentShape(.capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                        }
+
+                        if choiceMapItem != nil || active.place.mapItem != nil {
+                            Button {
+                                let target = choiceMapItem ?? active.place.mapItem
+                                _ = target?.openInMaps()
+                            } label: {
+                                Label("在 Apple 地图中查看照片与评价", systemImage: "map.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Palette.ink)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+                                    .contentShape(.capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("地点信息")
                         .font(.headline)
                         .foregroundStyle(Palette.ink)
-                    if !active.place.address.trimmed.isEmpty {
+                    if !resolvedAddress.isEmpty {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("地址").font(.caption).foregroundStyle(Palette.muted)
-                            Text(active.place.address)
+                            Text(resolvedAddress)
                                 .font(.subheadline)
                                 .foregroundStyle(Palette.ink)
                                 .textSelection(.enabled)
+                        }
+                    }
+                    if !phone.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("电话").font(.caption).foregroundStyle(Palette.muted)
+                            if let telURL = Self.phoneURL(for: phone) {
+                                Link(phone, destination: telURL)
+                                    .font(.subheadline)
+                            } else {
+                                Text(phone)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Palette.ink)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    if let website {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("网站").font(.caption).foregroundStyle(Palette.muted)
+                            Link(website.host ?? website.absoluteString, destination: website)
+                                .font(.subheadline)
+                                .lineLimit(1)
                         }
                     }
                     if !active.place.mapsDestination.isEmpty {
@@ -1674,6 +1715,7 @@ struct PlaceSearchSheet: View {
         cancelZoneLookup()
         choice = nil
         choiceMapItem = nil
+        presentedAppleDetail = nil
         lookAroundScene = nil
         loadingDetail = false
         mapSelection = nil
@@ -1945,6 +1987,7 @@ struct PlaceSearchSheet: View {
         }
         choice = resolved
         choiceMapItem = mapItem
+        presentedAppleDetail = nil
         lookAroundScene = nil
         mapSelection = MapSelection(resolved.id)
         if sheetDetent == .height(108) { sheetDetent = .medium }
@@ -1969,6 +2012,10 @@ struct PlaceSearchSheet: View {
             if let enrichedItem {
                 choiceMapItem = enrichedItem
                 candidateMapItems[targetID] = enrichedItem
+                if choice?.place.address.trimmed.isEmpty == true,
+                   let address = enrichedItem.address?.fullAddress?.trimmed, !address.isEmpty {
+                    choice?.place.address = address
+                }
                 if choice?.place.zoneID == nil, let zone = enrichedItem.timeZone?.identifier {
                     choice?.place.zoneID = zone
                 }
@@ -1977,11 +2024,10 @@ struct PlaceSearchSheet: View {
                     choice?.categoryTitle = meta.title
                     if choice?.icon == "mappin" { choice?.icon = meta.icon }
                 }
-            } else {
-                let scene = await PlaceDetailsEnrichment.resolveLookAroundScene(for: coordinate, mapItem: nil)
-                guard !Task.isCancelled, choice?.id == targetID else { return }
-                lookAroundScene = scene
             }
+            let scene = await PlaceDetailsEnrichment.resolveLookAroundScene(for: coordinate, mapItem: enrichedItem)
+            guard !Task.isCancelled, choice?.id == targetID else { return }
+            lookAroundScene = scene
             loadingDetail = false
         }
     }
@@ -2066,6 +2112,7 @@ struct PlaceSearchSheet: View {
 
     private func closePicker() {
         cancelAllTasks()
+        presentedAppleDetail = nil
         sheetPresented = false
         dismiss()
     }
