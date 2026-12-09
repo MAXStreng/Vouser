@@ -453,6 +453,19 @@ enum ModelChecks {
         precondition(afterMoveUp.map(\.id) == [stopB.id, stopC.id, stopA.id])
         precondition(afterMoveUp[0].start == t0 && afterMoveUp[1].start == t1 && afterMoveUp[2].start == t2)
 
+        let jpDining = QuickSearchLocalization.keywords(for: .dining, countryCode: "JP")
+        precondition(jpDining.local == "レストラン" && jpDining.english == "restaurant" && jpDining.searchTerms == ["レストラン", "restaurant"])
+        let krSight = QuickSearchLocalization.keywords(for: .sight, countryCode: "KR")
+        precondition(krSight.local == "관광명소" && krSight.english == "tourist attraction")
+        let frTransit = QuickSearchLocalization.keywords(for: .transit, countryCode: "FR")
+        precondition(frTransit.local == "gare" && frTransit.english == "train station")
+        let deAirport = QuickSearchLocalization.keywords(for: .airport, countryCode: "DE")
+        precondition(deAirport.local == "Flughafen" && deAirport.english == "airport")
+        let twHotel = QuickSearchLocalization.keywords(for: .hotel, countryCode: "TW")
+        precondition(twHotel.local == "飯店" && twHotel.english == "hotel")
+        let usDining = QuickSearchLocalization.keywords(for: .dining, countryCode: "US")
+        precondition(usDining.local == "restaurant" && usDining.searchTerms == ["restaurant"])
+
         print("Vouser model checks passed")
     }
 }

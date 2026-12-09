@@ -496,3 +496,131 @@ struct WorldRouteResponse: Decodable {
         let coordinates: [[Double]]
     }
 }
+
+enum QuickSearchCategoryKind: String, CaseIterable, Hashable, Sendable {
+    case sight, dining, hotel, transit, airport
+
+    var englishKeyword: String {
+        switch self {
+        case .sight: "tourist attraction"
+        case .dining: "restaurant"
+        case .hotel: "hotel"
+        case .transit: "train station"
+        case .airport: "airport"
+        }
+    }
+}
+
+struct QuickSearchKeywords: Equatable, Sendable {
+    let local: String
+    let english: String
+    let languageCode: String
+
+    var searchTerms: [String] {
+        if local.caseInsensitiveCompare(english) == .orderedSame {
+            return [english]
+        }
+        return [local, english]
+    }
+}
+
+enum QuickSearchLocalization {
+    private struct LanguagePack {
+        let languageCode: String
+        let sight: String
+        let dining: String
+        let hotel: String
+        let transit: String
+        let airport: String
+
+        func keyword(for kind: QuickSearchCategoryKind) -> String {
+            switch kind {
+            case .sight: sight
+            case .dining: dining
+            case .hotel: hotel
+            case .transit: transit
+            case .airport: airport
+            }
+        }
+    }
+
+    private static let zhHans = LanguagePack(languageCode: "zh-Hans", sight: "景点", dining: "餐厅", hotel: "酒店", transit: "火车站 地铁站", airport: "机场")
+    private static let zhHantHK = LanguagePack(languageCode: "zh-Hant", sight: "景點", dining: "餐廳", hotel: "酒店", transit: "車站", airport: "機場")
+    private static let zhHantTW = LanguagePack(languageCode: "zh-Hant", sight: "景點", dining: "餐廳", hotel: "飯店", transit: "車站", airport: "機場")
+    private static let ja = LanguagePack(languageCode: "ja", sight: "観光スポット", dining: "レストラン", hotel: "ホテル", transit: "駅", airport: "空港")
+    private static let ko = LanguagePack(languageCode: "ko", sight: "관광명소", dining: "음식점", hotel: "호텔", transit: "기차역 지하철역", airport: "공항")
+    private static let th = LanguagePack(languageCode: "th", sight: "สถานที่ท่องเที่ยว", dining: "ร้านอาหาร", hotel: "โรงแรม", transit: "สถานีรถไฟ", airport: "สนามบิน")
+    private static let vi = LanguagePack(languageCode: "vi", sight: "điểm tham quan", dining: "nhà hàng", hotel: "khách sạn", transit: "nhà ga", airport: "sân bay")
+    private static let id = LanguagePack(languageCode: "id", sight: "tempat wisata", dining: "restoran", hotel: "hotel", transit: "stasiun kereta", airport: "bandara")
+    private static let ms = LanguagePack(languageCode: "ms", sight: "tarikan pelancong", dining: "restoran", hotel: "hotel", transit: "stesen kereta api", airport: "lapangan terbang")
+    private static let fr = LanguagePack(languageCode: "fr", sight: "attraction touristique", dining: "restaurant", hotel: "hôtel", transit: "gare", airport: "aéroport")
+    private static let de = LanguagePack(languageCode: "de", sight: "Sehenswürdigkeit", dining: "Restaurant", hotel: "Hotel", transit: "Bahnhof", airport: "Flughafen")
+    private static let it = LanguagePack(languageCode: "it", sight: "attrazione turistica", dining: "ristorante", hotel: "hotel", transit: "stazione", airport: "aeroporto")
+    private static let es = LanguagePack(languageCode: "es", sight: "atracción turística", dining: "restaurante", hotel: "hotel", transit: "estación de tren", airport: "aeropuerto")
+    private static let ptPT = LanguagePack(languageCode: "pt", sight: "atração turística", dining: "restaurante", hotel: "hotel", transit: "estação de comboios", airport: "aeroporto")
+    private static let ptBR = LanguagePack(languageCode: "pt", sight: "atração turística", dining: "restaurante", hotel: "hotel", transit: "estação de trem", airport: "aeroporto")
+    private static let nl = LanguagePack(languageCode: "nl", sight: "bezienswaardigheid", dining: "restaurant", hotel: "hotel", transit: "treinstation", airport: "luchthaven")
+    private static let ru = LanguagePack(languageCode: "ru", sight: "достопримечательность", dining: "ресторан", hotel: "отель", transit: "вокзал", airport: "аэропорт")
+    private static let tr = LanguagePack(languageCode: "tr", sight: "turistik yer", dining: "restoran", hotel: "otel", transit: "tren istasyonu", airport: "havalimanı")
+    private static let ar = LanguagePack(languageCode: "ar", sight: "معلم سياحي", dining: "مطعم", hotel: "فندق", transit: "محطة قطار", airport: "مطار")
+    private static let el = LanguagePack(languageCode: "el", sight: "αξιοθέατο", dining: "εστιατόριο", hotel: "ξενοδοχείο", transit: "σιδηροδρομικός σταθμός", airport: "αεροδρόμιο")
+    private static let sv = LanguagePack(languageCode: "sv", sight: "sevärdhet", dining: "restaurang", hotel: "hotell", transit: "tågstation", airport: "flygplats")
+    private static let nb = LanguagePack(languageCode: "nb", sight: "severdighet", dining: "restaurant", hotel: "hotell", transit: "togstasjon", airport: "flyplass")
+    private static let da = LanguagePack(languageCode: "da", sight: "seværdighed", dining: "restaurant", hotel: "hotel", transit: "togstation", airport: "lufthavn")
+    private static let fi = LanguagePack(languageCode: "fi", sight: "nähtävyys", dining: "ravintola", hotel: "hotelli", transit: "rautatieasema", airport: "lentoasema")
+    private static let isl = LanguagePack(languageCode: "is", sight: "ferðamannastaður", dining: "veitingastaður", hotel: "hótel", transit: "rútustöð", airport: "flugvöllur")
+    private static let pl = LanguagePack(languageCode: "pl", sight: "atrakcja turystyczna", dining: "restauracja", hotel: "hotel", transit: "dworzec kolejowy", airport: "lotnisko")
+    private static let cs = LanguagePack(languageCode: "cs", sight: "turistická atrakce", dining: "restaurace", hotel: "hotel", transit: "nádraží", airport: "letiště")
+    private static let hu = LanguagePack(languageCode: "hu", sight: "látnivaló", dining: "étterem", hotel: "szálloda", transit: "vasútállomás", airport: "repülőtér")
+    private static let ro = LanguagePack(languageCode: "ro", sight: "atracție turistică", dining: "restaurant", hotel: "hotel", transit: "gară", airport: "aeroport")
+    private static let hr = LanguagePack(languageCode: "hr", sight: "turistička atrakcija", dining: "restoran", hotel: "hotel", transit: "željeznički kolodvor", airport: "zračna luka")
+    private static let uk = LanguagePack(languageCode: "uk", sight: "визначна пам'ятка", dining: "ресторан", hotel: "готель", transit: "вокзал", airport: "аеропорт")
+    private static let en = LanguagePack(languageCode: "en", sight: "tourist attraction", dining: "restaurant", hotel: "hotel", transit: "train station", airport: "airport")
+
+    private static func pack(for countryCode: String) -> LanguagePack {
+        switch countryCode.trimmed.uppercased() {
+        case "CN": zhHans
+        case "HK", "MO": zhHantHK
+        case "TW": zhHantTW
+        case "JP": ja
+        case "KR": ko
+        case "TH": th
+        case "VN": vi
+        case "ID": id
+        case "MY", "BN": ms
+        case "FR", "MC", "BE", "LU", "MA", "TN", "SN", "CI": fr
+        case "DE", "AT", "CH", "LI": de
+        case "IT", "SM", "VA": it
+        case "ES", "MX", "AR", "CL", "CO", "PE", "UY", "EC", "CR", "PA", "CU", "DO", "GT", "BO", "PY", "VE": es
+        case "PT": ptPT
+        case "BR": ptBR
+        case "NL": nl
+        case "RU", "BY", "KZ", "KG": ru
+        case "TR": tr
+        case "AE", "SA", "QA", "EG", "JO", "OM", "BH", "KW": ar
+        case "GR", "CY": el
+        case "SE": sv
+        case "NO": nb
+        case "DK": da
+        case "FI": fi
+        case "IS": isl
+        case "PL": pl
+        case "CZ", "SK": cs
+        case "HU": hu
+        case "RO": ro
+        case "HR": hr
+        case "UA": uk
+        default: en
+        }
+    }
+
+    static func keywords(for kind: QuickSearchCategoryKind, countryCode: String) -> QuickSearchKeywords {
+        let pack = pack(for: countryCode)
+        return QuickSearchKeywords(
+            local: pack.keyword(for: kind),
+            english: kind.englishKeyword,
+            languageCode: pack.languageCode
+        )
+    }
+}
+

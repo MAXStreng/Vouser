@@ -178,13 +178,18 @@ private actor WorldwidePlaceSearch {
                                          region: String, context: String,
                                          scope: AppleRegionScope,
                                          biasRegion: MKCoordinateRegion?,
-                                         poiCategories: [MKPointOfInterestCategory] = []) async -> (items: [MKMapItem], succeeded: Bool) {
+                                         poiCategories: [MKPointOfInterestCategory] = [],
+                                         localLanguageCode: String? = nil) async -> (items: [MKMapItem], succeeded: Bool) {
         guard !Task.isCancelled else { return ([], false) }
         let targetRegion = region.trimmed.uppercased()
         let countryBounds = targetRegion.isEmpty ? nil : WorldCityCatalog.bundled?.countryBounds(for: targetRegion)
         let effectiveRegion = effectiveMKRegion(biasRegion: biasRegion, bounds: countryBounds)
         let zhCountry = targetRegion.isEmpty ? "" : PlaceRegionSelector.label(targetRegion)
         let enCountry = targetRegion.isEmpty ? "" : (Locale(identifier: "en").localizedString(forRegionCode: targetRegion) ?? "")
+        let nativeCountry: String = {
+            guard !targetRegion.isEmpty, let code = localLanguageCode, !code.isEmpty else { return "" }
+            return Locale(identifier: code).localizedString(forRegionCode: targetRegion) ?? ""
+        }()
         let terms = uniqueTerms([keyword, fallbackKeyword])
         var anySucceeded = false
         var collected: [MKMapItem] = []
@@ -250,7 +255,7 @@ private actor WorldwidePlaceSearch {
             }
         }
 
-        let desiredCount = poiCategories.isEmpty ? 1 : 12
+        let desiredCount = poiCategories.isEmpty ? 1 : (terms.count > 1 ? 20 : 12)
         for term in terms {
             guard !Task.isCancelled, collected.count < desiredCount else { break }
             let local = context.isEmpty || !targetRegion.isEmpty || term.localizedCaseInsensitiveContains(context)
@@ -259,11 +264,19 @@ private actor WorldwidePlaceSearch {
             if targetRegion.isEmpty {
                 naturalQuery = local
             } else if (!zhCountry.isEmpty && local.localizedCaseInsensitiveContains(zhCountry))
-                || (!enCountry.isEmpty && local.localizedCaseInsensitiveContains(enCountry)) {
+                || (!enCountry.isEmpty && local.localizedCaseInsensitiveContains(enCountry))
+                || (!nativeCountry.isEmpty && local.localizedCaseInsensitiveContains(nativeCountry)) {
                 naturalQuery = local
             } else {
                 let isASCII = local.unicodeScalars.allSatisfy(\.isASCII)
-                let suffix = (isASCII && !enCountry.isEmpty) ? enCountry : zhCountry
+                let suffix: String
+                if isASCII && !enCountry.isEmpty {
+                    suffix = enCountry
+                } else if !nativeCountry.isEmpty {
+                    suffix = nativeCountry
+                } else {
+                    suffix = zhCountry
+                }
                 naturalQuery = suffix.isEmpty ? local : "\(local) \(suffix)"
             }
             let request = MKLocalSearch.Request()
@@ -859,43 +872,42 @@ struct PlaceSearchSheet: View {
     @State private var resolvingZone = false
     @State private var unresolvedZone = false
     @State private var hasInitialized = false
+    @State private var showingRegionPicker = false
+    @State private var showingRegionRequiredAlert = false
+    @State private var pendingQuickCategory: QuickCategory?
+    @State private var activeQuickCategory: QuickCategory?
+    @State private var activeQuickQuery: String?
     @FocusState private var searchFocused: Bool
 
     private struct QuickCategory: Identifiable {
         let id: String
+        let kind: QuickSearchCategoryKind
         let title: String
         let icon: String
         let tint: Color
-        let query: String
-        let fallbackQuery: String
         let appleCategories: [MKPointOfInterestCategory]
         let tomTomCategorySet: String
         let tomTomCategoryQuery: String
     }
 
     private static let quickCategories: [QuickCategory] = [
-        QuickCategory(id: "sight", title: "景点", icon: "camera.fill", tint: Palette.accent,
-                      query: "景点", fallbackQuery: "tourist attraction",
+        QuickCategory(id: "sight", kind: .sight, title: "景点", icon: "camera.fill", tint: Palette.accent,
                       appleCategories: [.landmark, .museum, .park, .nationalPark, .castle, .fortress, .nationalMonument, .amusementPark, .aquarium, .zoo, .beach],
                       tomTomCategorySet: "7376,7317,9362,9902",
                       tomTomCategoryQuery: "tourist attraction"),
-        QuickCategory(id: "dining", title: "餐厅", icon: "fork.knife", tint: Palette.amber,
-                      query: "餐厅", fallbackQuery: "restaurant",
+        QuickCategory(id: "dining", kind: .dining, title: "餐厅", icon: "fork.knife", tint: Palette.amber,
                       appleCategories: [.restaurant, .cafe, .bakery, .foodMarket],
                       tomTomCategorySet: "7315,9376",
                       tomTomCategoryQuery: "restaurant"),
-        QuickCategory(id: "hotel", title: "酒店", icon: "bed.double.fill", tint: Palette.violet,
-                      query: "酒店", fallbackQuery: "hotel",
+        QuickCategory(id: "hotel", kind: .hotel, title: "酒店", icon: "bed.double.fill", tint: Palette.violet,
                       appleCategories: [.hotel],
                       tomTomCategorySet: "7314",
                       tomTomCategoryQuery: "hotel"),
-        QuickCategory(id: "transit", title: "车站", icon: "tram.fill", tint: Palette.aqua,
-                      query: "火车站 地铁站", fallbackQuery: "train station",
+        QuickCategory(id: "transit", kind: .transit, title: "车站", icon: "tram.fill", tint: Palette.aqua,
                       appleCategories: [.publicTransport],
                       tomTomCategorySet: "7380,9942",
                       tomTomCategoryQuery: "railway station"),
-        QuickCategory(id: "airport", title: "机场", icon: "airplane", tint: Palette.aqua,
-                      query: "机场", fallbackQuery: "airport",
+        QuickCategory(id: "airport", kind: .airport, title: "机场", icon: "airplane", tint: Palette.aqua,
                       appleCategories: [.airport],
                       tomTomCategorySet: "7383",
                       tomTomCategoryQuery: "airport")
@@ -1045,7 +1057,7 @@ struct PlaceSearchSheet: View {
         }
         .onChange(of: settings.sources) { _, _ in resetSearchResults() }
         .onChange(of: settings.keys) { _, _ in resetSearchResults() }
-        .onChange(of: region) { _, _ in
+        .onChange(of: region) { _, newRegion in
             clearChoice()
             resetSearchResults()
             if let countryRegion = selectedCountryRegion {
@@ -1059,9 +1071,31 @@ struct PlaceSearchSheet: View {
             } else {
                 completer.cancel()
             }
-            if !query.trimmed.isEmpty { search() }
+            if !newRegion.trimmed.isEmpty {
+                if let pending = pendingQuickCategory {
+                    pendingQuickCategory = nil
+                    searchCategory(pending)
+                } else if let active = activeQuickCategory, query.trimmed == activeQuickQuery {
+                    searchCategory(active)
+                } else if !query.trimmed.isEmpty {
+                    search()
+                }
+            } else {
+                pendingQuickCategory = nil
+                if activeQuickCategory != nil && query.trimmed == activeQuickQuery {
+                    activeQuickCategory = nil
+                    activeQuickQuery = nil
+                    query = ""
+                } else if !query.trimmed.isEmpty {
+                    search()
+                }
+            }
         }
         .onChange(of: query) { _, value in
+            if value.trimmed != activeQuickQuery {
+                activeQuickCategory = nil
+                activeQuickQuery = nil
+            }
             if allowsAppleSuggestions {
                 completer.update(query: value, region: selectedCountryRegion ?? visibleRegion, countryCode: region)
             } else {
@@ -1504,6 +1538,25 @@ struct PlaceSearchSheet: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showingRegionPicker) {
+                PlaceRegionSelector(selection: $region)
+            }
+            .onChange(of: showingRegionPicker) { _, presented in
+                if !presented && region.trimmed.isEmpty {
+                    pendingQuickCategory = nil
+                }
+            }
+            .alert("请选择需要搜索的国家", isPresented: $showingRegionRequiredAlert) {
+                Button("去选择国家") {
+                    sheetDetent = .large
+                    showingRegionPicker = true
+                }
+                Button("取消", role: .cancel) {
+                    pendingQuickCategory = nil
+                }
+            } message: {
+                Text("全球状态下暂不支持按分类快捷搜索，请先选择需要搜索的国家或地区。")
+            }
         }
     }
 
@@ -1532,8 +1585,9 @@ struct PlaceSearchSheet: View {
             .frame(minHeight: 44)
             .glassEffect(.regular, in: .capsule)
 
-            NavigationLink {
-                PlaceRegionSelector(selection: $region)
+            Button {
+                sheetDetent = .large
+                showingRegionPicker = true
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "globe")
@@ -1888,20 +1942,28 @@ struct PlaceSearchSheet: View {
     }
 
     private func searchCategory(_ item: QuickCategory) {
+        let normalizedRegion = region.trimmed.uppercased()
+        guard !normalizedRegion.isEmpty else {
+            pendingQuickCategory = item
+            showingRegionRequiredAlert = true
+            return
+        }
+        let localized = QuickSearchLocalization.keywords(for: item.kind, countryCode: normalizedRegion)
         let trimmedContext = contextMatchesSelectedRegion ? context.trimmed : ""
-        let primary = trimmedContext.isEmpty ? item.query : "\(trimmedContext) \(item.query)"
-        query = primary
-        let isOverseas = (!region.isEmpty && region.uppercased() != "CN")
-            || (region.isEmpty && contextPlace.map { GeographicMapProvider.place($0) != .amap } == true)
         let canonicalContext = trimmedContext.isEmpty ? ""
-            : (WorldCityCatalog.bundled?.find(trimmedContext, country: region).canonicalName ?? trimmedContext)
-        let fallback = isOverseas
-            ? (canonicalContext.isEmpty ? item.fallbackQuery : "\(canonicalContext) \(item.fallbackQuery)")
-            : nil
-        search(fallbackKeyword: fallback, category: item)
+            : (WorldCityCatalog.bundled?.find(trimmedContext, country: normalizedRegion).canonicalName ?? trimmedContext)
+        let isChineseRegion = ["CN", "TW", "HK", "MO"].contains(normalizedRegion)
+        let localContext = isChineseRegion ? trimmedContext : canonicalContext
+        let primary = localContext.isEmpty ? localized.local : "\(localContext) \(localized.local)"
+        let englishTerm = canonicalContext.isEmpty ? localized.english : "\(canonicalContext) \(localized.english)"
+        activeQuickCategory = item
+        activeQuickQuery = primary
+        query = primary
+        let fallback: String? = englishTerm.caseInsensitiveCompare(primary) == .orderedSame ? nil : englishTerm
+        search(fallbackKeyword: fallback, category: item, localLanguageCode: localized.languageCode)
     }
 
-    private func search(fallbackKeyword: String? = nil, category: QuickCategory? = nil) {
+    private func search(fallbackKeyword: String? = nil, category: QuickCategory? = nil, localLanguageCode: String? = nil) {
         let keyword = query.trimmed
         guard !keyword.isEmpty else { return }
         searchFocused = false
@@ -1981,10 +2043,8 @@ struct PlaceSearchSheet: View {
         }
 
         let explicitFallback = fallbackKeyword?.trimmed
-        let effectiveAppleFallback: String? = isMainlandScope ? nil : (
-            (explicitFallback?.isEmpty == false ? explicitFallback : nil)
-                ?? WorldwidePlaceSearch.inferredOverseasFallback(for: keyword, region: normalizedScope)
-        )
+        let effectiveAppleFallback: String? = (explicitFallback?.isEmpty == false ? explicitFallback : nil)
+            ?? (isMainlandScope ? nil : WorldwidePlaceSearch.inferredOverseasFallback(for: keyword, region: normalizedScope))
         let appleCategories = category?.appleCategories ?? []
         let tomTomCategorySet = isMainlandScope ? nil : category?.tomTomCategorySet
         let tomTomCategoryQuery = isMainlandScope ? nil : category?.tomTomCategoryQuery
@@ -2010,7 +2070,8 @@ struct PlaceSearchSheet: View {
                     context: scopedContext,
                     scope: appleScope,
                     biasRegion: bias,
-                    poiCategories: appleCategories
+                    poiCategories: appleCategories,
+                    localLanguageCode: localLanguageCode
                 )
                 guard !Task.isCancelled else { return }
                 appleSucceeded = appleResult.succeeded
