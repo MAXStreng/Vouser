@@ -1061,7 +1061,7 @@ struct PlaceSearchSheet: View {
 
     private func placeDetailCard(for active: PlaceCandidate) -> some View {
         let resolvedAddress = active.place.address.trimmed.isEmpty
-            ? (choiceMapItem?.address?.fullAddress?.trimmed ?? "")
+            ? (choiceMapItem?.address?.fullAddress.trimmed ?? "")
             : active.place.address.trimmed
         let phone = choiceMapItem?.phoneNumber?.trimmed ?? ""
         let website = choiceMapItem?.url
@@ -2013,7 +2013,7 @@ struct PlaceSearchSheet: View {
                 choiceMapItem = enrichedItem
                 candidateMapItems[targetID] = enrichedItem
                 if choice?.place.address.trimmed.isEmpty == true,
-                   let address = enrichedItem.address?.fullAddress?.trimmed, !address.isEmpty {
+                   let address = enrichedItem.address?.fullAddress.trimmed, !address.isEmpty {
                     choice?.place.address = address
                 }
                 if choice?.place.zoneID == nil, let zone = enrichedItem.timeZone?.identifier {
