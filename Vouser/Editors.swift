@@ -10,7 +10,14 @@ struct TripEditor: View {
     var saved: (Trip) -> Void
 
     init(existing: Trip, saved: @escaping (Trip) -> Void) {
-        _draft = State(initialValue: existing)
+        var copy = existing
+        if copy.overview == nil {
+            copy.overview = TripOverview(
+                destination: TravelPlace(name: copy.destination, zoneID: copy.zoneID),
+                originZoneID: copy.zoneID
+            )
+        }
+        _draft = State(initialValue: copy)
         self.saved = saved
     }
 
@@ -19,15 +26,12 @@ struct TripEditor: View {
             Form {
                 Section("旅行信息") {
                     TextField("旅行名称", text: $draft.title)
-                    if draft.overview == nil { TextField("目的地", text: $draft.destination) }
                     ZoneLink(title: "旅行时区", zoneID: $draft.zoneID, date: draft.start.date(in: draft.zone))
                 }
-                if draft.overview != nil {
-                    Section("旅行路线") {
-                        PlaceEditor(title: "始发地", place: plan(\.origin), supportsAddress: false)
-                        PlaceEditor(title: "目的地", place: plan(\.destination), supportsAddress: false)
-                        TextField("备注", text: plan(\.notes), axis: .vertical)
-                    }
+                Section("旅行路线") {
+                    PlaceEditor(title: "始发地", place: plan(\.origin), supportsAddress: false)
+                    PlaceEditor(title: "目的地", place: plan(\.destination), supportsAddress: false)
+                    TextField("备注", text: plan(\.notes), axis: .vertical)
                 }
                 Section("封面") { CoverEditor(trip: $draft) }
                 Section("旅行日期") {
@@ -47,7 +51,7 @@ struct TripEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存", action: save)
-                        .disabled(draft.title.trimmed.isEmpty || (draft.overview?.destination.label ?? draft.destination.trimmed).isEmpty)
+                        .disabled(draft.title.trimmed.isEmpty)
                 }
             }
             .onChange(of: draft.overview?.origin) { _, place in
@@ -56,7 +60,7 @@ struct TripEditor: View {
             .onChange(of: draft.overview?.destination) { _, place in
                 if let zone = place?.zoneID { draft.zoneID = zone }
             }
-            .alert("请检查旅行日期", isPresented: Binding(
+            .alert("请检查旅行资料", isPresented: Binding(
                 get: { validation != nil },
                 set: { if !$0 { validation = nil } }
             )) {
@@ -88,6 +92,14 @@ struct TripEditor: View {
     }
 
     private func save() {
+        if let origin = draft.overview?.origin, !origin.label.isEmpty, origin.coordinates == nil {
+            validation = "请在地图上选定始发地位置。"
+            return
+        }
+        guard draft.overview?.destination.coordinates != nil else {
+            validation = "请在地图上选定目的地位置，以便计算路线与时区。"
+            return
+        }
         guard draft.end < draft.start.adding(366) else {
             validation = "一趟旅行最多安排 366 天。"
             return

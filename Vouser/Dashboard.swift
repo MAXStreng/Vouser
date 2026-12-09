@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Observation
+import UniformTypeIdentifiers
 
 struct Dashboard: View {
     @Environment(TripStore.self) private var store
@@ -67,7 +68,7 @@ struct Dashboard: View {
             let next = todayStops.first { !$0.isCompleted(at: now) && ($0.start ?? .distantPast) >= now }
                 ?? todayStops.first { !$0.isCompleted(at: now) }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     TripCover(trip: trip, progress: trip.progress(at: now),
                               routeTitle: current == today ? "今日路线" : "当日路线",
                               openRoute: { activeSheet = .route(current) })
@@ -332,8 +333,13 @@ struct Dashboard: View {
             }
         }
         .padding(15)
-        .background(Palette.lilac.opacity(0.42), in: .rect(cornerRadius: 23))
+        .background(Palette.lilac.opacity(0.55), in: .rect(cornerRadius: 23))
         .background(.thinMaterial, in: .rect(cornerRadius: 23))
+        .overlay {
+            RoundedRectangle(cornerRadius: 23)
+                .strokeBorder(Palette.edge)
+                .allowsHitTesting(false)
+        }
     }
 
     private func sectionHeader(current: TravelDay, today: TravelDay) -> some View {
@@ -518,15 +524,13 @@ struct Dashboard: View {
             .opacity(completed ? 0.5 : 1)
             .contentShape(.contextMenuPreview, .rect(cornerRadius: 16))
             .contentShape(.dragPreview, .rect(cornerRadius: 16))
-            .draggable(DragPayload.timed(stop.id))
+            .draggable(TimedStopTransfer(id: stop.id))
             .contextMenu { stopActions(stop, now: now) }
             .accessibilityActions { stopActions(stop, now: now) }
-            .dropDestination(for: String.self) { items, _ in
+            .dropDestination(for: TimedStopTransfer.self) { items, _ in
                 dropTargetStopID = nil
-                guard let raw = items.first,
-                      let draggedID = DragPayload.timedID(from: raw),
-                      draggedID != stop.id else { return false }
-                return reorderTimed(draggedID, onto: stop)
+                guard let dragged = items.first, dragged.id != stop.id else { return false }
+                return reorderTimed(dragged.id, onto: stop)
             } isTargeted: { targeted in
                 if targeted {
                     dropTargetStopID = stop.id
@@ -648,7 +652,7 @@ struct Dashboard: View {
                         .padding(.top, 2)
                     Text(entry.displayText)
                         .font(.caption2)
-                        .foregroundStyle(Palette.ink.opacity(0.85))
+                        .foregroundStyle(Palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
                 }
@@ -657,7 +661,7 @@ struct Dashboard: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.ice.opacity(0.45), in: .rect(cornerRadius: 8))
+        .background(Palette.ice.opacity(0.65), in: .rect(cornerRadius: 8))
     }
 
     private func connector(from current: Stop, to next: Stop, now: Date, unscheduled: [Stop]) -> some View {
@@ -762,7 +766,7 @@ struct Dashboard: View {
             }
         }
         .padding(12)
-        .background(Palette.surface.opacity(0.68), in: .rect(cornerRadius: 14))
+        .background(Palette.surface.opacity(0.86), in: .rect(cornerRadius: 14))
         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge) }
         .contentShape(.dragPreview, .rect(cornerRadius: 14))
         .draggable(DragPayload.unscheduled(stop.id))
@@ -935,17 +939,18 @@ struct Dashboard: View {
     }
 }
 
+private struct TimedStopTransfer: Codable, Transferable {
+    let id: UUID
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .propertyList)
+    }
+}
+
 private enum DragPayload {
-    static let timedPrefix = "timed:"
     static let unscheduledPrefix = "unscheduled:"
 
-    static func timed(_ id: UUID) -> String { timedPrefix + id.uuidString }
     static func unscheduled(_ id: UUID) -> String { unscheduledPrefix + id.uuidString }
-
-    static func timedID(from raw: String) -> UUID? {
-        guard raw.hasPrefix(timedPrefix) else { return nil }
-        return UUID(uuidString: String(raw.dropFirst(timedPrefix.count)))
-    }
 
     static func unscheduledID(from raw: String) -> UUID? {
         if raw.hasPrefix(unscheduledPrefix) {
@@ -1110,17 +1115,18 @@ private struct InterStopConnectorView: View {
             if !Task.isCancelled { loadingRequest = nil }
         }
         .dropDestination(for: String.self) { items, _ in
-            guard let raw = items.first else { return false }
-            if let timedID = DragPayload.timedID(from: raw) {
-                return dropTimedBetween(timedID)
-            }
             guard gapInterval != nil,
+                  let raw = items.first,
                   let id = DragPayload.unscheduledID(from: raw),
                   unscheduled.contains(where: { $0.id == id }) else { return false }
             dropGap(id)
             return true
         } isTargeted: { targeted in
-            isDropTargeted = targeted
+            isDropTargeted = targeted && gapInterval != nil && !unscheduled.isEmpty
+        }
+        .dropDestination(for: TimedStopTransfer.self) { items, _ in
+            guard let dragged = items.first else { return false }
+            return dropTimedBetween(dragged.id)
         }
         .overlay {
             if isDropTargeted {
@@ -1173,14 +1179,14 @@ private struct InterStopConnectorView: View {
 
     private func summaryBadge(_ summary: String) -> some View {
         Text(summary)
-            .font(.caption2)
-            .foregroundStyle(Palette.muted)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(Palette.ink.opacity(0.88))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Palette.surface.opacity(0.5), in: Capsule())
+            .background(Palette.surface.opacity(0.78), in: Capsule())
             .overlay { Capsule().strokeBorder(Palette.edge) }
     }
 

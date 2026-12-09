@@ -448,6 +448,21 @@ struct StopEditor: View {
 
     private func checkThenSave() {
         let stop = preparedStop()
+        if isTransport {
+            guard segment.origin.coordinates != nil else {
+                issue = EditorIssue(message: "请在地图上选择出发地点，以便计算路线与时区。")
+                return
+            }
+            guard segment.destination.coordinates != nil else {
+                issue = EditorIssue(message: "请在地图上选择到达地点，以便计算路线与时区。")
+                return
+            }
+        } else {
+            guard place.coordinates != nil else {
+                issue = EditorIssue(message: "请在地图上选择一个地点，以便计算路线、距离与时区。")
+                return
+            }
+        }
         guard trip.contains(stop.day) else {
             issue = EditorIssue(message: "行程日期须在旅行日期范围内。")
             return

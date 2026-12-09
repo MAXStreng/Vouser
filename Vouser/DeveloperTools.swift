@@ -35,14 +35,26 @@ struct AboutSettingsPage: View {
                         .frame(width: 90, height: 90)
                         .clipShape(.rect(cornerRadius: 22))
                         .accessibilityLabel("Vouser")
-                    Text("版本 \(VouserVersion.label)")
-                        .font(.subheadline.monospacedDigit().weight(.semibold))
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: 44)
-                        .contentShape(.capsule)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .onLongPressGesture(minimumDuration: 0.55, perform: countPress)
-                        .accessibilityAction(named: Text("长按版本")) { countPress() }
+                    Button {
+                        countPress()
+                    } label: {
+                        Text("版本 \(VouserVersion.label)")
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(Palette.ink)
+                            .padding(.horizontal, 18)
+                            .frame(minHeight: 44)
+                            .contentShape(.capsule)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .sensoryFeedback(.impact(weight: .light), trigger: presses)
+                    .accessibilityAction(named: Text("点击版本")) { countPress() }
+
+                    if !unlocked && presses >= 5 && presses < 10 {
+                        Text("再点击 \(10 - presses) 次解锁开发者模式")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                    }
                 }
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity)
@@ -99,7 +111,7 @@ struct AboutSettingsPage: View {
     private func countPress() {
         guard !unlocked, !showingUnlock else { return }
         presses += 1
-        if presses == 10 {
+        if presses >= 10 {
             presses = 0
             showingUnlock = true
         }

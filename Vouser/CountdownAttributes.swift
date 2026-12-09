@@ -10,6 +10,12 @@ struct TripCountdownAttributes: ActivityAttributes {
         let eventTime: Date
         let timeLabel: String
         let isTransport: Bool
+        var tripTitle: String = ""
+        var kindLabel: String = ""
+        var badgeInfo: String = ""
+        var arrivalLabel: String = ""
+        var zoneLabel: String = ""
+        var themeID: String = "indigo"
     }
 
     let stopID: UUID

@@ -614,10 +614,14 @@ struct TripWizard: View {
         switch step {
         case .name where draft.trip.title.trimmed.isEmpty:
             warning = "请为这趟旅行取个名字。"
-        case .origin where draft.origin.label.isEmpty:
-            warning = "请填写始发地。"
-        case .destination where draft.destination.label.isEmpty:
-            warning = "请填写目的地。"
+        case .origin where draft.origin.coordinates == nil:
+            warning = "请在地图上选择始发地，以便计算路线与时区。"
+        case .destination where draft.destination.coordinates == nil:
+            warning = "请在地图上选择目的地，以便计算路线与时区。"
+        case .boardingOrigin where (draft.boardingOrigin ?? draft.origin).coordinates == nil:
+            warning = "请在地图上选择出发地点。"
+        case .boardingDestination where (draft.boardingDestination ?? draft.destination).coordinates == nil:
+            warning = "请在地图上选择到达地点。"
         case .dates where draft.trip.end >= draft.trip.start.adding(366):
             warning = "一趟旅行最多安排 366 天。"
         case .dates where draft.trip.stops.contains(where: { !draft.trip.contains($0.day) }):

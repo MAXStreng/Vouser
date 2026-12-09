@@ -39,6 +39,7 @@ struct VouserApp: App {
     @AppStorage("travelFormatLanguage") private var formatLanguage = TravelFormatLanguage.chinese
     @AppStorage("travelClock") private var clock = TravelClock.twentyFourHour
     @State private var store = TripStore()
+    @State private var themeManager = ThemeManager.shared
 
     var body: some Scene {
         WindowGroup {
@@ -47,6 +48,7 @@ struct VouserApp: App {
                 .environment(\.locale, clock.locale(for: formatLanguage))
                 .preferredColorScheme(appearance.scheme)
                 .tint(Palette.accent)
+                .onChange(of: themeManager.current) { _, _ in store.live.update(store.trips) }
                 .onChange(of: tone) { _, _ in store.syncNotifications() }
                 .onChange(of: clock) { _, _ in store.live.update(store.trips) }
                 .onChange(of: formatLanguage) { _, _ in store.live.update(store.trips) }

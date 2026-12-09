@@ -49,39 +49,70 @@ struct PlaceEditor: View {
     var supportsAddress = true
     @State private var searching = false
 
+    private var hasCoordinates: Bool { place.coordinates != nil }
+
     var body: some View {
-        TextField(title, text: Binding(
-            get: { place.name },
-            set: { value in clearCoordinates(); place.name = value }
-        ))
-        if supportsAddress {
-            TextField("详细地址（选填）", text: Binding(
-                get: { place.address },
-                set: { value in clearCoordinates(); place.address = value }
-            ))
-        }
         Button {
             searching = true
         } label: {
-            Label(place.coordinates != nil ? "更改地图位置" : "在地图上搜索\(title)",
-                  systemImage: place.coordinates != nil ? "mappin.circle.fill" : "magnifyingglass")
+            HStack(spacing: 12) {
+                Image(systemName: hasCoordinates ? "mappin.circle.fill" : "magnifyingglass.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(hasCoordinates ? Palette.success : Palette.accent)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    if hasCoordinates {
+                        Text(place.label)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.ink)
+                            .multilineTextAlignment(.leading)
+                        if supportsAddress, !place.address.trimmed.isEmpty, place.address != place.label {
+                            Text(place.address)
+                                .font(.caption)
+                                .foregroundStyle(Palette.muted)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                    } else if !place.label.isEmpty {
+                        Text("「\(place.label)」尚未定位")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.amber)
+                        Text("请在地图上选定此\(title)，以便计算路线与时区")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                    } else {
+                        Text("在地图上选择\(title)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.accent)
+                        Text("需在地图上定位，以计算路线、距离和时区")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Text(hasCoordinates ? "更改" : "选点")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.accent)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 4)
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
         .fullScreenCover(isPresented: $searching) {
             PlaceSearchSheet(initialQuery: place.query,
                              initialName: place.name,
                              context: searchContext,
-                             initialPlace: place.coordinates != nil ? place : nil) {
+                             initialPlace: hasCoordinates ? place : nil) {
                 place = $0
             }
         }
-    }
-
-    private func clearCoordinates() {
-        place.latitude = nil
-        place.longitude = nil
-        place.zoneID = nil
-        place.source = nil
-        place.countryCode = nil
     }
 }
 

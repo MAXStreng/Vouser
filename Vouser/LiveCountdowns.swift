@@ -67,15 +67,67 @@ final class LiveCountdowns {
         let now = Date.now
         let retry = retryStopID
         retryStopID = nil
-        let plans = trips.filter(\.schedulesAlerts).flatMap(\.stops).compactMap { stop -> CountdownPlan? in
-            guard let launch = stop.liveActivationDate, let start = stop.start, start > now else { return nil }
-            let state = TripCountdownAttributes.ContentState(
-                title: String(stop.title.prefix(80)),
-                subtitle: String((stop.routeText ?? stop.navigablePlace.label).prefix(110)),
-                icon: stop.displayIcon, windowStart: launch, eventTime: start,
-                timeLabel: start.travelText("HH:mm", in: stop.zone), isTransport: stop.isTransport
-            )
-            return CountdownPlan(id: stop.id, state: state)
+        let activeThemeID = UserDefaults.standard.string(forKey: "appTheme") ?? "indigo"
+        let plans = trips.filter(\.schedulesAlerts).flatMap { trip in
+            trip.stops.compactMap { stop -> CountdownPlan? in
+                guard let launch = stop.liveActivationDate, let start = stop.start, start > now else { return nil }
+                let placeText: String = {
+                    if let route = stop.routeText, !route.isEmpty { return route }
+                    let label = stop.navigablePlace.label
+                    let addr = stop.navigablePlace.address.trimmed
+                    if !label.isEmpty && !addr.isEmpty && addr != label {
+                        return "\(label) · \(addr)"
+                    }
+                    return label.isEmpty ? addr : label
+                }()
+                let badgeInfo: String = {
+                    if stop.isTransport, let journey = stop.journey {
+                        let pieces = [journey.service.trimmed, journey.boarding.trimmed].filter { !$0.isEmpty }
+                        if !pieces.isEmpty { return pieces.joined(separator: " · ") }
+                    }
+                    if let booking = stop.bookingEntries.first?.content.trimmed, !booking.isEmpty {
+                        return "预约号 \(booking)"
+                    }
+                    if let note = stop.noteEntries.first?.content.trimmed, !note.isEmpty {
+                        return String(note.prefix(36))
+                    }
+                    return ""
+                }()
+                let arrivalInfo: String = {
+                    if let arrival = stop.arrivalLabel, !arrival.isEmpty {
+                        return "到达 \(arrival)"
+                    }
+                    if let mins = stop.durationMinutes, mins > 0 {
+                        if mins % 60 == 0 { return "预计 \(mins / 60) 小时" }
+                        if mins > 60 { return "预计 \(mins / 60) 小时 \(mins % 60) 分" }
+                        return "预计 \(mins) 分钟"
+                    }
+                    return ""
+                }()
+                let zoneText: String = {
+                    let stopZone = stop.zone
+                    if stopZone.secondsFromGMT(for: start) != TimeZone.current.secondsFromGMT(for: start) {
+                        return stop.zoneID.zoneLabel
+                    }
+                    return ""
+                }()
+                let state = TripCountdownAttributes.ContentState(
+                    title: String(stop.title.prefix(80)),
+                    subtitle: String(placeText.prefix(110)),
+                    icon: stop.displayIcon,
+                    windowStart: launch,
+                    eventTime: start,
+                    timeLabel: start.travelText("HH:mm", in: stop.zone),
+                    isTransport: stop.isTransport,
+                    tripTitle: String(trip.title.prefix(24)),
+                    kindLabel: stop.displayKind,
+                    badgeInfo: String(badgeInfo.prefix(48)),
+                    arrivalLabel: String(arrivalInfo.prefix(36)),
+                    zoneLabel: String(zoneText.prefix(20)),
+                    themeID: activeThemeID
+                )
+                return CountdownPlan(id: stop.id, state: state)
+            }
         }
         dismissed = dismissed.filter { id, date in plans.contains { $0.id == id && $0.state.eventTime == date } }
         let available = plans.filter { dismissed[$0.id] == nil }.sorted { lhs, rhs in

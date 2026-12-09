@@ -152,14 +152,73 @@ private struct PreferenceSettingsPage: View {
 private struct AppearanceSettingsPage: View {
     @AppStorage("appearanceMode") private var appearance = AppearanceMode.system
     @AppStorage("animatedBackground") private var animated = true
+    @State private var themeManager = ThemeManager.shared
+
+    private let columns = [GridItem(.adaptive(minimum: 90), spacing: 10)]
 
     var body: some View {
         Form {
-            Picker("显示模式", selection: $appearance) {
-                ForEach(AppearanceMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            Section("显示") {
+                Picker("显示模式", selection: $appearance) {
+                    ForEach(AppearanceMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Toggle("动态渐变背景", isOn: $animated)
             }
-            NavigationLink { AppIconsPage() } label: { Label("App 图标", systemImage: "app.dashed") }
-            Toggle("动态渐变背景", isOn: $animated)
+            Section {
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(AppTheme.allCases) { option in
+                        let selected = themeManager.current == option
+                        Button {
+                            withAnimation(.smooth(duration: 0.25)) {
+                                themeManager.select(option)
+                            }
+                        } label: {
+                            VStack(spacing: 8) {
+                                ZStack {
+                                    Circle()
+                                        .fill(option.swatchColor)
+                                        .frame(width: 34, height: 34)
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .padding(3)
+                                .overlay {
+                                    if selected {
+                                        Circle().strokeBorder(option.swatchColor, lineWidth: 2)
+                                    }
+                                }
+                                Text(option.title)
+                                    .font(.caption.weight(selected ? .bold : .medium))
+                                    .foregroundStyle(selected ? Palette.ink : Palette.muted)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(
+                                selected ? option.swatchColor.opacity(0.14) : Palette.surface.opacity(0.55),
+                                in: .rect(cornerRadius: 14)
+                            )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(selected ? option.swatchColor.opacity(0.6) : Palette.edge)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("主题色，\(option.title)")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 4)
+            } header: {
+                Text("主题色调")
+            } footer: {
+                Text("切换主题色会同步更新全局强调色、动态背景色调与实时活动样式。")
+            }
+            Section("图标") {
+                NavigationLink { AppIconsPage() } label: { Label("App 图标", systemImage: "app.dashed") }
+            }
         }
         .settingsPage("外观与个性化")
     }
@@ -234,8 +293,10 @@ struct TestReminderRows: View {
 
 private struct AppIconsPage: View {
     @Environment(\.scenePhase) private var phase
-    @State private var selected = UIApplication.shared.alternateIconName
+    @AppStorage("selectedAppIcon") private var savedIcon = ""
+    @State private var selected: String?
     @State private var changing = false
+    @State private var suppressPhaseSyncUntil = Date.distantPast
     @State private var error: String?
 
     private let options = [
@@ -244,6 +305,12 @@ private struct AppIconsPage: View {
         (name: "VouserGraphite", title: "石墨", preview: "IconPreviewGraphite")
     ]
 
+    init() {
+        let systemIcon = UIApplication.shared.alternateIconName
+        let stored = UserDefaults.standard.string(forKey: "selectedAppIcon") ?? ""
+        _selected = State(initialValue: systemIcon ?? (stored.isEmpty ? nil : stored))
+    }
+
     var body: some View {
         List {
             ForEach(options, id: \.name) { icon in
@@ -251,16 +318,20 @@ private struct AppIconsPage: View {
                 Button {
                     guard selected != target else { return }
                     changing = true
+                    suppressPhaseSyncUntil = Date.now.addingTimeInterval(4)
                     Task { @MainActor in
                         defer { changing = false }
                         let previous = selected
                         selected = target
                         do {
                             try await UIApplication.shared.setAlternateIconName(target)
+                            savedIcon = target ?? ""
                             selected = target
+                            suppressPhaseSyncUntil = Date.now.addingTimeInterval(2.5)
                             error = nil
                         } catch {
                             selected = previous
+                            suppressPhaseSyncUntil = .distantPast
                             self.error = "未能更换图标，请返回设置后重试。"
                         }
                     }
@@ -268,19 +339,30 @@ private struct AppIconsPage: View {
                     HStack(spacing: 14) {
                         Image(icon.preview).resizable().scaledToFit().frame(width: 48, height: 48)
                             .clipShape(.rect(cornerRadius: 11))
-                        Text(icon.title).foregroundStyle(.primary)
+                        Text(icon.title).foregroundStyle(Palette.ink)
                         Spacer()
-                        if selected == target { Image(systemName: "checkmark").accessibilityLabel("已选择") }
+                        if selected == target {
+                            Image(systemName: "checkmark")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Palette.accent)
+                                .accessibilityLabel("已选择")
+                        }
                     }
                 }
                 .disabled(changing || !UIApplication.shared.supportsAlternateIcons)
             }
-            if let error { Text(error).foregroundStyle(.secondary) }
+            if let error { Text(error).foregroundStyle(Palette.danger) }
             if !UIApplication.shared.supportsAlternateIcons { Text("此设备暂不支持切换图标。") }
         }
-        .navigationTitle("App 图标")
-        .onChange(of: phase) { _, phase in
-            if phase == .active { selected = UIApplication.shared.alternateIconName }
+        .settingsPage("App 图标")
+        .onChange(of: phase) { _, newPhase in
+            guard newPhase == .active, !changing, Date.now > suppressPhaseSyncUntil else { return }
+            if let actual = UIApplication.shared.alternateIconName {
+                selected = actual
+                savedIcon = actual
+            } else if savedIcon.isEmpty {
+                selected = nil
+            }
         }
     }
 }

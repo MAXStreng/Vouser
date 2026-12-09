@@ -1,33 +1,194 @@
+import Observation
 import SwiftUI
 import UIKit
 
+enum AppTheme: String, CaseIterable, Identifiable {
+    case indigo, ocean, emerald, sunset, rose, slate
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .indigo: "星靛"
+        case .ocean: "海蓝"
+        case .emerald: "森绿"
+        case .sunset: "暖橘"
+        case .rose: "绯樱"
+        case .slate: "石墨"
+        }
+    }
+
+    var accentRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0x4045BA, 0xA8AEFF)
+        case .ocean: (0x0E63B8, 0x7EC5FF)
+        case .emerald: (0x16795A, 0x76E0B8)
+        case .sunset: (0xC4511E, 0xFFAE7A)
+        case .rose: (0xBF3367, 0xFF9BC3)
+        case .slate: (0x3A4459, 0xC6CEE0)
+        }
+    }
+
+    var backgroundRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0xFAFAFF, 0x0C0E17)
+        case .ocean: (0xF7FBFF, 0x0A1018)
+        case .emerald: (0xF6FCF9, 0x0A1310)
+        case .sunset: (0xFFFBF7, 0x150F0C)
+        case .rose: (0xFFF8FB, 0x150D12)
+        case .slate: (0xF8F9FC, 0x0E1015)
+        }
+    }
+
+    var surfaceRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0xFFFFFF, 0x1D2030)
+        case .ocean: (0xFFFFFF, 0x182230)
+        case .emerald: (0xFFFFFF, 0x172520)
+        case .sunset: (0xFFFFFF, 0x261E1A)
+        case .rose: (0xFFFFFF, 0x261B22)
+        case .slate: (0xFFFFFF, 0x1E212B)
+        }
+    }
+
+    var edgeRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0x485299, 0xC2C8FF)
+        case .ocean: (0x2A6BA8, 0x9AD2FF)
+        case .emerald: (0x277D60, 0x93E5C4)
+        case .sunset: (0xB0623A, 0xFFC59E)
+        case .rose: (0xAA476E, 0xFFB8D4)
+        case .slate: (0x545E73, 0xCBD2E2)
+        }
+    }
+
+    var iceRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0xC6DFFF, 0x1C2B45)
+        case .ocean: (0xBCE4FF, 0x162E47)
+        case .emerald: (0xC1F0DC, 0x163329)
+        case .sunset: (0xFFE2C7, 0x35241B)
+        case .rose: (0xFFD8E9, 0x361E2B)
+        case .slate: (0xD8DFED, 0x232836)
+        }
+    }
+
+    var lilacRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0xE0D1FF, 0x2A2342)
+        case .ocean: (0xCFE8FF, 0x1B2B45)
+        case .emerald: (0xCCF2E3, 0x19312A)
+        case .sunset: (0xFFE3CE, 0x38251C)
+        case .rose: (0xFFD6E6, 0x3A202F)
+        case .slate: (0xDDE2EE, 0x252A38)
+        }
+    }
+
+    var blushRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0xFFD4E6, 0x332234)
+        case .ocean: (0xD6EEFF, 0x1A293D)
+        case .emerald: (0xD8F5E5, 0x1B3028)
+        case .sunset: (0xFFD7C9, 0x38211E)
+        case .rose: (0xFFCDE0, 0x3B1D2C)
+        case .slate: (0xE4E7F0, 0x262A35)
+        }
+    }
+
+    var peachRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0xFFE0C4, 0x362C26)
+        case .ocean: (0xD9F0F7, 0x1B2E36)
+        case .emerald: (0xE2F4D5, 0x223224)
+        case .sunset: (0xFFE7C2, 0x3A2A1E)
+        case .rose: (0xFFE0DA, 0x382328)
+        case .slate: (0xE6E9F0, 0x2A2D36)
+        }
+    }
+
+    var swatchColor: Color {
+        Palette.adaptive(accentRGB.light, accentRGB.dark)
+    }
+}
+
+@Observable
+final class ThemeManager {
+    static let shared = ThemeManager()
+    static let storageKey = "appTheme"
+
+    var current: AppTheme
+
+    private init() {
+        let saved = UserDefaults.standard.string(forKey: Self.storageKey) ?? ""
+        current = AppTheme(rawValue: saved) ?? .indigo
+    }
+
+    func select(_ theme: AppTheme) {
+        guard current != theme else { return }
+        current = theme
+        UserDefaults.standard.set(theme.rawValue, forKey: Self.storageKey)
+    }
+}
+
 enum Palette {
-    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+    static func adaptive(_ light: UInt32, _ dark: UInt32,
+                         lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
         Color(uiColor: UIColor { traits in
-            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            let isDark = traits.userInterfaceStyle == .dark
+            let rgb = isDark ? dark : light
+            let alpha = isDark ? darkAlpha : lightAlpha
             return UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
                            green: CGFloat((rgb >> 8) & 255) / 255,
-                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+                           blue: CGFloat(rgb & 255) / 255, alpha: alpha)
         })
     }
 
-    static let background = adaptive(0xFAFAFF, 0x10121D)
-    static let surface = adaptive(0xFFFFFF, 0x252838)
-    static let panel = surface.opacity(0.87)
-    static let edge = adaptive(0x485299, 0xB8BFF5).opacity(0.20)
-    static let ink = adaptive(0x181C33, 0xF4F4FF)
-    static let muted = adaptive(0x545C78, 0xBBC2D6)
-    static let accent = adaptive(0x4045BA, 0xADB0FF)
-    static let success = adaptive(0x1F784A, 0x84DFAB)
-    static let danger = adaptive(0xC73338, 0xFF9398)
+    private static var active: AppTheme { ThemeManager.shared.current }
+
+    static var background: Color {
+        let pair = active.backgroundRGB
+        return adaptive(pair.light, pair.dark)
+    }
+    static var surface: Color {
+        let pair = active.surfaceRGB
+        return adaptive(pair.light, pair.dark)
+    }
+    static var panel: Color {
+        let pair = active.surfaceRGB
+        return adaptive(pair.light, pair.dark, lightAlpha: 0.90, darkAlpha: 0.94)
+    }
+    static var edge: Color {
+        let pair = active.edgeRGB
+        return adaptive(pair.light, pair.dark, lightAlpha: 0.20, darkAlpha: 0.28)
+    }
+    static let ink = adaptive(0x161A2E, 0xF7F8FF)
+    static let muted = adaptive(0x525A75, 0xC6CCE0)
+    static var accent: Color {
+        let pair = active.accentRGB
+        return adaptive(pair.light, pair.dark)
+    }
+    static let success = adaptive(0x1F784A, 0x7EE3A8)
+    static let danger = adaptive(0xC73338, 0xFF8F96)
     static let successOnDark = Color(red: 0.48, green: 0.91, blue: 0.65)
-    static let aqua = adaptive(0x1F66AD, 0x8EC7FF)
-    static let amber = adaptive(0x994F1A, 0xFFBA7F)
-    static let violet = adaptive(0x7544AD, 0xCFABFF)
-    static let ice = adaptive(0xC2DBFF, 0x1E3048)
-    static let lilac = adaptive(0xE0D1FF, 0x302544)
-    static let blush = adaptive(0xFFD4E6, 0x382634)
-    static let peach = adaptive(0xFFE0C4, 0x3A302C)
+    static let aqua = adaptive(0x1F66AD, 0x8AC7FF)
+    static let amber = adaptive(0x994F1A, 0xFFBC80)
+    static let violet = adaptive(0x7544AD, 0xD2B0FF)
+    static var ice: Color {
+        let pair = active.iceRGB
+        return adaptive(pair.light, pair.dark)
+    }
+    static var lilac: Color {
+        let pair = active.lilacRGB
+        return adaptive(pair.light, pair.dark)
+    }
+    static var blush: Color {
+        let pair = active.blushRGB
+        return adaptive(pair.light, pair.dark)
+    }
+    static var peach: Color {
+        let pair = active.peachRGB
+        return adaptive(pair.light, pair.dark)
+    }
 
     static func kind(_ kind: StopKind) -> Color {
         switch kind {
@@ -59,10 +220,13 @@ extension View {
 struct TravelBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("animatedBackground") private var animatedBackground = true
     @State private var visible = false
 
     var body: some View {
+        let _ = ThemeManager.shared.current
+        let isDark = colorScheme == .dark
         ZStack {
             Palette.background
             TimelineView(.animation(minimumInterval: 1.0 / 24,
@@ -74,10 +238,13 @@ struct TravelBackground: View {
                     Palette.background, Palette.peach, Palette.lilac, Palette.ice,
                     Palette.ice, Palette.background, Palette.blush, Palette.background
                 ], smoothsColors: true)
+                .opacity(isDark ? 0.62 : 1)
             }
-            Rectangle().fill(.ultraThinMaterial).opacity(0.32)
-            LinearGradient(colors: [Palette.background.opacity(0.10), Palette.background.opacity(0.50)],
-                           startPoint: .top, endPoint: .bottom)
+            Rectangle().fill(.ultraThinMaterial).opacity(isDark ? 0.18 : 0.30)
+            LinearGradient(colors: [
+                Palette.background.opacity(isDark ? 0.24 : 0.10),
+                Palette.background.opacity(isDark ? 0.68 : 0.48)
+            ], startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
