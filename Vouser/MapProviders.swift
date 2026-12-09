@@ -324,11 +324,11 @@ private struct MapCapabilitySettingsPage: View {
         case (.mainland, .baseMap):
             "底图方案决定了地图绘制样式。\n默认启用 Vouser 配置，底层使用 Apple 地图绘制，无需额外配置。\n也可手动开启高德地图作为绘制方；届时高德地图优先，Apple 地图用于回退。"
         case (.mainland, .route):
-            "路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置，由内置高德路线服务测算。\n也可手动开启 Apple 地图与 OSRM，或使用自己的高德 Key；商业服务不可用时会自动回退。"
+            "路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置：地点搜索优先 Apple 地图，不可用时回退内置高德；路线由内置高德测算。\n也可手动开启 Apple 地图与 OSRM，或使用自己的高德 Key；商业服务不可用时会自动回退。"
         case (.global, .baseMap):
             "底图方案决定了地图绘制样式。\n默认启用 Vouser 配置，底层使用 Apple 地图绘制，无需额外配置。\n也可手动开启 TomTom 或 Amap 作为绘制方；Amap 优先，TomTom 作为回退。"
         case (.global, .route):
-            "路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置，由内置 TomTom 路线服务测算。\n也可手动开启 Amap 或使用自己的 TomTom Key；商业服务不可用时会回退到 Apple 地图与 OSRM。"
+            "路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置：地点搜索优先 Apple 地图，不可用时回退内置 TomTom；路线由内置 TomTom 测算。\n也可手动开启 Amap 或使用自己的 TomTom Key；商业服务不可用时会回退到 Apple 地图与 OSRM。"
         }
     }
 
