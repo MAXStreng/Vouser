@@ -363,7 +363,7 @@ private final class PlaceSearchCompleter: NSObject, MKLocalSearchCompleterDelega
 
     func update(query: String, region: MKCoordinateRegion?) {
         let trimmed = query.trimmed
-        guard !trimmed.isEmpty, PlaceCoordinateInput.parse(trimmed) == .text else {
+        guard !trimmed.isEmpty, case .text = PlaceCoordinateInput.parse(trimmed) else {
             cancel()
             return
         }
@@ -556,7 +556,7 @@ struct PlaceSearchSheet: View {
 
     private var offlineSuggestions: [TravelPlace] {
         let keyword = query.trimmed
-        guard !keyword.isEmpty, PlaceCoordinateInput.parse(keyword) == .text else { return [] }
+        guard !keyword.isEmpty, case .text = PlaceCoordinateInput.parse(keyword) else { return [] }
         return WorldCityCatalog.bundled?.find(keyword, country: region).places ?? []
     }
 
