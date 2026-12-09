@@ -1238,11 +1238,14 @@ actor CommercialMapServices {
             guard !key.isEmpty else { return nil }
             let origin = worldwide ? a : MainlandMapCoordinates.toGCJ(a)
             let destination = worldwide ? b : MainlandMapCoordinates.toGCJ(b)
-            let params = [URLQueryItem(name: "key", value: key),
+            var params = [URLQueryItem(name: "key", value: key),
                           URLQueryItem(name: "origin", value: origin.amapText),
                           URLQueryItem(name: "destination", value: destination.amapText),
                           worldwide ? URLQueryItem(name: "extensions", value: "all")
                                     : URLQueryItem(name: "show_fields", value: "cost,polyline")]
+            if !worldwide && !walking {
+                params.append(URLQueryItem(name: "strategy", value: "32"))
+            }
             let routePath = walking ? "/direction/walking" : "/direction/driving"
             let host = worldwide ? "sg-restapi.opnavi.com" : "restapi.amap.com"
             let response: AMapRoute = try await request(host: host,
@@ -1263,7 +1266,7 @@ actor CommercialMapServices {
         let params = [URLQueryItem(name: "key", value: keys.tomTom),
                       URLQueryItem(name: "travelMode", value: walking ? "pedestrian" : "car"),
                       URLQueryItem(name: "routeType", value: "fastest"),
-                      URLQueryItem(name: "traffic", value: "false")]
+                      URLQueryItem(name: "traffic", value: "true")]
         let response: TomTomRoutes = try await request(host: "api.tomtom.com",
             path: "/routing/1/calculateRoute/\(a.tomTomText):\(b.tomTomText)/json", items: params)
         guard let route = response.routes.first else { return nil }

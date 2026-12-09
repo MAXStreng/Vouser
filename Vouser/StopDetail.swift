@@ -12,7 +12,7 @@ struct StopDetail: View {
     @State private var remindersFirst = false
     @State private var confirmDelete = false
     @State private var ticket: Ticket?
-    @State private var copied = false
+    @State private var copiedEntryID: UUID?
 
     var body: some View {
         NavigationStack {
@@ -24,13 +24,19 @@ struct StopDetail: View {
                             header(stop)
                             location(stop)
                             if !trip.isHistorical { reminders(stop, example: trip.isExample) }
-                            if !trip.isHistorical || !stop.bookingCode.trimmed.isEmpty || !stop.tickets.isEmpty {
+                            if !trip.isHistorical || !stop.bookingEntries.isEmpty || !stop.tickets.isEmpty {
                                 booking(stop, allowsEditing: !trip.isHistorical)
                             }
-                            if !stop.notes.trimmed.isEmpty {
-                                VStack(alignment: .leading, spacing: 9) {
+                            if !stop.noteEntries.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
                                     sectionTitle("备注", icon: "text.alignleft")
-                                    Text(stop.notes).foregroundStyle(Palette.ink).textSelection(.enabled)
+                                    ForEach(Array(stop.noteEntries.enumerated()), id: \.element.id) { index, entry in
+                                        if index > 0 { Divider() }
+                                        Text(entry.content)
+                                            .foregroundStyle(Palette.ink)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .textSelection(.enabled)
+                                    }
                                 }
                                 .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
                             }
@@ -76,7 +82,7 @@ struct StopDetail: View {
                 } message: {
                     Text("已保存的票券和提醒会一起移除。")
                 }
-                .onChange(of: stop.bookingCode) { _, _ in copied = false }
+                .onChange(of: stop.bookingEntries) { _, _ in copiedEntryID = nil }
             } else {
                 ContentUnavailableView("此行程已移除", systemImage: "calendar.badge.exclamationmark")
                     .toolbar {
@@ -199,25 +205,32 @@ struct StopDetail: View {
     }
 
     private func booking(_ stop: Stop, allowsEditing: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let bookings = stop.bookingEntries
+        return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("订单与票券", icon: "ticket")
-            if !stop.bookingCode.trimmed.isEmpty {
-                HStack {
+            ForEach(Array(bookings.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { Divider() }
+                let isCopied = copiedEntryID == entry.id
+                HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("预订编号").font(.caption).foregroundStyle(Palette.muted)
-                        Text(stop.bookingCode).font(.system(.body, design: .monospaced, weight: .medium))
-                            .foregroundStyle(Palette.ink).textSelection(.enabled)
+                        Text(bookings.count > 1 ? "预订编号 \(index + 1)" : "预订编号")
+                            .font(.caption).foregroundStyle(Palette.muted)
+                        Text(entry.content)
+                            .font(.system(.body, design: .monospaced, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                     }
                     Spacer()
                     Button {
-                        UIPasteboard.general.string = stop.bookingCode
-                        copied = true
+                        UIPasteboard.general.string = entry.content
+                        copiedEntryID = entry.id
                     } label: {
                         Label {
-                            Text(copied ? "已复制" : "复制")
+                            Text(isCopied ? "已复制" : "复制")
                         } icon: {
-                            Image(systemName: copied ? "checkmark" : "document.on.document")
-                                .foregroundStyle(copied ? Palette.success : Palette.accent)
+                            Image(systemName: isCopied ? "checkmark" : "document.on.document")
+                                .foregroundStyle(isCopied ? Palette.success : Palette.accent)
                         }
                     }
                     .buttonStyle(.glass)
@@ -227,13 +240,18 @@ struct StopDetail: View {
                 Button {
                     ticket = current
                 } label: {
-                    HStack {
-                        Label(current.title, systemImage: "doc.richtext")
+                    HStack(spacing: 12) {
+                        TicketThumbnail(data: current.image, size: 42)
+                        Text(current.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
                         Spacer()
                         Image(systemName: "arrow.up.right").font(.caption)
                     }
                     .foregroundStyle(Palette.ink)
-                    .padding(12).background(Palette.accent.opacity(0.09), in: .rect(cornerRadius: 12))
+                    .padding(10).background(Palette.accent.opacity(0.09), in: .rect(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("离线打开票券")
@@ -323,6 +341,33 @@ struct StopDetail: View {
         guard var latest = store.trip(tripID) else { return }
         latest.moveStop(stopID, by: step)
         store.save(latest)
+    }
+}
+
+struct TicketThumbnail: View {
+    let data: Data
+    var size: CGFloat = 44
+
+    var body: some View {
+        Group {
+            if let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "ticket")
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.accent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Palette.accent.opacity(0.1))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(.rect(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Palette.edge, lineWidth: 1)
+        }
     }
 }
 

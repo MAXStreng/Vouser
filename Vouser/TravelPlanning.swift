@@ -122,7 +122,7 @@ struct TravelPlace: Codable, Equatable, Hashable {
         let dx = (to.longitude - from.longitude) * radians
         let a = pow(sin(dy / 2), 2)
             + cos(from.latitude * radians) * cos(to.latitude * radians) * pow(sin(dx / 2), 2)
-        return 12_742 * asin(sqrt(min(1, max(0, a))))
+        return 12_742_000 * asin(sqrt(min(1, max(0, a))))
     }
 }
 

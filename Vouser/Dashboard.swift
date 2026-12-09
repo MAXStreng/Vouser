@@ -16,6 +16,8 @@ struct Dashboard: View {
     @State private var remainingScroll: CGFloat = .greatestFiniteMagnitude
     @State private var minimumItineraryHeight: CGFloat = 0
     @State private var legModes: [UUID: TransitMode] = [:]
+    @State private var previewStopID: UUID?
+    @State private var dropTargetStopID: UUID?
     @State private var hideCompleted = false
     @State private var activeSheet: DashboardSheet?
 
@@ -62,14 +64,15 @@ struct Dashboard: View {
             let today = trip.today(at: now)
             let current = selectedDay.flatMap { trip.contains($0) ? $0 : nil } ?? trip.initialDay(at: now)
             let todayStops = trip.stops(on: today, timed: true).sorted { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
-            let next = todayStops.first { $0.completedAt == nil && ($0.start ?? .distantPast) >= now }
+            let next = todayStops.first { !$0.isCompleted(at: now) && ($0.start ?? .distantPast) >= now }
+                ?? todayStops.first { !$0.isCompleted(at: now) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12, pinnedViews: [.sectionHeaders]) {
                     TripCover(trip: trip, progress: trip.progress(at: now),
                               routeTitle: current == today ? "今日路线" : "当日路线",
                               openRoute: { activeSheet = .route(current) })
-                    if current == today, let next {
-                        nextCard(next, previous: todayStops.last { ($0.start ?? .distantFuture) < (next.start ?? .distantPast) }, now: now)
+                    if current == today, let next, !todayStops.isEmpty {
+                        nextCardPager(stops: todayStops, next: next, now: now)
                     }
                     sectionHeader(current: current, today: today)
                     Section {
@@ -132,19 +135,127 @@ struct Dashboard: View {
         }
     }
 
-    private func nextCard(_ stop: Stop, previous: Stop?, now: Date) -> some View {
+    private func nextCardPager(stops: [Stop], next: Stop, now: Date) -> some View {
+        let nextIndex = stops.firstIndex(where: { $0.id == next.id }) ?? 0
+        let activeID = previewStopID.flatMap { id in stops.contains(where: { $0.id == id }) ? id : nil } ?? next.id
+        let activeIndex = stops.firstIndex(where: { $0.id == activeID }) ?? nextIndex
+        return VStack(spacing: 8) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(stops) { stop in
+                        let index = stops.firstIndex(where: { $0.id == stop.id }) ?? 0
+                        let previous = index > 0 ? stops[index - 1] : nil
+                        nextCard(
+                            stop,
+                            index: index,
+                            total: stops.count,
+                            nextIndex: nextIndex,
+                            previous: previous,
+                            now: now,
+                            onStep: { delta in
+                                let target = index + delta
+                                guard stops.indices.contains(target) else { return }
+                                withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy(duration: 0.32)) {
+                                    previewStopID = stops[target].id
+                                }
+                            }
+                        )
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .containerRelativeFrame(.horizontal)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollIndicators(.hidden)
+            .scrollPosition(id: $previewStopID)
+            .onAppear {
+                if previewStopID == nil || !stops.contains(where: { $0.id == previewStopID }) {
+                    previewStopID = next.id
+                }
+            }
+            .onChange(of: next.id) { _, newID in
+                previewStopID = newID
+            }
+            .onChange(of: trip.id) { _, _ in
+                previewStopID = next.id
+            }
+
+            if stops.count > 1 {
+                HStack(spacing: 5) {
+                    ForEach(stops.indices, id: \.self) { index in
+                        Capsule()
+                            .fill(index == activeIndex ? Palette.accent : Palette.edge)
+                            .frame(width: index == activeIndex ? 16 : 6, height: 5)
+                            .animation(.snappy(duration: 0.25), value: activeIndex)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func nextCard(_ stop: Stop, index: Int, total: Int, nextIndex: Int,
+                          previous: Stop?, now: Date, onStep: @escaping (Int) -> Void) -> some View {
         let origin = previous?.journey?.destination ?? previous?.navigablePlace ?? trip.overview?.origin
         let distance = origin?.approximateDistance(to: stop.navigablePlace)
-        let walking = legModes[stop.id].map { $0 == .foot } ?? distance.map { $0 < 2500 }
-        let url = stop.navigablePlace.directionsURL(mode: walking.map { $0 ? "walking" : "driving" })
+        let activeMode = legModes[stop.id] ?? (distance.map { $0 < 1_500 ? .foot : .car } ?? .foot)
+        let url = stop.navigablePlace.directionsURL(mode: activeMode.mapsMode)
+        let badgeTitle: String = {
+            if index == nextIndex { return "下一站" }
+            if index == nextIndex - 1 { return "上一站" }
+            return index < nextIndex ? "较早行程" : "后续行程"
+        }()
+        let badgeIcon: String = {
+            if index == nextIndex { return "location.north.circle.fill" }
+            return index < nextIndex ? "arrow.uturn.left.circle.fill" : "arrow.right.circle.fill"
+        }()
         return VStack(alignment: .leading, spacing: 13) {
-            HStack {
-                Label("下一站", systemImage: "location.north.circle.fill")
+            HStack(spacing: 6) {
+                Label(badgeTitle, systemImage: badgeIcon)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Palette.accent)
+                if total > 1 {
+                    HStack(spacing: 4) {
+                        Button {
+                            onStep(-1)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 10, weight: .semibold))
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(index > 0 ? Palette.accent : Palette.muted.opacity(0.4))
+                        .disabled(index == 0)
+                        .accessibilityLabel("上一站")
+
+                        Text("\(index + 1)/\(total)")
+                            .font(.system(.caption2, design: .monospaced, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+
+                        Button {
+                            onStep(1)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(index < total - 1 ? Palette.accent : Palette.muted.opacity(0.4))
+                        .disabled(index >= total - 1)
+                        .accessibilityLabel("下一站")
+                    }
+                    .padding(.horizontal, 4)
+                    .background(Palette.surface.opacity(0.55), in: .capsule)
+                }
                 Spacer()
                 if let when = stop.start {
-                    Text(countdownText(to: when, now: now))
+                    let pillText: String = {
+                        if when > now { return countdownText(to: when, now: now) }
+                        return stop.isCompleted(at: now) ? "\(stop.timeLabel) · 已结束" : "\(stop.timeLabel) · 待完成"
+                    }()
+                    Text(pillText)
                         .font(.system(.subheadline, design: .monospaced, weight: .semibold))
                         .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 9).padding(.vertical, 5)
@@ -177,14 +288,39 @@ struct Dashboard: View {
             .accessibilityHint("查看行程详情")
             if url != nil || stop.nextDepartureReminder(after: now) != nil {
                 HStack(spacing: 8) {
-                    if let walking {
-                        Label(walking ? "步行前往" : "驾车前往", systemImage: walking ? "figure.walk" : "car.fill")
-                            .font(.caption)
+                    Menu {
+                        ForEach(TransitMode.allCases) { option in
+                            Button {
+                                legModes[stop.id] = option
+                            } label: {
+                                if option == activeMode {
+                                    Label(option.actionLabel, systemImage: "checkmark")
+                                } else {
+                                    Label(option.actionLabel, systemImage: option.icon)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: activeMode.icon)
+                            Text(activeMode.actionLabel)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Palette.accent.opacity(0.12), in: .capsule)
                     }
+                    .accessibilityLabel("出行方式，\(activeMode.actionLabel)")
+                    .accessibilityHint("点击切换步行、公共交通或驾车")
+
                     if let departure = stop.nextDepartureReminder(after: now) {
                         Label("\(departure.travelText("HH:mm", in: stop.zone)) 出发", systemImage: "bell")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     if let url {
@@ -334,7 +470,7 @@ struct Dashboard: View {
                 DashedTimelineLine()
                     .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .frame(width: 1, height: proxy.size.height)
-                    .offset(x: 59)
+                    .offset(x: 61)
             }
         }
     }
@@ -342,8 +478,9 @@ struct Dashboard: View {
     private func timelineRow(_ stop: Stop, isNext: Bool, now: Date) -> some View {
         let completed = isCompleted(stop, now: now)
         let showsReminder = !completed && !stop.reminders.isEmpty && (stop.start ?? .distantPast) > now
+        let isDropTargeted = dropTargetStopID == stop.id
         return HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 4) {
                 Text(stop.timeLabel)
                     .font(.system(.caption, design: .monospaced, weight: .semibold))
                     .foregroundStyle(isNext ? Palette.accent : Palette.muted)
@@ -354,11 +491,11 @@ struct Dashboard: View {
                         .foregroundStyle(Palette.muted)
                 }
                 if !stop.tickets.isEmpty {
-                    ticketButton(stop)
+                    ticketButton(stop, size: 38)
                         .padding(.top, 2)
                 }
             }
-            .frame(width: 46, alignment: .trailing)
+            .frame(width: 48, alignment: .trailing)
             .padding(.top, 4)
 
             VStack(spacing: 0) {
@@ -379,14 +516,49 @@ struct Dashboard: View {
             }
             .buttonStyle(.plain)
             .opacity(completed ? 0.5 : 1)
-            .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
-            .contextMenu { stopActions(stop) }
-            .accessibilityActions { stopActions(stop) }
+            .contentShape(.contextMenuPreview, .rect(cornerRadius: 16))
+            .contentShape(.dragPreview, .rect(cornerRadius: 16))
+            .draggable(DragPayload.timed(stop.id))
+            .contextMenu { stopActions(stop, now: now) }
+            .accessibilityActions { stopActions(stop, now: now) }
+            .dropDestination(for: String.self) { items, _ in
+                dropTargetStopID = nil
+                guard let raw = items.first,
+                      let draggedID = DragPayload.timedID(from: raw),
+                      draggedID != stop.id else { return false }
+                return reorderTimed(draggedID, onto: stop)
+            } isTargeted: { targeted in
+                if targeted {
+                    dropTargetStopID = stop.id
+                } else if dropTargetStopID == stop.id {
+                    dropTargetStopID = nil
+                }
+            }
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isDropTargeted {
+                    Text("松手调换至 \(stop.timeLabel)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.background)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Palette.accent, in: .capsule)
+                        .offset(x: -8, y: -10)
+                        .allowsHitTesting(false)
+                }
+            }
         }
     }
 
     private func scheduleCard(_ stop: Stop, isNext: Bool, completed: Bool, showsReminder: Bool, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let memoEntries = stop.allMemoEntries
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 9) {
                 KindIcon(kind: stop.kind, size: 34, icon: stop.displayIcon)
                 VStack(alignment: .leading, spacing: 2) {
@@ -442,19 +614,8 @@ struct Dashboard: View {
                 .padding(.leading, 2)
             }
 
-            if let memo = memoText(stop) {
-                HStack(spacing: 5) {
-                    Image(systemName: "note.text")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text(memo)
-                        .lineLimit(1)
-                }
-                .font(.caption2)
-                .foregroundStyle(Palette.muted)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.ice.opacity(0.45), in: .rect(cornerRadius: 8))
+            if !memoEntries.isEmpty {
+                memoEntriesBox(memoEntries)
             }
         }
         .padding(12)
@@ -474,6 +635,31 @@ struct Dashboard: View {
         }
     }
 
+    private func memoEntriesBox(_ entries: [StopMemoEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                if index > 0 {
+                    Divider().opacity(0.45)
+                }
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: entry.kind.icon)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(entry.kind == .booking ? Palette.accent : Palette.muted)
+                        .padding(.top, 2)
+                    Text(entry.displayText)
+                        .font(.caption2)
+                        .foregroundStyle(Palette.ink.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.ice.opacity(0.45), in: .rect(cornerRadius: 8))
+    }
+
     private func connector(from current: Stop, to next: Stop, now: Date, unscheduled: [Stop]) -> some View {
         let interval = gapInterval(from: current, to: next)
         return InterStopConnectorView(
@@ -490,6 +676,9 @@ struct Dashboard: View {
                 if let interval {
                     scheduleIntoGap(id, interval: interval)
                 }
+            },
+            dropTimedBetween: { draggedID in
+                reorderTimed(draggedID, between: current, and: next)
             }
         )
     }
@@ -508,7 +697,7 @@ struct Dashboard: View {
                     .background(Palette.surface.opacity(0.75), in: .capsule)
                     .foregroundStyle(Palette.muted)
                 Spacer()
-                Text("可一键排期")
+                Text("长按拖动或一键排期")
                     .font(.caption2)
                     .foregroundStyle(Palette.muted)
             }
@@ -522,72 +711,82 @@ struct Dashboard: View {
     }
 
     private func unscheduledRow(_ stop: Stop, day: TravelDay) -> some View {
-        HStack(spacing: 9) {
-            DragHandle()
-                .frame(width: 12, height: 24)
-                .contentShape(.rect)
-                .draggable(stop.id.uuidString)
-                .accessibilityHidden(true)
-            Button {
-                openStop(stop.id)
-            } label: {
-                HStack(spacing: 9) {
-                    KindIcon(kind: stop.kind, size: 34, icon: unscheduledIcon(stop))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(stop.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Palette.ink)
-                            .lineLimit(1)
-                        if let memo = memoText(stop) {
-                            Text(memo)
-                                .font(.caption2)
-                                .foregroundStyle(Palette.muted)
-                                .lineLimit(1)
+        let memoEntries = stop.allMemoEntries
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) {
+                DragHandle()
+                    .frame(width: 12, height: 24)
+                    .accessibilityHidden(true)
+                Button {
+                    openStop(stop.id)
+                } label: {
+                    HStack(spacing: 9) {
+                        KindIcon(kind: stop.kind, size: 34, icon: unscheduledIcon(stop))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(stop.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            if let place = placeLine(stop) {
+                                Text(place)
+                                    .font(.caption2)
+                                    .foregroundStyle(Palette.muted)
+                                    .lineLimit(1)
+                            }
                         }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .contentShape(.rect)
                 }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            if !stop.tickets.isEmpty {
-                ticketButton(stop)
-            }
-            Button {
-                activeSheet = .quickSchedule(QuickScheduleTarget(id: stop.id, day: day,
-                                                                 zoneID: stop.zoneID, title: stop.title))
-            } label: {
-                Label("排入", systemImage: "plus")
+                .buttonStyle(.plain)
+                if !stop.tickets.isEmpty {
+                    ticketButton(stop, size: 34)
+                }
+                Button {
+                    activeSheet = .quickSchedule(QuickScheduleTarget(id: stop.id, day: day,
+                                                                     zoneID: stop.zoneID, title: stop.title))
+                } label: {
+                    Label("排入", systemImage: "plus")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+                Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.glass)
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Palette.muted)
-                .accessibilityHidden(true)
+            if !memoEntries.isEmpty {
+                memoEntriesBox(memoEntries)
+                    .padding(.leading, 21)
+            }
         }
         .padding(12)
         .background(Palette.surface.opacity(0.68), in: .rect(cornerRadius: 14))
         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge) }
+        .contentShape(.dragPreview, .rect(cornerRadius: 14))
+        .draggable(DragPayload.unscheduled(stop.id))
     }
 
-    private func ticketButton(_ stop: Stop) -> some View {
+    private func ticketButton(_ stop: Stop, size: CGFloat = 38) -> some View {
         Button {
             activeSheet = .tickets(TicketCollection(title: stop.title, tickets: stop.tickets))
         } label: {
-            Image(systemName: "ticket")
-                .font(.system(size: 10, weight: .semibold))
-                .frame(width: 24, height: 24)
+            Image(systemName: "ticket.fill")
+                .font(.system(size: size >= 36 ? 15 : 13, weight: .semibold))
+                .frame(width: size, height: size)
                 .foregroundStyle(Palette.accent)
+                .contentShape(.circle)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .overlay(alignment: .topTrailing) {
                     if stop.tickets.count > 1 {
                         Text("\(stop.tickets.count)")
-                            .font(.system(size: 7, weight: .bold))
+                            .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(Palette.background)
-                            .padding(2)
-                            .background(Palette.accent, in: .circle)
-                            .offset(x: 4, y: -4)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .padding(.horizontal, 2)
+                            .background(Palette.accent, in: .capsule)
+                            .offset(x: 3, y: -3)
                     }
                 }
         }
@@ -608,10 +807,36 @@ struct Dashboard: View {
         schedule(id, at: interval.start)
     }
 
+    private func reorderTimed(_ draggedID: UUID, onto target: Stop) -> Bool {
+        guard var latest = store.trip(trip.id) else { return false }
+        let timed = latest.stops(on: target.day, timed: true).sorted {
+            ($0.start ?? .distantPast) < ($1.start ?? .distantPast)
+        }
+        guard let from = timed.firstIndex(where: { $0.id == draggedID }),
+              let to = timed.firstIndex(where: { $0.id == target.id }),
+              from != to else { return false }
+        latest.reorderTimedStop(draggedID, to: to)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.38)) { _ = store.save(latest) }
+        return true
+    }
+
+    private func reorderTimed(_ draggedID: UUID, between current: Stop, and next: Stop) -> Bool {
+        guard current.day == next.day, var latest = store.trip(trip.id) else { return false }
+        let timed = latest.stops(on: current.day, timed: true).sorted {
+            ($0.start ?? .distantPast) < ($1.start ?? .distantPast)
+        }
+        guard let from = timed.firstIndex(where: { $0.id == draggedID }),
+              let left = timed.firstIndex(where: { $0.id == current.id }),
+              let right = timed.firstIndex(where: { $0.id == next.id }),
+              from != left, from != right else { return false }
+        let targetIndex = from < right ? left : right
+        latest.reorderTimedStop(draggedID, to: targetIndex)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.38)) { _ = store.save(latest) }
+        return true
+    }
+
     private func isCompleted(_ stop: Stop, now: Date) -> Bool {
-        if stop.completedAt != nil { return true }
-        guard let start = stop.start else { return false }
-        return (stop.scheduledEnd ?? start) < now
+        stop.isCompleted(at: now)
     }
 
     private func compactDuration(_ minutes: Int?) -> String? {
@@ -630,16 +855,6 @@ struct Dashboard: View {
         let place = stop.place.trimmed.isEmpty ? stop.address.trimmed : stop.place.trimmed
         if !place.isEmpty { parts.append(place) }
         if let minutes = stop.durationMinutes, minutes > 0 { parts.append(durationText(minutes)) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private func memoText(_ stop: Stop) -> String? {
-        var parts: [String] = []
-        if !stop.bookingCode.trimmed.isEmpty { parts.append("预约号 \(stop.bookingCode.trimmed)") }
-        if let first = stop.notes.split(whereSeparator: { $0.isNewline }).first {
-            let line = String(first).trimmed
-            if !line.isEmpty { parts.append(line) }
-        }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -673,28 +888,32 @@ struct Dashboard: View {
     }
 
     @ViewBuilder
-    private func stopActions(_ stop: Stop) -> some View {
-        Button(stop.completedAt == nil ? "标记已完成" : "取消完成") { setCompleted(stop.id, completed: stop.completedAt == nil) }
-        Button("改时间") {
+    private func stopActions(_ stop: Stop, now: Date) -> some View {
+        let completed = stop.isCompleted(at: now)
+        Button(completed ? "标记为未完成" : "标记为已完成",
+               systemImage: completed ? "arrow.uturn.backward.circle" : "checkmark.circle") {
+            setCompleted(stop.id, completed: !completed)
+        }
+        Button("改时间", systemImage: "clock") {
             activeSheet = .quickSchedule(QuickScheduleTarget(id: stop.id, day: stop.day, zoneID: stop.zoneID, title: stop.title))
         }
-        Button("移回待安排") {
+        Button("移回待安排", systemImage: "tray.and.arrow.down") {
             if var latest = store.trip(trip.id) {
                 latest.reschedule(stop.id, at: nil)
                 store.save(latest)
             }
         }
-        if !stop.notes.trimmed.isEmpty {
-            Button("同步备忘到行前清单") {
+        if !stop.combinedNotesText.isEmpty {
+            Button("同步备忘到行前清单", systemImage: "checklist") {
                 if var latest = store.trip(trip.id) {
                     latest.syncMemo(for: stop)
                     store.save(latest)
                 }
             }
         }
-        let timed = trip.stops(on: stop.day, timed: true)
-        if timed.first?.id != stop.id { Button("上移") { move(stop.id, by: -1) } }
-        if timed.last?.id != stop.id { Button("下移") { move(stop.id, by: 1) } }
+        let timed = trip.stops(on: stop.day, timed: true).sorted { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
+        if timed.first?.id != stop.id { Button("上移", systemImage: "arrow.up") { move(stop.id, by: -1) } }
+        if timed.last?.id != stop.id { Button("下移", systemImage: "arrow.down") { move(stop.id, by: 1) } }
     }
 
     private func setCompleted(_ id: UUID, completed: Bool) {
@@ -702,6 +921,7 @@ struct Dashboard: View {
               let existing = latest.stops.first(where: { $0.id == id }) else { return }
         var stop = existing
         stop.completedAt = completed ? .now : nil
+        stop.manuallyIncomplete = completed ? nil : true
         latest.save(stop)
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
             _ = store.save(latest)
@@ -712,6 +932,26 @@ struct Dashboard: View {
         guard var latest = store.trip(trip.id) else { return }
         latest.moveStop(id, by: step)
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.38)) { _ = store.save(latest) }
+    }
+}
+
+private enum DragPayload {
+    static let timedPrefix = "timed:"
+    static let unscheduledPrefix = "unscheduled:"
+
+    static func timed(_ id: UUID) -> String { timedPrefix + id.uuidString }
+    static func unscheduled(_ id: UUID) -> String { unscheduledPrefix + id.uuidString }
+
+    static func timedID(from raw: String) -> UUID? {
+        guard raw.hasPrefix(timedPrefix) else { return nil }
+        return UUID(uuidString: String(raw.dropFirst(timedPrefix.count)))
+    }
+
+    static func unscheduledID(from raw: String) -> UUID? {
+        if raw.hasPrefix(unscheduledPrefix) {
+            return UUID(uuidString: String(raw.dropFirst(unscheduledPrefix.count)))
+        }
+        return UUID(uuidString: raw)
     }
 }
 
@@ -727,6 +967,8 @@ private final class InterStopTransitStore {
         let destination: TravelPlace
         let mode: RouteMode
         let configuration: RouteConfiguration
+        let departureMinuteOfDay: Int?
+        let zoneID: String
     }
 
     struct Estimate {
@@ -736,25 +978,68 @@ private final class InterStopTransitStore {
 
     static let shared = InterStopTransitStore()
     private(set) var estimates: [Request: Estimate] = [:]
+    private(set) var unavailable: Set<Request> = []
 
     private init() {}
 
-    func load(_ request: Request) async {
-        guard estimates[request] == nil else { return }
-        guard let route = await ItineraryRouting.find(from: request.source, to: request.destination,
-                                                      mode: request.mode, configuration: request.configuration),
-              !Task.isCancelled else { return }
-        if estimates.count >= 96 { estimates.removeAll(keepingCapacity: true) }
-        estimates[request] = Estimate(distance: route.distance, duration: route.expectedTravelTime)
+    func load(_ request: Request, scheduledDeparture: Date?) async {
+        guard estimates[request] == nil, !unavailable.contains(request) else { return }
+        let departure = ItineraryRouting.effectiveDepartureDate(
+            for: scheduledDeparture, zone: request.zoneID.travelZone
+        )
+        let route = await ItineraryRouting.find(from: request.source, to: request.destination,
+                                                mode: request.mode, configuration: request.configuration,
+                                                departureDate: departure)
+        guard !Task.isCancelled else { return }
+        if let route {
+            if estimates.count >= 96 { estimates.removeAll(keepingCapacity: true) }
+            estimates[request] = Estimate(distance: route.distance, duration: route.expectedTravelTime)
+            unavailable.remove(request)
+        } else {
+            if unavailable.count >= 96 { unavailable.removeAll(keepingCapacity: true) }
+            unavailable.insert(request)
+        }
     }
 }
 
-private enum TransitMode: String {
-    case foot, car
+private enum TransitMode: String, CaseIterable, Identifiable {
+    case foot, transit, car
 
-    var icon: String { self == .foot ? "figure.walk" : "car.fill" }
-    var label: String { self == .foot ? "步行" : "驾车" }
-    var toggled: TransitMode { self == .foot ? .car : .foot }
+    var id: Self { self }
+
+    var icon: String {
+        switch self {
+        case .foot: "figure.walk"
+        case .transit: "tram.fill"
+        case .car: "car.fill"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .foot: "步行"
+        case .transit: "公共交通"
+        case .car: "驾车"
+        }
+    }
+
+    var actionLabel: String {
+        switch self {
+        case .foot: "步行前往"
+        case .transit: "公共交通"
+        case .car: "驾车前往"
+        }
+    }
+
+    var routeMode: RouteMode {
+        switch self {
+        case .foot: .walking
+        case .transit: .transit
+        case .car: .driving
+        }
+    }
+
+    var mapsMode: String { routeMode.rawValue }
 }
 
 private struct InterStopConnectorView: View {
@@ -766,6 +1051,7 @@ private struct InterStopConnectorView: View {
     let unscheduled: [Stop]
     let chooseGap: (DateInterval, [Stop]) -> Void
     let dropGap: (UUID) -> Void
+    let dropTimedBetween: (UUID) -> Bool
 
     @AppStorage("travelDistance") private var distanceStyle = TravelDistance.metric
     @State private var transit = InterStopTransitStore.shared
@@ -775,21 +1061,26 @@ private struct InterStopConnectorView: View {
 
     private var source: TravelPlace { current.journey?.destination ?? current.navigablePlace }
     private var destination: TravelPlace { next.navigablePlace }
+    private var scheduledDeparture: Date? { current.scheduledEnd ?? current.start ?? next.start }
     private var mode: TransitMode {
         if let selectedMode { return selectedMode }
-        return (source.approximateDistance(to: destination) ?? 0) < 2_500 ? .foot : .car
+        return (source.approximateDistance(to: destination) ?? 0) < 1_500 ? .foot : .car
     }
     private var request: InterStopTransitStore.Request? {
         guard source.coordinates != nil, destination.coordinates != nil,
               source.mapsDestination != destination.mapsDestination else { return nil }
-        return .init(source: source, destination: destination, mode: mode == .foot ? .walking : .driving,
-                     configuration: .current)
+        let minuteOfDay: Int? = scheduledDeparture.map { date in
+            let parts = TravelDay.calendar(current.zone).dateComponents([.hour, .minute], from: date)
+            return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        }
+        return .init(source: source, destination: destination, mode: mode.routeMode,
+                     configuration: .current, departureMinuteOfDay: minuteOfDay, zoneID: current.zoneID)
     }
 
     var body: some View {
         let request = request
         HStack(alignment: .top, spacing: 8) {
-            Color.clear.frame(width: 46, height: 1)
+            Color.clear.frame(width: 48, height: 1)
             Color.clear
                 .frame(width: 1)
                 .frame(maxHeight: .infinity)
@@ -813,19 +1104,23 @@ private struct InterStopConnectorView: View {
         }
         .task(id: request) {
             loadingRequest = nil
-            guard let request, transit.estimates[request] == nil else { return }
+            guard let request, transit.estimates[request] == nil, !transit.unavailable.contains(request) else { return }
             loadingRequest = request
-            await transit.load(request)
+            await transit.load(request, scheduledDeparture: scheduledDeparture)
             if !Task.isCancelled { loadingRequest = nil }
         }
         .dropDestination(for: String.self) { items, _ in
+            guard let raw = items.first else { return false }
+            if let timedID = DragPayload.timedID(from: raw) {
+                return dropTimedBetween(timedID)
+            }
             guard gapInterval != nil,
-                  let raw = items.first,
-                  let id = UUID(uuidString: raw), unscheduled.contains(where: { $0.id == id }) else { return false }
+                  let id = DragPayload.unscheduledID(from: raw),
+                  unscheduled.contains(where: { $0.id == id }) else { return false }
             dropGap(id)
             return true
         } isTargeted: { targeted in
-            isDropTargeted = targeted && gapInterval != nil
+            isDropTargeted = targeted
         }
         .overlay {
             if isDropTargeted {
@@ -839,9 +1134,15 @@ private struct InterStopConnectorView: View {
 
     private func transitSummary(_ request: InterStopTransitStore.Request?) -> String? {
         if let request, let estimate = transit.estimates[request] {
-            return "\(distanceText(estimate.distance)) · 约 \(minutesText(estimate.duration))"
+            if estimate.distance > 0 {
+                return "\(distanceText(estimate.distance)) · 约 \(minutesText(estimate.duration))"
+            }
+            return "约 \(minutesText(estimate.duration))"
         }
         if let request, loadingRequest == request { return "正在计算路线…" }
+        if let request, mode == .transit, transit.unavailable.contains(request) {
+            return "暂无公共交通方案"
+        }
         if let straight = source.approximateDistance(to: destination) {
             return "直线约 \(distanceText(straight))"
         }
@@ -884,14 +1185,24 @@ private struct InterStopConnectorView: View {
     }
 
     private var modeButton: some View {
-        Button {
-            selectedMode = mode.toggled
+        Menu {
+            ForEach(TransitMode.allCases) { option in
+                Button {
+                    selectedMode = option
+                } label: {
+                    if option == mode {
+                        Label(option.label, systemImage: "checkmark")
+                    } else {
+                        Label(option.label, systemImage: option.icon)
+                    }
+                }
+            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: mode.icon)
                 Text(mode.label)
-                Image(systemName: "arrow.left.arrow.right")
-                    .imageScale(.small)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
             }
             .font(.caption2.weight(.semibold))
             .lineLimit(1)
@@ -900,12 +1211,12 @@ private struct InterStopConnectorView: View {
         .buttonStyle(.glass)
         .tint(Palette.accent)
         .accessibilityLabel("出行方式，\(mode.label)")
-        .accessibilityHint("切换为\(mode.toggled.label)并重新计算路线")
+        .accessibilityHint("选择步行、公共交通或驾车并重新计算路线")
     }
 
     @ViewBuilder
     private var mapButton: some View {
-        if let url = next.navigationURL {
+        if let url = destination.directionsURL(from: source, mode: mode.mapsMode) ?? next.navigationURL {
             Button("地图", systemImage: "map") { openURL(url) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glass)
@@ -928,7 +1239,10 @@ private struct InterStopConnectorView: View {
 
     private func minutesText(_ seconds: Double) -> String {
         let minutes = max(1, Int((seconds / 60).rounded()))
-        return "\(minutes) 分钟"
+        if minutes < 60 { return "\(minutes) 分钟" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest > 0 ? "\(hours) 小时 \(rest) 分钟" : "\(hours) 小时"
     }
 
     private func gapText(_ minutes: Int) -> String {

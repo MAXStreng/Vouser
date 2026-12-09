@@ -200,7 +200,55 @@ struct Ticket: Codable, Identifiable {
     var image: Data
 }
 
+struct StopMemoEntry: Codable, Identifiable, Hashable {
+    enum Kind: String, Codable, CaseIterable, Identifiable {
+        case booking, note
+
+        var id: Self { self }
+
+        var label: String {
+            switch self {
+            case .booking: "订单 / 预订编号"
+            case .note: "备注"
+            }
+        }
+
+        var shortLabel: String {
+            switch self {
+            case .booking: "订单号"
+            case .note: "备注"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .booking: "number"
+            case .note: "note.text"
+            }
+        }
+
+        var placeholder: String {
+            switch self {
+            case .booking: "输入预订编号或订单信息"
+            case .note: "输入备注内容"
+            }
+        }
+    }
+
+    var id = UUID()
+    var kind: Kind = .note
+    var content = ""
+
+    var displayText: String {
+        let text = content.trimmed
+        return kind == .booking ? "预约号 \(text)" : text
+    }
+}
+
 struct Stop: Codable, Identifiable {
+    private static let legacyBookingID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+    private static let legacyNoteID = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
+
     var id = UUID()
     var title = ""
     var kind: StopKind = .sight
@@ -213,6 +261,7 @@ struct Stop: Codable, Identifiable {
     var address = ""
     var bookingCode = ""
     var notes = ""
+    var memoEntries: [StopMemoEntry]?
     var tickets: [Ticket] = []
     var reminders: [TripReminder] = []
     var mappedPlace: TravelPlace?
@@ -220,6 +269,7 @@ struct Stop: Codable, Identifiable {
     var durationMinutes: Int?
     var liveLeadMinutes: Int?
     var completedAt: Date?
+    var manuallyIncomplete: Bool?
     var unscheduledTravelTime: TimeInterval?
 
     init(day: TravelDay, zoneID: String) {
@@ -237,6 +287,50 @@ struct Stop: Codable, Identifiable {
         guard isTransport, let arrival else { return nil }
         let format = TravelDay(arrival, in: arrivalZone) == day ? "HH:mm" : "M月d日 HH:mm"
         return arrival.travelText(format, in: arrivalZone)
+    }
+
+    var allMemoEntries: [StopMemoEntry] {
+        if let memoEntries {
+            return memoEntries.filter { !$0.content.trimmed.isEmpty }
+        }
+        var items: [StopMemoEntry] = []
+        if !bookingCode.trimmed.isEmpty {
+            items.append(StopMemoEntry(id: Self.legacyBookingID, kind: .booking, content: bookingCode.trimmed))
+        }
+        if !notes.trimmed.isEmpty {
+            items.append(StopMemoEntry(id: Self.legacyNoteID, kind: .note, content: notes.trimmed))
+        }
+        return items
+    }
+
+    var bookingEntries: [StopMemoEntry] {
+        allMemoEntries.filter { $0.kind == .booking }
+    }
+
+    var noteEntries: [StopMemoEntry] {
+        allMemoEntries.filter { $0.kind == .note }
+    }
+
+    var combinedNotesText: String {
+        noteEntries.map { $0.content.trimmed }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    mutating func applyMemoEntries(_ entries: [StopMemoEntry]) {
+        let cleaned = entries.compactMap { entry -> StopMemoEntry? in
+            let text = entry.content.trimmed
+            guard !text.isEmpty else { return nil }
+            return StopMemoEntry(id: entry.id, kind: entry.kind, content: text)
+        }
+        memoEntries = cleaned
+        bookingCode = cleaned.first(where: { $0.kind == .booking })?.content ?? ""
+        notes = cleaned.filter { $0.kind == .note }.map(\.content).joined(separator: "\n")
+    }
+
+    func isCompleted(at now: Date) -> Bool {
+        if completedAt != nil { return true }
+        if manuallyIncomplete == true { return false }
+        guard let start else { return false }
+        return (scheduledEnd ?? start) < now
     }
 
     func nextDepartureReminder(after now: Date) -> Date? {
@@ -458,8 +552,9 @@ struct Trip: Codable, Identifiable {
     }
 
     mutating func syncMemo(for stop: Stop) {
-        guard !stop.notes.trimmed.isEmpty else { return }
-        let title = "\(stop.title) · \(stop.notes.trimmed)"
+        let text = stop.combinedNotesText
+        guard !text.isEmpty else { return }
+        let title = "\(stop.title) · \(text)"
         if let index = checklist.firstIndex(where: { $0.sourceStopID == stop.id }) {
             checklist[index].title = title
         } else {
@@ -483,6 +578,7 @@ struct Trip: Codable, Identifiable {
             }
             stop.arrival = nil
             stop.completedAt = nil
+            stop.manuallyIncomplete = nil
         }
         stop.start = time
         save(stop)
@@ -508,11 +604,52 @@ struct Trip: Codable, Identifiable {
         }
     }
 
+    mutating func reorderTimedStop(_ id: UUID, to targetIndex: Int) {
+        guard let sourceStop = stops.first(where: { $0.id == id }), sourceStop.start != nil else { return }
+        let day = sourceStop.day
+        let rawIndices = stops.indices.filter { stops[$0].day == day && stops[$0].start != nil }
+        let chronological = rawIndices.sorted { lhs, rhs in
+            let a = stops[lhs].start ?? .distantPast
+            let b = stops[rhs].start ?? .distantPast
+            return a == b ? lhs < rhs : a < b
+        }
+        var timed = chronological.map { stops[$0] }
+        guard let from = timed.firstIndex(where: { $0.id == id }),
+              timed.indices.contains(targetIndex), from != targetIndex else { return }
+
+        let originalStarts = timed.map(\.start)
+        let moved = timed.remove(at: from)
+        timed.insert(moved, at: targetIndex)
+
+        let low = min(from, targetIndex)
+        let high = max(from, targetIndex)
+        for k in low...high {
+            guard let newStart = originalStarts[k] else { continue }
+            if let oldStart = timed[k].start, let oldArrival = timed[k].arrival {
+                timed[k].arrival = newStart.addingTimeInterval(oldArrival.timeIntervalSince(oldStart))
+            }
+            timed[k].start = newStart
+        }
+
+        let sortedPositions = rawIndices.sorted()
+        for (offset, position) in sortedPositions.enumerated() {
+            stops[position] = timed[offset]
+        }
+    }
+
     mutating func moveStop(_ id: UUID, by step: Int) {
         guard let index = stops.firstIndex(where: { $0.id == id }) else { return }
         let stop = stops[index]
+        if stop.start != nil {
+            let timed = stops(on: stop.day, timed: true).sorted {
+                ($0.start ?? .distantPast) < ($1.start ?? .distantPast)
+            }
+            guard let current = timed.firstIndex(where: { $0.id == id }) else { return }
+            reorderTimedStop(id, to: current + step)
+            return
+        }
         let group = stops.indices.filter {
-            stops[$0].day == stop.day && (stops[$0].start == nil) == (stop.start == nil)
+            stops[$0].day == stop.day && stops[$0].start == nil
         }
         guard let position = group.firstIndex(of: index), group.indices.contains(position + step) else { return }
         stops.swapAt(index, group[position + step])

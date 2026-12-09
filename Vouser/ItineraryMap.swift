@@ -52,49 +52,92 @@ struct RouteConfiguration: Hashable {
 
 @MainActor
 enum ItineraryRouting {
-    static func find(from: TravelPlace, to: TravelPlace, mode: RouteMode,
-                     configuration: RouteConfiguration) async -> ItineraryRoute? {
-        let mainland = GeographicMapProvider.route(from: from, to: to) == .amap
-        if mode != .transit {
-            for source in configuration.sources.routeSources(mainland: mainland) {
-                if !source.usesVouserKeys && configuration.failedProviders.contains(source.provider.credentialProvider.rawValue) {
-                    continue
-                }
-                guard !Task.isCancelled else { return nil }
-                guard let commercial = try? await CommercialMapServices.shared.route(
-                    from: from, to: to, walking: mode == .walking, provider: source.provider,
-                    keys: configuration.keys.applying(source)
-                ) else { continue }
-                let points = commercial.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-                return ItineraryRoute(polyline: MKPolyline(coordinates: points, count: points.count),
-                                      expectedTravelTime: commercial.duration, distance: commercial.distance,
-                                      source: source.provider == .tomTom ? .tomTom : .amap)
-            }
-        }
-        guard !Task.isCancelled else { return nil }
-        let usesAppleFirst = mode.openStreetProfile == nil || mainland
-            || configuration.sources.globalAppleRoute
-            || configuration.sources.vouserGlobalRoute
-        if usesAppleFirst {
-            if let result = await appleRoute(from: from, to: to, mode: mode) { return result }
-            guard !Task.isCancelled else { return nil }
-            return await openStreetRoute(from: from, to: to, mode: mode)
-        }
-        if let result = await openStreetRoute(from: from, to: to, mode: mode) { return result }
-        guard !Task.isCancelled else { return nil }
-        return await appleRoute(from: from, to: to, mode: mode)
+    static func effectiveDepartureDate(for scheduled: Date?, zone: TimeZone, now: Date = .now) -> Date? {
+        guard let scheduled else { return nil }
+        let horizon = now.addingTimeInterval(7 * 24 * 3600)
+        if scheduled >= now && scheduled <= horizon { return scheduled }
+        let calendar = TravelDay.calendar(zone)
+        let parts = calendar.dateComponents([.hour, .minute], from: scheduled)
+        let today = TravelDay(now, in: zone)
+        let candidate = today.at(hour: parts.hour ?? 9, minute: parts.minute ?? 0, in: zone)
+        return candidate > now ? candidate : today.adding(1).at(hour: parts.hour ?? 9, minute: parts.minute ?? 0, in: zone)
     }
 
-    private static func appleRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode) async -> ItineraryRoute? {
+    static func find(from: TravelPlace, to: TravelPlace, mode: RouteMode,
+                     configuration: RouteConfiguration, departureDate: Date? = nil) async -> ItineraryRoute? {
+        let mainland = GeographicMapProvider.route(from: from, to: to) == .amap
+        if mode == .transit {
+            guard !Task.isCancelled else { return nil }
+            if let result = await appleRoute(from: from, to: to, mode: .transit, departureDate: departureDate) {
+                return result
+            }
+            if departureDate != nil, !Task.isCancelled {
+                return await appleRoute(from: from, to: to, mode: .transit, departureDate: nil)
+            }
+            return nil
+        }
+
+        let allowsApple = mainland
+            ? (configuration.sources.mainlandAppleRoute || configuration.sources.vouserMainlandRoute)
+            : (configuration.sources.globalAppleRoute || configuration.sources.vouserGlobalRoute)
+
+        if allowsApple {
+            guard !Task.isCancelled else { return nil }
+            if let result = await appleRoute(from: from, to: to, mode: mode, departureDate: departureDate) {
+                return result
+            }
+        }
+
+        for source in configuration.sources.routeSources(mainland: mainland) {
+            if !source.usesVouserKeys && configuration.failedProviders.contains(source.provider.credentialProvider.rawValue) {
+                continue
+            }
+            guard !Task.isCancelled else { return nil }
+            guard let commercial = try? await CommercialMapServices.shared.route(
+                from: from, to: to, walking: mode == .walking, provider: source.provider,
+                keys: configuration.keys.applying(source)
+            ) else { continue }
+            let points = commercial.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            return ItineraryRoute(polyline: MKPolyline(coordinates: points, count: points.count),
+                                  expectedTravelTime: commercial.duration, distance: commercial.distance,
+                                  source: source.provider == .tomTom ? .tomTom : .amap)
+        }
+
+        guard !Task.isCancelled else { return nil }
+        if !allowsApple {
+            if let result = await openStreetRoute(from: from, to: to, mode: mode) { return result }
+            guard !Task.isCancelled else { return nil }
+            return await appleRoute(from: from, to: to, mode: mode, departureDate: departureDate)
+        }
+        return await openStreetRoute(from: from, to: to, mode: mode)
+    }
+
+    private static func appleRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode,
+                                   departureDate: Date?) async -> ItineraryRoute? {
         guard let source = from.mapItem, let destination = to.mapItem, !Task.isCancelled else { return nil }
         let request = MKDirections.Request()
         request.source = source
         request.destination = destination
         request.transportType = mode.transport
+        if let departureDate {
+            request.departureDate = departureDate
+        }
         let directions = MKDirections(request: request)
-        guard let response = try? await directions.calculate(), let route = response.routes.first else { return nil }
-        return ItineraryRoute(polyline: route.polyline, expectedTravelTime: route.expectedTravelTime,
-                              distance: route.distance, source: .apple)
+        if let response = try? await directions.calculate(), let route = response.routes.first,
+           route.expectedTravelTime.isFinite, route.expectedTravelTime > 0 {
+            return ItineraryRoute(polyline: route.polyline, expectedTravelTime: route.expectedTravelTime,
+                                  distance: route.distance, source: .apple)
+        }
+        guard !Task.isCancelled else { return nil }
+        if mode == .transit, let eta = try? await directions.calculateETA(),
+           eta.expectedTravelTime.isFinite, eta.expectedTravelTime > 0 {
+            let coords = [from.coordinate, to.coordinate].compactMap { $0 }
+            let polyline = MKPolyline(coordinates: coords, count: coords.count)
+            let distance = eta.distance > 0 ? eta.distance : 0
+            return ItineraryRoute(polyline: polyline, expectedTravelTime: eta.expectedTravelTime,
+                                  distance: distance, source: .apple)
+        }
+        return nil
     }
 
     private static func openStreetRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode) async -> ItineraryRoute? {

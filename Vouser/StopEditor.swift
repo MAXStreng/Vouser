@@ -22,6 +22,8 @@ struct StopEditor: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var busy = false
     @State private var issue: EditorIssue?
+    @State private var memoEntries: [StopMemoEntry]
+    @State private var previewTicket: Ticket?
 
     private struct EditorIssue: Identifiable {
         var id: String { message }
@@ -51,6 +53,10 @@ struct StopEditor: View {
         _duration = State(initialValue: stop.durationMinutes ?? 60)
         _live = State(initialValue: stop.liveLeadMinutes != nil)
         _liveMinutes = State(initialValue: stop.liveLeadMinutes ?? stop.journey?.mode.suggestedLead ?? 30)
+        let entries = stop.allMemoEntries
+        _memoEntries = State(initialValue: entries.isEmpty
+            ? [StopMemoEntry(kind: .booking, content: ""), StopMemoEntry(kind: .note, content: "")]
+            : entries)
     }
 
     private var isTransport: Bool { draft.kind == .flight || draft.kind == .transit }
@@ -88,6 +94,7 @@ struct StopEditor: View {
                 busy = true
                 Task { await importTickets(selection) }
             }
+            .sheet(item: $previewTicket) { TicketPreview(ticket: $0) }
             .alert(item: $issue) { alert in
                 if alert.allowSave {
                     Alert(title: Text("检查行程"),
@@ -217,23 +224,93 @@ struct StopEditor: View {
 
     private var bookingSection: some View {
         Group {
-            Section("订单与备注") {
-                TextField("预订编号（选填）", text: $draft.bookingCode)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                TextField("备注（选填）", text: $draft.notes, axis: .vertical).lineLimit(2...6)
+            Section {
+                ForEach($memoEntries) { $entry in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Menu {
+                                ForEach(StopMemoEntry.Kind.allCases) { kind in
+                                    Button {
+                                        entry.kind = kind
+                                    } label: {
+                                        Label(kind.label, systemImage: kind.icon)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: entry.kind.icon)
+                                    Text(entry.kind.shortLabel)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 9, weight: .semibold))
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(entry.kind == .booking ? Palette.accent : Palette.muted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background((entry.kind == .booking ? Palette.accent : Palette.muted).opacity(0.1), in: .capsule)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                memoEntries.removeAll { $0.id == entry.id }
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("移除这条\(entry.kind.shortLabel)")
+                        }
+                        if entry.kind == .booking {
+                            TextField(entry.kind.placeholder, text: $entry.content, axis: .vertical)
+                                .lineLimit(1...4)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                        } else {
+                            TextField(entry.kind.placeholder, text: $entry.content, axis: .vertical)
+                                .lineLimit(2...6)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                Button {
+                    memoEntries.append(StopMemoEntry(kind: .booking, content: ""))
+                } label: {
+                    Label("添加订单 / 预订编号", systemImage: "number.square")
+                }
+                Button {
+                    memoEntries.append(StopMemoEntry(kind: .note, content: ""))
+                } label: {
+                    Label("添加备注", systemImage: "note.text.badge.plus")
+                }
+            } header: {
+                Text("订单与备注")
+            } footer: {
+                Text("可添加多条订单号与备注，并在行程卡片中完整展示。")
             }
             Section {
-                ForEach(draft.tickets) { ticket in
-                    HStack {
-                        Label(ticket.title, systemImage: "ticket")
-                        Spacer()
+                ForEach($draft.tickets) { $ticket in
+                    HStack(spacing: 12) {
+                        Button {
+                            previewTicket = ticket
+                        } label: {
+                            TicketThumbnail(data: ticket.image, size: 48)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("预览 \(ticket.title)")
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            TextField("票券名称", text: $ticket.title)
+                                .font(.subheadline.weight(.medium))
+                            Text("点击缩略图预览")
+                                .font(.caption2)
+                                .foregroundStyle(Palette.muted)
+                        }
+
                         Button(role: .destructive) {
                             draft.tickets.removeAll { $0.id == ticket.id }
                         } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("移除 \(ticket.title)")
                     }
+                    .padding(.vertical, 2)
                 }
                 if busy {
                     ProgressView("正在导入票券")
@@ -245,7 +322,7 @@ struct StopEditor: View {
             } header: {
                 Text("票券")
             } footer: {
-                Text("保存后，即使没有网络也能查看票券。")
+                Text("支持修改票券名称；保存后，即使没有网络也能查看票券。")
             }
         }
     }
@@ -346,6 +423,13 @@ struct StopEditor: View {
         stop.arrival = timed && isTransport && includeArrival ? arrival : nil
         stop.durationMinutes = timed && !isTransport && useDuration ? duration : nil
         stop.liveLeadMinutes = timed && live ? liveMinutes : nil
+        stop.applyMemoEntries(memoEntries)
+        stop.tickets = stop.tickets.enumerated().map { index, ticket in
+            var updated = ticket
+            let cleanTitle = ticket.title.trimmed
+            updated.title = cleanTitle.isEmpty ? "票券 \(index + 1)" : cleanTitle
+            return updated
+        }
         if isTransport {
             stop.journey = JourneySegment(mode: mode, origin: segment.origin, destination: segment.destination,
                                           service: mode.serviceLabel == nil ? "" : segment.service.trimmed,

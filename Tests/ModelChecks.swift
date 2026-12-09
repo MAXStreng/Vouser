@@ -395,6 +395,64 @@ enum ModelChecks {
         precondition(abs(restoredCoordinate.latitude - input.latitude) < 0.000001)
         precondition(beijing.amapDirectionsURL(from: shanghai, mode: "transit")?.absoluteString.contains("mode=bus") == true)
         precondition(sydney.googleDirectionsURL(mode: "transit")?.absoluteString.contains("travelmode=transit") == true)
+
+        let oneDegreeA = TravelPlace(name: "A", latitude: 35.0, longitude: 139.0)
+        let oneDegreeB = TravelPlace(name: "B", latitude: 36.0, longitude: 139.0)
+        if let meters = oneDegreeA.approximateDistance(to: oneDegreeB) {
+            precondition(meters > 110_000 && meters < 112_500)
+        } else { preconditionFailure("approximateDistance should return meters") }
+
+        var pastStop = Stop(day: day, zoneID: tokyo)
+        pastStop.title = "过去行程"
+        pastStop.start = now.addingTimeInterval(-7200)
+        pastStop.durationMinutes = 30
+        precondition(pastStop.isCompleted(at: now))
+        pastStop.manuallyIncomplete = true
+        precondition(!pastStop.isCompleted(at: now))
+        let roundTrippedPast = try JSONDecoder().decode(Stop.self, from: JSONEncoder().encode(pastStop))
+        precondition(!roundTrippedPast.isCompleted(at: now) && roundTrippedPast.manuallyIncomplete == true)
+        pastStop.completedAt = now
+        pastStop.manuallyIncomplete = nil
+        precondition(pastStop.isCompleted(at: now))
+
+        var memoStop = Stop(day: day, zoneID: tokyo)
+        memoStop.title = "多条备忘测试"
+        memoStop.applyMemoEntries([
+            StopMemoEntry(kind: .booking, content: "BK-001"),
+            StopMemoEntry(kind: .booking, content: "BK-002"),
+            StopMemoEntry(kind: .note, content: "第一条备注"),
+            StopMemoEntry(kind: .note, content: "   "),
+            StopMemoEntry(kind: .note, content: "第二条备注")
+        ])
+        precondition(memoStop.bookingEntries.map(\.content) == ["BK-001", "BK-002"])
+        precondition(memoStop.noteEntries.map(\.content) == ["第一条备注", "第二条备注"])
+        precondition(memoStop.bookingCode == "BK-001")
+        let decodedMemoStop = try JSONDecoder().decode(Stop.self, from: JSONEncoder().encode(memoStop))
+        precondition(decodedMemoStop.allMemoEntries.count == 4)
+
+        var orderTrip = Trip(title: "排序测试", destination: "东京", start: day, end: day, zoneID: tokyo)
+        let t0 = day.at(hour: 9, in: tokyo.travelZone)
+        let t1 = day.at(hour: 11, in: tokyo.travelZone)
+        let t2 = day.at(hour: 14, in: tokyo.travelZone)
+        var stopA = Stop(day: day, zoneID: tokyo); stopA.title = "A"; stopA.start = t0
+        var stopB = Stop(day: day, zoneID: tokyo); stopB.title = "B"; stopB.start = t1
+        var stopC = Stop(day: day, zoneID: tokyo); stopC.title = "C"; stopC.start = t2
+        stopC.kind = .transit; stopC.arrival = t2.addingTimeInterval(3600)
+        orderTrip.save(stopA); orderTrip.save(stopB); orderTrip.save(stopC)
+        orderTrip.reorderTimedStop(stopA.id, to: 1)
+        let afterBAC = orderTrip.stops(on: day, timed: true)
+        precondition(afterBAC.map(\.id) == [stopB.id, stopA.id, stopC.id])
+        precondition(afterBAC[0].start == t0 && afterBAC[1].start == t1 && afterBAC[2].start == t2)
+        orderTrip.reorderTimedStop(stopC.id, to: 0)
+        let afterCBA = orderTrip.stops(on: day, timed: true)
+        precondition(afterCBA.map(\.id) == [stopC.id, stopB.id, stopA.id])
+        precondition(afterCBA[0].start == t0 && afterCBA[0].arrival == t0.addingTimeInterval(3600))
+        precondition(afterCBA[1].start == t1 && afterCBA[2].start == t2)
+        orderTrip.moveStop(stopB.id, by: -1)
+        let afterMoveUp = orderTrip.stops(on: day, timed: true)
+        precondition(afterMoveUp.map(\.id) == [stopB.id, stopC.id, stopA.id])
+        precondition(afterMoveUp[0].start == t0 && afterMoveUp[1].start == t1 && afterMoveUp[2].start == t2)
+
         print("Vouser model checks passed")
     }
 }
