@@ -241,6 +241,8 @@ struct WorldCityCatalog {
     struct CountryBounds: Equatable, Sendable {
         let centerLatitude: Double
         let centerLongitude: Double
+        let anchorLatitude: Double
+        let anchorLongitude: Double
         let latitudeDelta: Double
         let longitudeDelta: Double
         let minLatitude: Double
@@ -360,6 +362,8 @@ struct WorldCityCatalog {
         return CountryBounds(
             centerLatitude: (paddedMinLat + paddedMaxLat) / 2,
             centerLongitude: (paddedMinLon + paddedMaxLon) / 2,
+            anchorLatitude: anchor.latitude,
+            anchorLongitude: anchor.longitude,
             latitudeDelta: latDelta,
             longitudeDelta: lonDelta,
             minLatitude: paddedMinLat,

@@ -299,12 +299,14 @@ enum ModelChecks {
         if let jpBounds = cities.countryBounds(for: "JP") {
             precondition((jpBounds.minLatitude...jpBounds.maxLatitude).contains(35.68))
             precondition((jpBounds.minLongitude...jpBounds.maxLongitude).contains(139.76))
+            precondition(abs(jpBounds.anchorLatitude - 35.69) < 0.2 && abs(jpBounds.anchorLongitude - 139.69) < 0.2)
         } else {
             preconditionFailure("Expected country bounds for JP")
         }
         if let auBounds = cities.countryBounds(for: "AU") {
             precondition((auBounds.minLatitude...auBounds.maxLatitude).contains(-33.86))
             precondition((auBounds.minLongitude...auBounds.maxLongitude).contains(151.20))
+            precondition(abs(auBounds.anchorLatitude - (-33.87)) < 0.2 && abs(auBounds.anchorLongitude - 151.21) < 0.2)
         } else {
             preconditionFailure("Expected country bounds for AU")
         }

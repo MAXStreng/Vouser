@@ -1083,6 +1083,22 @@ private struct MapAvailabilityDetailPage: View {
     }
 }
 
+struct CommercialPlaceMetadata: Hashable, Sendable {
+    var phone: String?
+    var url: URL?
+    var category: String?
+    var openingHours: String?
+
+    var isEmpty: Bool {
+        (phone?.trimmed ?? "").isEmpty && url == nil && (category?.trimmed ?? "").isEmpty && (openingHours?.trimmed ?? "").isEmpty
+    }
+}
+
+struct CommercialPlaceHit: Sendable {
+    var place: TravelPlace
+    var metadata: CommercialPlaceMetadata?
+}
+
 actor CommercialMapServices {
     static let shared = CommercialMapServices()
 
@@ -1101,14 +1117,23 @@ actor CommercialMapServices {
 
     func search(_ keyword: String, region: String, provider: GeographicMapProvider, keys: MapServiceKeys,
                 near: (latitude: Double, longitude: Double)? = nil) async throws -> [TravelPlace] {
+        try await searchDetailed(keyword, region: region, provider: provider, keys: keys, near: near).map(\.place)
+    }
+
+    func searchDetailed(_ keyword: String, region: String, provider: GeographicMapProvider, keys: MapServiceKeys,
+                        near: (latitude: Double, longitude: Double)? = nil,
+                        categorySet: String? = nil,
+                        useCategoryEndpoint: Bool = false,
+                        limit: Int = 15) async throws -> [CommercialPlaceHit] {
         let targetRegion = region.trimmed.uppercased()
+        let clampedLimit = min(max(limit, 8), 25)
         if provider != .tomTom {
             let worldwide = provider == .amapGlobal
             let key = worldwide ? keys.globalAmapWeb : keys.amapWeb
             guard !key.isEmpty else { return [] }
             var params = [URLQueryItem(name: "key", value: key),
                           URLQueryItem(name: "keywords", value: String(keyword.prefix(80))),
-                          URLQueryItem(name: "offset", value: "8"),
+                          URLQueryItem(name: "offset", value: "\(min(clampedLimit, 20))"),
                           URLQueryItem(name: "extensions", value: "base")]
             if worldwide && !targetRegion.isEmpty {
                 params.append(URLQueryItem(name: "city", value: AMapWorldRegion.adcode(for: targetRegion)))
@@ -1129,7 +1154,13 @@ actor CommercialMapServices {
                 }
                 var sourced = place
                 sourced.source = worldwide ? .amapGlobal : .amap
-                return sourced
+                let phone = entry.tel?.value.trimmed
+                let rawCategory = entry.type?.value.split(separator: ";").last.map { String($0).trimmed }
+                let meta = CommercialPlaceMetadata(phone: phone?.isEmpty == false ? phone : nil,
+                                                   url: nil,
+                                                   category: rawCategory?.isEmpty == false ? rawCategory : nil,
+                                                   openingHours: nil)
+                return CommercialPlaceHit(place: sourced, metadata: meta.isEmpty ? nil : meta)
             }
         }
 
@@ -1138,24 +1169,61 @@ actor CommercialMapServices {
         allowed.remove(charactersIn: "/?#%")
         guard let encoded = keyword.addingPercentEncoding(withAllowedCharacters: allowed) else { return [] }
         var params = [URLQueryItem(name: "key", value: keys.tomTom),
-                      URLQueryItem(name: "limit", value: "8"),
-                      URLQueryItem(name: "language", value: "zh-CN")]
+                      URLQueryItem(name: "limit", value: "\(clampedLimit)"),
+                      URLQueryItem(name: "language", value: "zh-CN"),
+                      URLQueryItem(name: "openingHours", value: "nextSevenDays")]
+        if let categorySet, !categorySet.trimmed.isEmpty {
+            params.append(URLQueryItem(name: "categorySet", value: categorySet.trimmed))
+        }
         if !targetRegion.isEmpty { params.append(URLQueryItem(name: "countrySet", value: targetRegion)) }
         if let near {
             params.append(URLQueryItem(name: "lat", value: String(format: "%.5f", locale: Locale(identifier: "en_US_POSIX"), near.latitude)))
             params.append(URLQueryItem(name: "lon", value: String(format: "%.5f", locale: Locale(identifier: "en_US_POSIX"), near.longitude)))
         }
-        let response: TomTomSearch = try await request(host: "api.tomtom.com", path: "/search/2/search/\(encoded).json",
+        let endpoint = (useCategoryEndpoint && !(categorySet?.trimmed.isEmpty ?? true))
+            ? "/search/2/categorySearch/\(encoded).json"
+            : "/search/2/search/\(encoded).json"
+        let response: TomTomSearch = try await request(host: "api.tomtom.com", path: endpoint,
                                                        items: params, encodedPath: true)
         return response.results.compactMap { item in
             let country = item.address?.countryCode?.uppercased()
             guard country != "CN", country != "CHN", item.position.point.valid,
                   targetRegion.isEmpty || country == targetRegion else { return nil }
             let address = item.address?.freeformAddress ?? ""
-            return TravelPlace(name: item.poi?.name ?? item.address?.municipality ?? address,
-                               address: address, latitude: item.position.lat, longitude: item.position.lon,
-                               source: .tomTom, countryCode: country)
+            let place = TravelPlace(name: item.poi?.name ?? item.address?.municipality ?? address,
+                                    address: address, latitude: item.position.lat, longitude: item.position.lon,
+                                    source: .tomTom, countryCode: country)
+            let phone = item.poi?.phone?.trimmed
+            let url = Self.normalizedURL(item.poi?.url)
+            let category = item.poi?.categories?.first?.trimmed
+            let hours = Self.formattedOpeningHours(item.poi?.openingHours)
+            let meta = CommercialPlaceMetadata(phone: phone?.isEmpty == false ? phone : nil,
+                                               url: url,
+                                               category: category?.isEmpty == false ? category : nil,
+                                               openingHours: hours)
+            return CommercialPlaceHit(place: place, metadata: meta.isEmpty ? nil : meta)
         }
+    }
+
+    private static func normalizedURL(_ raw: String?) -> URL? {
+        guard let text = raw?.trimmed, !text.isEmpty else { return nil }
+        if let url = URL(string: text), url.scheme != nil { return url }
+        return URL(string: "https://\(text)")
+    }
+
+    private static func formattedOpeningHours(_ hours: TomTomSearch.OpeningHours?) -> String? {
+        guard let ranges = hours?.timeRanges, !ranges.isEmpty else { return nil }
+        for range in ranges {
+            guard let sh = range.startTime?.hour, let sm = range.startTime?.minute,
+                  let eh = range.endTime?.hour, let em = range.endTime?.minute else { continue }
+            if sh == 0 && sm == 0 && ((eh == 0 && em == 0) || (eh == 23 && em == 59)) {
+                return "24 小时营业"
+            }
+            let start = String(format: "%02d:%02d", sh, sm)
+            let end = String(format: "%02d:%02d", eh, em)
+            return "\(start)–\(end)"
+        }
+        return nil
     }
 
     func route(from: TravelPlace, to: TravelPlace, walking: Bool, provider: GeographicMapProvider,
@@ -1236,6 +1304,8 @@ actor CommercialMapServices {
             let location: String?
             let address: AMapText?
             let adcode: AMapText?
+            let tel: AMapText?
+            let type: AMapText?
         }
     }
 
@@ -1280,7 +1350,26 @@ actor CommercialMapServices {
             let municipality: String?
             let freeformAddress: String?
         }
-        struct POI: Decodable { let name: String? }
+        struct POI: Decodable {
+            let name: String?
+            let phone: String?
+            let url: String?
+            let categories: [String]?
+            let openingHours: OpeningHours?
+        }
+        struct OpeningHours: Decodable {
+            let timeRanges: [TimeRange]?
+
+            struct TimeRange: Decodable {
+                let startTime: ClockPoint?
+                let endTime: ClockPoint?
+            }
+            struct ClockPoint: Decodable {
+                let date: String?
+                let hour: Int?
+                let minute: Int?
+            }
+        }
     }
 
     private struct TomTomRoutes: Decodable {
