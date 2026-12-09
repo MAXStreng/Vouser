@@ -236,7 +236,7 @@ private struct MapSourceOption: Identifiable {
 }
 
 enum MapSourceCatalog {
-    static func options(region: MapRegion, capability: MapCapability) -> [MapSourceOption] {
+    fileprivate static func options(region: MapRegion, capability: MapCapability) -> [MapSourceOption] {
         switch (region, capability) {
         case (.mainland, .baseMap):
             [MapSourceOption(id: "vouserMainlandMap", title: "Vouser 配置", kind: .vouser, enabled: \.vouserMainlandMap),
