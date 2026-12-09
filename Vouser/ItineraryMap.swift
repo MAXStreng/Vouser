@@ -309,7 +309,7 @@ struct ItineraryMap: View {
         .sheet(isPresented: $showingMapSettings) {
             NavigationStack { MapProviderSettingsPage(showsCancel: true) }
         }
-        .sheet(isPresented: $pickingRouteOrigin) {
+        .fullScreenCover(isPresented: $pickingRouteOrigin) {
             PlaceSearchSheet(initialQuery: "", context: trip.destination) { place in
                 customOrigin = place
                 routeOriginID = "custom"
@@ -319,8 +319,11 @@ struct ItineraryMap: View {
         .sheet(item: $scheduling) { stop in
             ScheduleStopSheet(trip: trip, stop: stop, initialDay: day) { requestedDay = $0 }
         }
-        .sheet(item: $choosingPlace) { stop in
-            PlaceSearchSheet(initialQuery: stop.mapQuery, initialName: stop.navigablePlace.name, context: trip.destination) { place in
+        .fullScreenCover(item: $choosingPlace) { stop in
+            PlaceSearchSheet(initialQuery: stop.mapQuery,
+                             initialName: stop.navigablePlace.name,
+                             context: trip.destination,
+                             initialPlace: stop.navigablePlace.coordinates != nil ? stop.navigablePlace : nil) { place in
                 guard var latest = store.trip(trip.id),
                       var item = latest.stops.first(where: { $0.id == stop.id }) else { return }
                 if var journey = item.journey {

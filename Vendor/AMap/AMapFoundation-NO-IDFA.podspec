@@ -6,7 +6,7 @@ Pod::Spec.new do |s|
   s.homepage         = "https://lbs.amap.com/api/ios-sdk/summary/"
   s.license          = { :type => "Copyright", :text => "Copyright © 2014 AutoNavi. All Rights Reserved.\n" }
   s.author           = "lbs.amap.com"
-  s.source           = { :http => "https://raw.githubusercontent.com/MAXStreng/Vouser/build/vouser-1.5/Vendor/AMap/AMap_iOS_Foundation_NO_IDFA_Lib_V1.9.5.zip" }
+  s.source           = { :http => "https://raw.githubusercontent.com/MAXStreng/Vouser/main/Vendor/AMap/AMap_iOS_Foundation_NO_IDFA_Lib_V1.9.5.zip" }
   s.source_files     = "AMapFoundationKit.framework/**/*.{h}"
   s.public_header_files = "AMapFoundationKit.framework/Headers/*.h"
   s.vendored_frameworks = "AMapFoundationKit.framework"

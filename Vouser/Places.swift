@@ -1,5 +1,6 @@
 import ImageIO
 import MapKit
+import Observation
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -65,8 +66,13 @@ struct PlaceEditor: View {
             Label(place.coordinates != nil ? "更改地图位置" : "在地图上搜索\(title)",
                   systemImage: place.coordinates != nil ? "mappin.circle.fill" : "magnifyingglass")
         }
-        .sheet(isPresented: $searching) {
-            PlaceSearchSheet(initialQuery: place.query, initialName: place.name, context: searchContext) { place = $0 }
+        .fullScreenCover(isPresented: $searching) {
+            PlaceSearchSheet(initialQuery: place.query,
+                             initialName: place.name,
+                             context: searchContext,
+                             initialPlace: place.coordinates != nil ? place : nil) {
+                place = $0
+            }
         }
     }
 
@@ -239,158 +245,1102 @@ private actor WorldwidePlaceSearch {
     }
 }
 
+private enum RecentPlacesStore {
+    private static let key = "vouserRecentPlacesV1"
+    private static let limit = 8
+
+    static func load() -> [TravelPlace] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let places = try? JSONDecoder().decode([TravelPlace].self, from: data) else { return [] }
+        return places.filter { !$0.label.isEmpty && $0.coordinates != nil }
+    }
+
+    static func record(_ place: TravelPlace) {
+        guard !place.label.isEmpty, place.coordinates != nil else { return }
+        var items = load().filter { !samePlace($0, place) }
+        items.insert(place, at: 0)
+        if items.count > limit { items = Array(items.prefix(limit)) }
+        if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
+    private static func samePlace(_ lhs: TravelPlace, _ rhs: TravelPlace) -> Bool {
+        if lhs.label.caseInsensitiveCompare(rhs.label) != .orderedSame { return false }
+        guard let a = lhs.coordinates, let b = rhs.coordinates else { return lhs == rhs }
+        return abs(a.latitude - b.latitude) < 0.0005 && abs(a.longitude - b.longitude) < 0.0005
+    }
+}
+
+private struct PlaceCandidate: Identifiable, Hashable {
+    let id: String
+    var place: TravelPlace
+    var categoryTitle: String?
+    var icon: String
+
+    static func make(from place: TravelPlace, categoryTitle: String? = nil, icon: String = "mappin") -> Self {
+        let coords = place.coordinates.map {
+            String(format: "%.5f,%.5f", locale: Locale(identifier: "en_US_POSIX"), $0.latitude, $0.longitude)
+        } ?? "none"
+        let key = "\(place.label)|\(coords)"
+        return Self(id: key, place: place, categoryTitle: categoryTitle ?? sourceCategory(place.source), icon: icon)
+    }
+
+    static func make(from mapItem: MKMapItem) -> Self {
+        let place = TravelPlace(mapItem: mapItem)
+        let meta = categoryMetadata(for: mapItem.pointOfInterestCategory)
+        return make(from: place, categoryTitle: meta.title, icon: meta.icon)
+    }
+
+    private static func sourceCategory(_ source: TravelPlace.Source?) -> String? {
+        switch source {
+        case .geoNames: "城市与地区"
+        case .openStreetMap: "OpenStreetMap"
+        case .amap, .amapGlobal: "高德地图"
+        case .tomTom: "TomTom"
+        case nil: nil
+        }
+    }
+
+    static func categoryMetadata(for category: MKPointOfInterestCategory?) -> (title: String?, icon: String) {
+        guard let category else { return (nil, "mappin") }
+        switch category {
+        case .restaurant, .bakery, .brewery, .winery, .foodMarket:
+            return ("餐厅美食", "fork.knife")
+        case .cafe:
+            return ("咖啡茶饮", "cup.and.saucer.fill")
+        case .hotel:
+            return ("住宿酒店", "bed.double.fill")
+        case .airport:
+            return ("机场", "airplane")
+        case .publicTransport:
+            return ("公共交通", "tram.fill")
+        case .museum:
+            return ("博物馆", "building.columns.fill")
+        case .park, .nationalPark, .campground:
+            return ("公园与自然", "leaf.fill")
+        case .beach:
+            return ("海滩", "beach.umbrella.fill")
+        case .store:
+            return ("购物商店", "bag.fill")
+        case .hospital, .pharmacy:
+            return ("医疗健康", "cross.case.fill")
+        case .parking:
+            return ("停车场", "parkingsign.circle.fill")
+        case .gasStation, .evCharger:
+            return ("加油与充电", "fuelpump.fill")
+        case .nightlife:
+            return ("夜生活", "wineglass.fill")
+        case .landmark, .castle, .fortress, .nationalMonument:
+            return ("地标景点", "camera.fill")
+        case .theater, .movieTheater, .musicVenue, .stadium, .amusementPark, .aquarium, .zoo:
+            return ("文化娱乐", "ticket.fill")
+        case .university, .school, .library:
+            return ("学校与图书馆", "book.fill")
+        default:
+            return ("地点", "mappin")
+        }
+    }
+}
+
+@MainActor
+@Observable
+private final class PlaceSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
+    private(set) var completions: [MKLocalSearchCompletion] = []
+    @ObservationIgnored private let completer: MKLocalSearchCompleter
+
+    override init() {
+        let completer = MKLocalSearchCompleter()
+        completer.resultTypes = [.address, .pointOfInterest, .query]
+        self.completer = completer
+        super.init()
+        completer.delegate = self
+    }
+
+    func update(query: String, region: MKCoordinateRegion?) {
+        let trimmed = query.trimmed
+        guard !trimmed.isEmpty, PlaceCoordinateInput.parse(trimmed) == .text else {
+            cancel()
+            return
+        }
+        if let region {
+            completer.region = region
+        }
+        completer.queryFragment = trimmed
+    }
+
+    func cancel() {
+        completer.cancel()
+        completions = []
+    }
+
+    nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        let results = Array(completer.results.prefix(8))
+        Task { @MainActor [weak self] in
+            self?.completions = results
+        }
+    }
+
+    nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        Task { @MainActor [weak self] in
+            self?.completions = []
+        }
+    }
+}
+
+private struct ApplePlaceDetailView: UIViewControllerRepresentable {
+    let mapItem: MKMapItem
+    let onDismiss: () -> Void
+
+    final class Coordinator: NSObject, MKMapItemDetailViewControllerDelegate {
+        var onDismiss: () -> Void
+
+        init(onDismiss: @escaping () -> Void) {
+            self.onDismiss = onDismiss
+        }
+
+        func mapItemDetailViewControllerDidFinish(_ detailViewController: MKMapItemDetailViewController) {
+            Task { @MainActor in onDismiss() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onDismiss: onDismiss)
+    }
+
+    func makeUIViewController(context: Context) -> MKMapItemDetailViewController {
+        let controller = MKMapItemDetailViewController(mapItem: mapItem, displaysMap: false)
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: MKMapItemDetailViewController, context: Context) {
+        context.coordinator.onDismiss = onDismiss
+        if uiViewController.mapItem !== mapItem {
+            uiViewController.mapItem = mapItem
+        }
+    }
+}
+
+@MainActor
+private enum PlaceDetailsEnrichment {
+    static func resolveAppleMapItem(for place: TravelPlace) async -> MKMapItem? {
+        guard let coord = place.coordinate else { return nil }
+        let targetLocation = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        let label = place.label
+
+        if !label.isEmpty, label != "坐标地点" {
+            let request = MKLocalSearch.Request()
+            request.naturalLanguageQuery = label
+            request.region = MKCoordinateRegion(center: coord, latitudinalMeters: 2_000, longitudinalMeters: 2_000)
+            if let response = try? await MKLocalSearch(request: request).start() {
+                let nearest = response.mapItems
+                    .map { item -> (item: MKMapItem, distance: CLLocationDistance) in
+                        let loc = CLLocation(latitude: item.location.coordinate.latitude,
+                                             longitude: item.location.coordinate.longitude)
+                        return (item, targetLocation.distance(from: loc))
+                    }
+                    .filter { $0.distance <= 1_500 }
+                    .min { $0.distance < $1.distance }
+                if let nearest { return nearest.item }
+            }
+        }
+
+        guard !Task.isCancelled else { return nil }
+        if let request = MKReverseGeocodingRequest(location: targetLocation),
+           let items = try? await request.mapItems,
+           let first = items.first,
+           !(first.name?.trimmed ?? "").isEmpty || !(first.address?.fullAddress ?? "").isEmpty {
+            return first
+        }
+        return nil
+    }
+
+    static func resolveLookAroundScene(for coordinate: CLLocationCoordinate2D,
+                                       mapItem: MKMapItem?) async -> MKLookAroundScene? {
+        if let mapItem, let scene = try? await MKLookAroundSceneRequest(mapItem: mapItem).scene {
+            return scene
+        }
+        guard !Task.isCancelled else { return nil }
+        return try? await MKLookAroundSceneRequest(coordinate: coordinate).scene
+    }
+}
+
 struct PlaceSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("travelDistance") private var distanceStyle = TravelDistance.metric
     @State private var settings = MapProviderSettings.shared
-    @State private var showingMapSettings = false
+    @StateObject private var locator = MapLocationAccess()
+    @State private var completer = PlaceSearchCompleter()
+
     let context: String
     let initialName: String
+    let initialPlace: TravelPlace?
     let selected: (TravelPlace) -> Void
+
+    @State private var sheetPresented = true
+    @State private var sheetDetent: PresentationDetent = .medium
+    @State private var showingMapSettings = false
+    @State private var satelliteStyle = false
     @State private var query: String
     @State private var region = ""
-    @State private var candidates: [TravelPlace] = []
-    @State private var choice: TravelPlace?
+    @State private var visibleRegion: MKCoordinateRegion?
+    @State private var position: MapCameraPosition = .automatic
+    @State private var mapSelection: MapSelection<String>?
+    @State private var candidates: [PlaceCandidate] = []
+    @State private var candidateMapItems: [String: MKMapItem] = [:]
+    @State private var choice: PlaceCandidate?
+    @State private var choiceMapItem: MKMapItem?
+    @State private var loadingDetail = false
+    @State private var lookAroundScene: MKLookAroundScene?
+    @State private var recents: [TravelPlace] = RecentPlacesStore.load()
     @State private var searching = false
     @State private var error: String?
-    @State private var position: MapCameraPosition = .automatic
     @State private var searchTask: Task<Void, Never>?
+    @State private var detailTask: Task<Void, Never>?
     @State private var selectionTask: Task<Void, Never>?
     @State private var resolvingZone = false
     @State private var unresolvedZone = false
+    @State private var hasInitialized = false
+    @FocusState private var searchFocused: Bool
+
+    private struct QuickCategory: Identifiable {
+        let id: String
+        let title: String
+        let icon: String
+        let tint: Color
+        let query: String
+    }
+
+    private static let quickCategories: [QuickCategory] = [
+        QuickCategory(id: "sight", title: "景点", icon: "camera.fill", tint: Palette.accent, query: "景点"),
+        QuickCategory(id: "dining", title: "餐厅", icon: "fork.knife", tint: Palette.amber, query: "餐厅"),
+        QuickCategory(id: "hotel", title: "酒店", icon: "bed.double.fill", tint: Palette.violet, query: "酒店"),
+        QuickCategory(id: "transit", title: "车站", icon: "tram.fill", tint: Palette.aqua, query: "火车站 地铁站"),
+        QuickCategory(id: "airport", title: "机场", icon: "airplane", tint: Palette.aqua, query: "机场")
+    ]
 
     init(initialQuery: String, initialName: String = "", context: String = "",
-         selected: @escaping (TravelPlace) -> Void) {
+         initialPlace: TravelPlace? = nil, selected: @escaping (TravelPlace) -> Void) {
         _query = State(initialValue: initialQuery)
         self.initialName = initialName
         self.context = context
+        self.initialPlace = initialPlace
         self.selected = selected
     }
 
+    private var displayedPins: [PlaceCandidate] {
+        if let choice, !candidates.contains(where: { $0.id == choice.id }) {
+            return [choice] + candidates
+        }
+        return candidates
+    }
+
+    private var contextPlace: TravelPlace? {
+        let key = context.trimmed
+        guard !key.isEmpty else { return nil }
+        return WorldCityCatalog.bundled?.find(key, country: "").places.first
+    }
+
+    private var focusPlace: TravelPlace? {
+        choice?.place ?? candidates.first?.place ?? initialPlace ?? contextPlace
+    }
+
+    private var usingCustomBackend: Bool {
+        MapDisplayBackend.configured(for: focusPlace, settings: settings) != nil
+    }
+
+    private var offlineSuggestions: [TravelPlace] {
+        let keyword = query.trimmed
+        guard !keyword.isEmpty, PlaceCoordinateInput.parse(keyword) == .text else { return [] }
+        return WorldCityCatalog.bundled?.find(keyword, country: region).places ?? []
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    NavigationLink {
-                        PlaceRegionSelector(selection: $region)
-                    } label: {
-                        LabeledContent("国家或地区", value: PlaceRegionSelector.label(region))
+        GeometryReader { proxy in
+            let bottomInset = mapBottomInset(for: proxy.size.height)
+            ZStack(alignment: .top) {
+                mapCanvas(bottomInset: bottomInset)
+                    .ignoresSafeArea()
+
+                HStack(alignment: .top) {
+                    GlassIconButton(icon: "xmark", title: "关闭") {
+                        closePicker()
                     }
-                    HStack {
-                        TextField("地点、地址或经纬度", text: $query)
-                            .submitLabel(.search)
-                            .onSubmit(search)
-                        Button("搜索", action: search).disabled(query.trimmed.isEmpty || searching)
-                    }
-                    if searching { ProgressView("正在搜索地点") }
-                    if let error { Text(error).foregroundStyle(.secondary) }
-                } footer: {
-                    Button("地图数据来源") { showingMapSettings = true }.font(.caption)
-                    OpenStreetMapCredit()
-                    if let geonames = URL(string: "https://www.geonames.org/") {
-                        Link("城市数据 © GeoNames", destination: geonames).font(.caption2)
-                    }
+                    Spacer()
                 }
-                if let choice, let coordinate = choice.coordinate {
-                    Section {
-                        Group {
-                            if let backend = MapDisplayBackend.configured(for: choice, settings: settings) {
-                                ConfiguredMapSurface(backend: backend,
-                                                     region: ConfiguredMapSurface.region(for: position, fallback: coordinate),
-                                                     pins: [MapSurfacePin(id: "preview", title: choice.label, coordinate: coordinate)],
-                                                     select: { _ in })
-                            } else if MapDisplayBackend.allowsApple(for: choice, settings: settings) {
-                                Map(position: $position) { Marker(choice.label, coordinate: coordinate) }
-                            } else {
-                                ContentUnavailableView("地图预览不可用", systemImage: "map",
-                                                       description: Text("可在地图数据来源中启用中国大陆底图。"))
-                            }
-                        }
-                        .frame(height: 145)
-                        .clipShape(.rect(cornerRadius: 12))
-                        if choice.source == .openStreetMap {
-                            Text(choice.mapsDestination)
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                        if let zone = choice.zoneID {
-                            LabeledContent("当地时区", value: zone)
-                                .font(.caption)
-                        } else if resolvingZone {
-                            ProgressView("正在匹配当地时区")
-                        }
-                        Button {
-                            confirm(choice)
-                        } label: {
-                            Label {
-                                Text(unresolvedZone ? "使用地点并手动确认时区" : "使用 \(choice.label)")
-                            } icon: {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
-                            }
-                        }
-                        .disabled(resolvingZone)
-                    } header: {
-                        Text("地图预览")
-                    } footer: {
-                        if unresolvedZone {
-                            Text("暂时无法匹配当地时区。可使用地点，再在表单里核对时区。")
-                        }
-                    }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                floatingMapControls
+                    .padding(.trailing, 14)
+                    .padding(.bottom, bottomInset + 14)
+            }
+        }
+        .sheet(isPresented: $sheetPresented) {
+            bottomSheetContent
+                .presentationDetents([.height(108), .medium, .large], selection: $sheetDetent)
+                .presentationDragIndicator(.visible)
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                .interactiveDismissDisabled(true)
+                .presentationCornerRadius(32)
+        }
+        .alert("当前位置", isPresented: Binding(
+            get: { locator.message != nil },
+            set: { if !$0 { locator.message = nil } }
+        )) {
+            if locator.status == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                Link("打开系统设置", destination: url)
+            }
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(locator.message ?? "")
+        }
+        .onAppear {
+            guard !hasInitialized else { return }
+            hasInitialized = true
+            configureInitialState()
+        }
+        .onChange(of: searchFocused) { _, focused in
+            if focused { sheetDetent = .large }
+        }
+        .onChange(of: settings.sources) { _, _ in resetSearchResults() }
+        .onChange(of: settings.keys) { _, _ in resetSearchResults() }
+        .onChange(of: region) { _, _ in
+            resetSearchResults()
+            if !query.trimmed.isEmpty { search() }
+        }
+        .onChange(of: query) { _, value in
+            completer.update(query: value, region: visibleRegion)
+            if value.trimmed.isEmpty {
+                searchTask?.cancel()
+                candidates = []
+                candidateMapItems = [:]
+                error = nil
+                searching = false
+            }
+        }
+        .onChange(of: locator.fix) { _, fix in
+            guard let fix else { return }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                position = .region(MKCoordinateRegion(center: fix.coordinate,
+                                                      latitudinalMeters: 1_800, longitudinalMeters: 1_800))
+            }
+        }
+        .onDisappear { cancelAllTasks() }
+    }
+
+    private func mapBottomInset(for height: CGFloat) -> CGFloat {
+        switch sheetDetent {
+        case .medium: min(height * 0.48, 390)
+        default: 116
+        }
+    }
+
+    @ViewBuilder
+    private func mapCanvas(bottomInset: CGFloat) -> some View {
+        if let backend = MapDisplayBackend.configured(for: focusPlace, settings: settings) {
+            let markers = displayedPins.compactMap { pin in
+                pin.place.coordinate.map {
+                    MapSurfacePin(id: pin.id, title: pin.place.label, coordinate: $0)
                 }
-                if !candidates.isEmpty {
-                    Section("搜索结果") {
-                        ForEach(candidates, id: \.self) { candidate in
-                            Button {
-                                show(candidate)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(candidate.label).foregroundStyle(.primary)
-                                    if !candidate.address.isEmpty {
-                                        Text(candidate.address).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .accessibilityAddTraits(choice == candidate ? .isSelected : [])
-                        }
+            }
+            ConfiguredMapSurface(backend: backend,
+                                 region: ConfiguredMapSurface.region(for: position, fallback: focusPlace?.coordinate),
+                                 pins: markers,
+                                 selected: choice?.id,
+                                 select: { id in
+                                     if let pin = displayedPins.first(where: { $0.id == id }) {
+                                         selectCandidate(pin, mapItem: candidateMapItems[pin.id])
+                                     }
+                                 })
+        } else if MapDisplayBackend.allowsApple(for: focusPlace, settings: settings) {
+            Map(position: $position, selection: $mapSelection) {
+                UserAnnotation()
+                ForEach(displayedPins) { pin in
+                    if let coordinate = pin.place.coordinate {
+                        Marker(pin.place.label, systemImage: pin.icon, coordinate: coordinate)
+                            .tint(pin.id == choice?.id ? Palette.accent : Palette.aqua)
+                            .tag(MapSelection(pin.id))
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background { TravelBackground() }
-            .navigationTitle("选择地图位置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            .mapStyle(satelliteStyle ? .hybrid(elevation: .realistic) : .standard(elevation: .realistic))
+            .mapControls {
+                MapCompass()
+                MapScaleView()
+            }
+            .safeAreaPadding(.bottom, bottomInset)
+            .onMapCameraChange(frequency: .onEnd) { context in
+                visibleRegion = context.region
+            }
+            .onChange(of: mapSelection) { _, selection in
+                handleMapSelection(selection)
+            }
+        } else {
+            ContentUnavailableView("地图预览不可用", systemImage: "map",
+                                   description: Text("可在地图数据来源中启用中国大陆底图。"))
+                .background { TravelBackground() }
+        }
+    }
+
+    private var floatingMapControls: some View {
+        VStack(spacing: 4) {
+            if !usingCustomBackend {
+                mapControlButton(icon: satelliteStyle ? "map.fill" : "globe.asia.australia.fill",
+                                 title: satelliteStyle ? "切换标准地图" : "切换卫星混合地图") {
+                    satelliteStyle.toggle()
+                }
+                Divider().frame(width: 24)
+            }
+            mapControlButton(icon: locator.locating ? "location.fill" : "location",
+                             title: "定位到当前位置") {
+                locator.locate()
+            }
+            .disabled(locator.locating)
+            if choice != nil || !candidates.isEmpty {
+                Divider().frame(width: 24)
+                mapControlButton(icon: "scope", title: "居中显示目标地点") {
+                    fitCameraToVisiblePins()
+                }
+            }
+            Divider().frame(width: 24)
+            mapControlButton(icon: "gearshape", title: "地图数据来源") {
+                showingMapSettings = true
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private func mapControlButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 40, height: 38)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    @ViewBuilder
+    private var bottomSheetContent: some View {
+        Group {
+            if let active = choice {
+                placeDetailSheet(for: active)
+            } else {
+                searchBrowseSheet
             }
         }
         .sheet(isPresented: $showingMapSettings) {
             NavigationStack { MapProviderSettingsPage(showsCancel: true) }
         }
-        .onChange(of: settings.sources) { _, _ in resetSearch() }
-        .onChange(of: settings.keys) { _, _ in resetSearch() }
-        .onChange(of: region) { _, _ in resetSearch() }
-        .onChange(of: query) { _, _ in resetSearch() }
-        .onDisappear {
-            searchTask?.cancel()
-            selectionTask?.cancel()
+    }
+
+    private func placeDetailSheet(for active: PlaceCandidate) -> some View {
+        Group {
+            if let detailItem = choiceMapItem {
+                ApplePlaceDetailView(mapItem: detailItem) {
+                    clearChoice()
+                }
+                .id(active.id)
+                .ignoresSafeArea(edges: .top)
+            } else {
+                fallbackDetailView(for: active)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            confirmationFooter(for: active.place)
         }
     }
 
-    private func resetSearch() {
+    private func fallbackDetailView(for active: PlaceCandidate) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(active.place.label)
+                            .font(.system(.title2, design: .rounded, weight: .bold))
+                            .foregroundStyle(Palette.ink)
+                        if let category = active.categoryTitle {
+                            Label(category, systemImage: active.icon)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Palette.accent)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    GlassIconButton(icon: "xmark", title: "返回搜索") {
+                        clearChoice()
+                    }
+                }
+
+                detailMetricsStrip(for: active.place)
+
+                if let scene = lookAroundScene {
+                    LookAroundPreview(initialScene: scene)
+                        .frame(height: 168)
+                        .clipShape(.rect(cornerRadius: 18))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18)
+                                .strokeBorder(Palette.edge)
+                                .allowsHitTesting(false)
+                        }
+                }
+
+                if loadingDetail {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在获取地点介绍、营业信息与实景…")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("地点信息")
+                        .font(.headline)
+                        .foregroundStyle(Palette.ink)
+                    if !active.place.address.trimmed.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("地址").font(.caption).foregroundStyle(Palette.muted)
+                            Text(active.place.address)
+                                .font(.subheadline)
+                                .foregroundStyle(Palette.ink)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if !active.place.mapsDestination.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("经纬度").font(.caption).foregroundStyle(Palette.muted)
+                            Text(active.place.mapsDestination)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Palette.ink)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if active.place.source == .openStreetMap {
+                        OpenStreetMapCredit()
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .travelPanel(radius: 18)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 18)
+            .padding(.bottom, 16)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func detailMetricsStrip(for place: TravelPlace) -> some View {
+        HStack(spacing: 10) {
+            metricTile(title: "当地时区",
+                       icon: "clock",
+                       value: place.zoneID?.zoneLabel ?? "待匹配")
+            if let fix = locator.fix, let coord = place.coordinate {
+                let meters = fix.distance(from: CLLocation(latitude: coord.latitude, longitude: coord.longitude))
+                metricTile(title: "距离",
+                           icon: "location.north",
+                           value: distanceStyle.text(meters: meters))
+            }
+            if let regionCode = place.countryCode, !regionCode.isEmpty {
+                metricTile(title: "国家或地区",
+                           icon: "globe",
+                           value: PlaceRegionSelector.label(regionCode))
+            }
+        }
+    }
+
+    private func metricTile(title: String, icon: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(Palette.muted)
+            Label(value, systemImage: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .travelPanel(radius: 14)
+    }
+
+    private func confirmationFooter(for place: TravelPlace) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                if resolvingZone {
+                    ProgressView().controlSize(.mini)
+                    Text("正在匹配当地时区…")
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                } else if unresolvedZone {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Palette.amber)
+                    Text("暂未自动匹配到当地时区，使用后可在表单中手动核对。")
+                        .font(.caption)
+                        .foregroundStyle(Palette.amber)
+                } else if let zone = place.zoneID {
+                    Image(systemName: "clock.fill")
+                        .font(.caption)
+                        .foregroundStyle(Palette.accent)
+                    Text("当地时区：\(zone)（\(zone.travelZone.utcOffsetLabel(at: .now))）")
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Button {
+                confirm(place)
+            } label: {
+                Label(unresolvedZone ? "使用此地点并手动核对时区" : "选定「\(place.label)」",
+                      systemImage: "checkmark.circle.fill")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 30)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .disabled(resolvingZone)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) {
+            Divider().opacity(0.4)
+        }
+    }
+
+    private var searchBrowseSheet: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                searchHeaderBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 10)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if searching {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("正在搜索地点…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Palette.muted)
+                            }
+                            .padding(.horizontal, 4)
+                        }
+
+                        if let error {
+                            Text(error)
+                                .font(.subheadline)
+                                .foregroundStyle(Palette.amber)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .travelPanel(radius: 14)
+                        }
+
+                        if case .point(let coordPlace) = PlaceCoordinateInput.parse(query.trimmed, name: initialName) {
+                            coordinateCard(coordPlace)
+                        }
+
+                        if !candidates.isEmpty {
+                            searchResultsSection
+                        } else if !query.trimmed.isEmpty {
+                            liveSuggestionsSection
+                        } else {
+                            idleExploreSection
+                        }
+
+                        sheetFooterCredits
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .scrollIndicators(.hidden)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private var searchHeaderBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                TextField("搜索地点、地址或经纬度", text: $query)
+                    .font(.subheadline)
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                    .onSubmit { search() }
+                if !query.isEmpty {
+                    Button("清除搜索", systemImage: "xmark.circle.fill") {
+                        query = ""
+                        resetSearchResults()
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.muted)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .glassEffect(.regular, in: .capsule)
+
+            NavigationLink {
+                PlaceRegionSelector(selection: $region)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "globe")
+                        .font(.caption.weight(.semibold))
+                    Text(region.isEmpty ? "全球" : PlaceRegionSelector.label(region))
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .accessibilityLabel("筛选国家或地区，当前为\(PlaceRegionSelector.label(region))")
+        }
+    }
+
+    private func coordinateCard(_ place: TravelPlace) -> some View {
+        Button {
+            let candidate = PlaceCandidate.make(from: place, categoryTitle: "坐标位置", icon: "mappin.and.ellipse")
+            selectCandidate(candidate, mapItem: nil)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.headline)
+                    .foregroundStyle(Palette.accent)
+                    .frame(width: 38, height: 38)
+                    .background(Palette.accent.opacity(0.14), in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.label)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.ink)
+                    Text(place.mapsDestination)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+            }
+            .padding(12)
+            .travelPanel(radius: 16)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var searchResultsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("搜索结果")
+                    .font(.headline)
+                    .foregroundStyle(Palette.ink)
+                Spacer()
+                Button("清除结果") {
+                    resetSearchResults()
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Palette.accent)
+            }
+
+            VStack(spacing: 8) {
+                ForEach(candidates) { candidate in
+                    Button {
+                        selectCandidate(candidate, mapItem: candidateMapItems[candidate.id])
+                    } label: {
+                        candidateRow(candidate)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var liveSuggestionsSection: some View {
+        let keyword = query.trimmed
+        if !offlineSuggestions.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("城市匹配")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                ForEach(offlineSuggestions.prefix(4), id: \.self) { city in
+                    let candidate = PlaceCandidate.make(from: city, categoryTitle: "城市", icon: "building.2.fill")
+                    Button {
+                        selectCandidate(candidate, mapItem: nil)
+                    } label: {
+                        candidateRow(candidate)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+
+        if !completer.completions.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("地点建议")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                VStack(spacing: 0) {
+                    ForEach(Array(completer.completions.enumerated()), id: \.offset) { index, item in
+                        Button {
+                            selectCompletion(item)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "mappin.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(Palette.aqua)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(Palette.ink)
+                                        .lineLimit(1)
+                                    if !item.subtitle.isEmpty {
+                                        Text(item.subtitle)
+                                            .font(.caption)
+                                            .foregroundStyle(Palette.muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                Image(systemName: "arrow.up.left")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Palette.muted)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if index < completer.completions.count - 1 {
+                            Divider().padding(.leading, 48)
+                        }
+                    }
+                }
+                .travelPanel(radius: 16)
+            }
+        }
+
+        Button {
+            search()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Palette.accent)
+                Text("全面搜索「\(keyword)」")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.ink)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+            }
+            .padding(14)
+            .travelPanel(radius: 16)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var idleExploreSection: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("快捷探索")
+                    .font(.headline)
+                    .foregroundStyle(Palette.ink)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 14) {
+                        if let ctx = context.trimmed.isEmpty ? nil : context.trimmed {
+                            quickExploreButton(title: ctx, icon: "mappin.and.ellipse", tint: Palette.success) {
+                                query = ctx
+                                search()
+                            }
+                        }
+                        ForEach(Self.quickCategories) { item in
+                            quickExploreButton(title: item.title, icon: item.icon, tint: item.tint) {
+                                let trimmedContext = context.trimmed
+                                let fullQuery = trimmedContext.isEmpty ? item.query : "\(trimmedContext) \(item.query)"
+                                query = fullQuery
+                                search()
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+            }
+
+            if !recents.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("最近使用")
+                            .font(.headline)
+                            .foregroundStyle(Palette.ink)
+                        Spacer()
+                        Button("清除") {
+                            RecentPlacesStore.clear()
+                            recents = []
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.muted)
+                    }
+                    VStack(spacing: 8) {
+                        ForEach(recents, id: \.self) { recent in
+                            let candidate = PlaceCandidate.make(from: recent)
+                            Button {
+                                selectCandidate(candidate, mapItem: nil)
+                            } label: {
+                                candidateRow(candidate)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func quickExploreButton(title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 54, height: 54)
+                    .glassEffect(.regular.tint(tint.opacity(0.14)).interactive(), in: .circle)
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .frame(maxWidth: 64)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func candidateRow(_ candidate: PlaceCandidate) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: candidate.icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.accent)
+                .frame(width: 36, height: 36)
+                .background(Palette.accent.opacity(0.13), in: .circle)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(candidate.place.label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                if !candidate.place.address.isEmpty {
+                    Text(candidate.place.address)
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(2)
+                } else if let category = candidate.categoryTitle {
+                    Text(category)
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Palette.muted)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .travelPanel(radius: 16)
+    }
+
+    private var sheetFooterCredits: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button("地图数据来源") { showingMapSettings = true }
+                .font(.caption)
+            HStack(spacing: 10) {
+                OpenStreetMapCredit()
+                if let geonames = URL(string: "https://www.geonames.org/") {
+                    Link("城市数据 © GeoNames", destination: geonames).font(.caption2)
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func configureInitialState() {
+        if let initialPlace, initialPlace.coordinate != nil {
+            let candidate = PlaceCandidate.make(from: initialPlace)
+            selectCandidate(candidate, mapItem: nil)
+        } else if !query.trimmed.isEmpty {
+            search()
+        } else if let ctx = contextPlace, let coordinate = ctx.coordinate {
+            position = .region(MKCoordinateRegion(center: coordinate,
+                                                  latitudinalMeters: 25_000, longitudinalMeters: 25_000))
+        }
+    }
+
+    private func resetSearchResults() {
         searchTask?.cancel()
-        cancelZoneLookup()
         candidates = []
-        choice = nil
+        candidateMapItems = [:]
         error = nil
         searching = false
+    }
+
+    private func clearChoice() {
+        detailTask?.cancel()
+        cancelZoneLookup()
+        choice = nil
+        choiceMapItem = nil
+        lookAroundScene = nil
+        loadingDetail = false
+        mapSelection = nil
+        if !candidates.isEmpty {
+            fitCameraToVisiblePins()
+        }
     }
 
     private func search() {
         let keyword = query.trimmed
         guard !keyword.isEmpty else { return }
-        resetSearch()
+        searchFocused = false
+        searchTask?.cancel()
+        error = nil
+
         switch PlaceCoordinateInput.parse(keyword, name: initialName) {
         case .point(let place):
-            show(place)
+            let candidate = PlaceCandidate.make(from: place, categoryTitle: "坐标位置", icon: "mappin.and.ellipse")
+            candidates = [candidate]
+            candidateMapItems = [:]
+            selectCandidate(candidate, mapItem: nil)
             return
         case .outOfRange:
             error = "坐标请按「纬度, 经度」输入。纬度须在 −90 至 90，经度须在 −180 至 180。"
@@ -412,10 +1362,24 @@ struct PlaceSearchSheet: View {
                                                                          keys: keys, sources: sources,
                                                                          failedRouteProviders: failedRouteProviders)
                 guard !Task.isCancelled else { return }
-                var seen: Set<TravelPlace> = []
-                candidates = results.filter { !$0.label.isEmpty && $0.coordinate != nil && seen.insert($0).inserted }
-                if let first = candidates.first {
-                    show(first)
+                var seen: Set<String> = []
+                var built: [PlaceCandidate] = []
+                for place in results where !place.label.isEmpty && place.coordinate != nil {
+                    let candidate = PlaceCandidate.make(from: place)
+                    if seen.insert(candidate.id).inserted {
+                        built.append(candidate)
+                    }
+                }
+                candidates = built
+                candidateMapItems = [:]
+                if built.count == 1, let sole = built.first {
+                    selectCandidate(sole, mapItem: nil)
+                } else if !built.isEmpty {
+                    choice = nil
+                    choiceMapItem = nil
+                    lookAroundScene = nil
+                    sheetDetent = .medium
+                    fitCameraToVisiblePins()
                 } else {
                     error = "没有找到地点。可试当地语言、英文，或直接输入经纬度。"
                 }
@@ -429,10 +1393,163 @@ struct PlaceSearchSheet: View {
         }
     }
 
+    private func selectCompletion(_ completion: MKLocalSearchCompletion) {
+        searchFocused = false
+        searchTask?.cancel()
+        error = nil
+        searching = true
+        let request = MKLocalSearch.Request(completion: completion)
+        if let visibleRegion { request.region = visibleRegion }
+        searchTask = Task {
+            defer { if !Task.isCancelled { searching = false } }
+            guard let response = try? await MKLocalSearch(request: request).start(),
+                  !Task.isCancelled else {
+                if !Task.isCancelled { search() }
+                return
+            }
+            var seen: Set<String> = []
+            var built: [PlaceCandidate] = []
+            var itemMap: [String: MKMapItem] = [:]
+            for item in response.mapItems {
+                let candidate = PlaceCandidate.make(from: item)
+                guard !candidate.place.label.isEmpty, candidate.place.coordinate != nil else { continue }
+                if seen.insert(candidate.id).inserted {
+                    built.append(candidate)
+                    itemMap[candidate.id] = item
+                }
+            }
+            guard !built.isEmpty else {
+                search()
+                return
+            }
+            candidates = built
+            candidateMapItems = itemMap
+            if let first = built.first {
+                selectCandidate(first, mapItem: itemMap[first.id])
+            }
+        }
+    }
+
+    private func handleMapSelection(_ selection: MapSelection<String>?) {
+        guard let selection else { return }
+        if let feature = selection.feature {
+            detailTask?.cancel()
+            loadingDetail = true
+            detailTask = Task {
+                let request = MKMapItemRequest(feature: feature)
+                if let item = try? await request.mapItem {
+                    guard !Task.isCancelled else { return }
+                    let candidate = PlaceCandidate.make(from: item)
+                    candidateMapItems[candidate.id] = item
+                    selectCandidate(candidate, mapItem: item)
+                } else {
+                    guard !Task.isCancelled else { return }
+                    let title = feature.title?.trimmed ?? ""
+                    let meta = PlaceCandidate.categoryMetadata(for: feature.pointOfInterestCategory)
+                    let fallback = TravelPlace(name: title.isEmpty ? "地图地点" : title,
+                                               latitude: feature.coordinate.latitude,
+                                               longitude: feature.coordinate.longitude)
+                    let candidate = PlaceCandidate.make(from: fallback,
+                                                        categoryTitle: meta.title,
+                                                        icon: meta.icon)
+                    selectCandidate(candidate, mapItem: nil)
+                }
+            }
+        } else if let pinID = selection.value,
+                  let pin = displayedPins.first(where: { $0.id == pinID }),
+                  pin.id != choice?.id {
+            selectCandidate(pin, mapItem: candidateMapItems[pin.id])
+        }
+    }
+
+    private func selectCandidate(_ candidate: PlaceCandidate, mapItem: MKMapItem?) {
+        cancelZoneLookup()
+        detailTask?.cancel()
+        searchFocused = false
+
+        var resolved = candidate
+        if let coordinate = resolved.place.coordinate {
+            if resolved.place.zoneID == nil {
+                resolved.place.zoneID = WorldTimeZoneIndex.bundled?.identifier(latitude: coordinate.latitude,
+                                                                                longitude: coordinate.longitude)
+            }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                position = .region(MKCoordinateRegion(center: coordinate,
+                                                      latitudinalMeters: 2_200, longitudinalMeters: 2_200))
+            }
+        }
+        choice = resolved
+        choiceMapItem = mapItem
+        lookAroundScene = nil
+        mapSelection = MapSelection(resolved.id)
+        if sheetDetent == .height(108) { sheetDetent = .medium }
+
+        let targetID = resolved.id
+        let placeSnapshot = resolved.place
+        guard let coordinate = placeSnapshot.coordinate else {
+            loadingDetail = false
+            return
+        }
+
+        loadingDetail = true
+        detailTask = Task {
+            let enrichedItem: MKMapItem?
+            if let mapItem {
+                enrichedItem = mapItem
+            } else {
+                enrichedItem = await PlaceDetailsEnrichment.resolveAppleMapItem(for: placeSnapshot)
+            }
+            guard !Task.isCancelled, choice?.id == targetID else { return }
+
+            if let enrichedItem {
+                choiceMapItem = enrichedItem
+                candidateMapItems[targetID] = enrichedItem
+                if choice?.place.zoneID == nil, let zone = enrichedItem.timeZone?.identifier {
+                    choice?.place.zoneID = zone
+                }
+                if choice?.categoryTitle == nil {
+                    let meta = PlaceCandidate.categoryMetadata(for: enrichedItem.pointOfInterestCategory)
+                    choice?.categoryTitle = meta.title
+                    if choice?.icon == "mappin" { choice?.icon = meta.icon }
+                }
+            } else {
+                let scene = await PlaceDetailsEnrichment.resolveLookAroundScene(for: coordinate, mapItem: nil)
+                guard !Task.isCancelled, choice?.id == targetID else { return }
+                lookAroundScene = scene
+            }
+            loadingDetail = false
+        }
+    }
+
+    private func fitCameraToVisiblePins() {
+        let points = displayedPins.compactMap { $0.place.coordinate }
+        if let selectedCoord = choice?.place.coordinate {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                position = .region(MKCoordinateRegion(center: selectedCoord,
+                                                      latitudinalMeters: 2_200, longitudinalMeters: 2_200))
+            }
+        } else if points.count > 1 {
+            let bounds = points.map { point -> MKMapRect in
+                let mapPoint = MKMapPoint(point)
+                return MKMapRect(x: mapPoint.x, y: mapPoint.y, width: 1, height: 1)
+            }.reduce(MKMapRect.null) { $0.union($1) }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                position = .rect(bounds.insetBy(dx: -max(6_000, bounds.width * 0.25),
+                                                dy: -max(6_000, bounds.height * 0.25)))
+            }
+        } else if let first = points.first {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                position = .region(MKCoordinateRegion(center: first,
+                                                      latitudinalMeters: 2_700, longitudinalMeters: 2_700))
+            }
+        }
+    }
+
     private func confirm(_ place: TravelPlace) {
         guard place.zoneID == nil, !unresolvedZone, let coordinate = place.coordinates else {
+            RecentPlacesStore.record(place)
             selected(place)
-            dismiss()
+            closePicker()
             return
         }
         resolvingZone = true
@@ -444,8 +1561,9 @@ struct PlaceSearchSheet: View {
             resolvingZone = false
             selectionTask = nil
             if resolved.zoneID != nil {
+                RecentPlacesStore.record(resolved)
                 selected(resolved)
-                dismiss()
+                closePicker()
             } else {
                 unresolvedZone = true
             }
@@ -474,18 +1592,17 @@ struct PlaceSearchSheet: View {
         unresolvedZone = false
     }
 
-    private func show(_ place: TravelPlace) {
-        cancelZoneLookup()
-        var resolved = place
-        if let coordinate = place.coordinate {
-            if resolved.zoneID == nil {
-                resolved.zoneID = WorldTimeZoneIndex.bundled?.identifier(latitude: coordinate.latitude,
-                                                                         longitude: coordinate.longitude)
-            }
-            position = .region(MKCoordinateRegion(center: coordinate,
-                                                  latitudinalMeters: 2_700, longitudinalMeters: 2_700))
-        }
-        choice = resolved
+    private func cancelAllTasks() {
+        searchTask?.cancel()
+        detailTask?.cancel()
+        selectionTask?.cancel()
+        completer.cancel()
+    }
+
+    private func closePicker() {
+        cancelAllTasks()
+        sheetPresented = false
+        dismiss()
     }
 }
 

@@ -92,7 +92,6 @@ struct Dashboard: View {
                             GlassIconButton(icon: "plus", title: "添加行程") { addStop(current) }
                         }
                         .padding(.vertical, 6)
-                        .background(.regularMaterial, in: .rect(cornerRadius: 16))
                     }
                 }
                 .padding(.horizontal, 20)
