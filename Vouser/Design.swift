@@ -243,7 +243,7 @@ extension View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    BrandMark()
+                    BrandMark(showName: true)
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -315,6 +315,7 @@ struct TravelBackground: View {
 }
 
 struct BrandMark: View {
+    var showName: Bool = false
     @AppStorage("selectedAppIcon") private var selectedAppIcon = ""
 
     private var iconAssetName: String {
@@ -334,12 +335,14 @@ struct BrandMark: View {
                 .renderingMode(.original)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 30, height: 30)
-                .clipShape(.rect(cornerRadius: 8.5, style: .continuous))
-            Text(verbatim: "Vouser")
-                .font(.system(size: 18, weight: .bold, design: .rounded))
-                .foregroundStyle(Palette.ink)
-                .fixedSize()
+                .frame(width: showName ? 30 : 38, height: showName ? 30 : 38)
+                .clipShape(.rect(cornerRadius: showName ? 8.5 : 11, style: .continuous))
+            if showName {
+                Text(verbatim: "Vouser")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize()
+            }
         }
         .accessibilityHidden(true)
     }

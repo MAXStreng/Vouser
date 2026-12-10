@@ -35,31 +35,69 @@ struct RouteStep: Identifiable, Hashable {
     let title: String
     let detail: String?
     let lineName: String?
+    let lineShortName: String?
+    let headsign: String?
+    let departureStop: String?
+    let arrivalStop: String?
+    let departureTime: String?
+    let arrivalTime: String?
+    let stopCount: Int?
     let distance: CLLocationDistance
     let duration: TimeInterval
+
+    init(kind: Kind,
+         title: String,
+         detail: String?,
+         lineName: String?,
+         lineShortName: String? = nil,
+         headsign: String? = nil,
+         departureStop: String? = nil,
+         arrivalStop: String? = nil,
+         departureTime: String? = nil,
+         arrivalTime: String? = nil,
+         stopCount: Int? = nil,
+         distance: CLLocationDistance,
+         duration: TimeInterval) {
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.lineName = lineName
+        self.lineShortName = lineShortName
+        self.headsign = headsign
+        self.departureStop = departureStop
+        self.arrivalStop = arrivalStop
+        self.departureTime = departureTime
+        self.arrivalTime = arrivalTime
+        self.stopCount = stopCount
+        self.distance = distance
+        self.duration = duration
+    }
 }
 
 struct ItineraryRoute {
-    enum Source: Equatable { case apple, openStreetMap, amap, tomTom, estimatedTransit }
+    enum Source: Equatable { case apple, openStreetMap, amap, tomTom, google, estimatedTransit }
     let polyline: MKPolyline
     let expectedTravelTime: TimeInterval
     let distance: CLLocationDistance
     let source: Source
     let steps: [RouteStep]
     let summary: String?
+    let fareText: String?
 
     init(polyline: MKPolyline,
          expectedTravelTime: TimeInterval,
          distance: CLLocationDistance,
          source: Source,
          steps: [RouteStep] = [],
-         summary: String? = nil) {
+         summary: String? = nil,
+         fareText: String? = nil) {
         self.polyline = polyline
         self.expectedTravelTime = expectedTravelTime
         self.distance = distance
         self.source = source
         self.steps = steps
         self.summary = summary
+        self.fareText = fareText
     }
 }
 
@@ -147,17 +185,7 @@ enum ItineraryRouting {
             if !keys.amapWeb.isEmpty,
                let amap = try? await CommercialMapServices.shared.transitRoute(from: from, to: to, keys: keys) {
                 let coords = amap.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-                let steps: [RouteStep] = amap.segments.map { seg in
-                    let kind: RouteStep.Kind
-                    switch seg.kind {
-                    case .walk: kind = .walk
-                    case .subway: kind = .subway
-                    case .bus: kind = .bus
-                    case .rail: kind = .rail
-                    }
-                    return RouteStep(kind: kind, title: seg.title, detail: seg.detail,
-                                     lineName: seg.lineName, distance: seg.distance, duration: seg.duration)
-                }
+                let steps = mapSegmentsToSteps(amap.segments)
                 let lines = steps.compactMap(\.lineName).filter { !$0.isEmpty }
                 let summary = lines.isEmpty ? nil : lines.joined(separator: " → ")
                 return ItineraryRoute(polyline: MKPolyline(coordinates: coords, count: coords.count),
@@ -165,7 +193,28 @@ enum ItineraryRouting {
                                       distance: amap.distance,
                                       source: .amap,
                                       steps: steps,
-                                      summary: summary)
+                                      summary: summary,
+                                      fareText: amap.fareText)
+            }
+        }
+
+        if !mainland && !configuration.keys.googleMaps.isEmpty {
+            let isEnglish = TravelFormatLanguage.current.isEnglish
+            if let google = try? await CommercialMapServices.shared.googleTransitRoute(
+                from: from, to: to, key: configuration.keys.googleMaps,
+                departureDate: departureDate, isEnglish: isEnglish
+            ) {
+                let coords = google.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                let steps = mapSegmentsToSteps(google.segments)
+                let lines = steps.compactMap(\.lineName).filter { !$0.isEmpty }
+                let summary = lines.isEmpty ? nil : lines.joined(separator: " → ")
+                return ItineraryRoute(polyline: MKPolyline(coordinates: coords, count: coords.count),
+                                      expectedTravelTime: google.duration,
+                                      distance: google.distance,
+                                      source: .google,
+                                      steps: steps,
+                                      summary: summary,
+                                      fareText: google.fareText)
             }
         }
 
@@ -254,6 +303,8 @@ enum ItineraryRouting {
             RouteStep(kind: rideKind, title: rideTitle,
                       detail: rideDetail,
                       lineName: (oStation != nil && dStation != nil) ? "\(oStation!.name) → \(dStation!.name)" : nil,
+                      departureStop: oStation?.name,
+                      arrivalStop: dStation?.name,
                       distance: rideDist, duration: rideSec),
             RouteStep(kind: .walk, title: walkOutTitle,
                       detail: L("约 \(max(1, Int((walkOutSec / 60).rounded()))) 分钟",
@@ -269,6 +320,33 @@ enum ItineraryRouting {
                               source: etaResult != nil ? .apple : .estimatedTransit,
                               steps: steps,
                               summary: summary)
+    }
+
+    private static func mapSegmentsToSteps(_ segments: [CommercialMapServices.TransitSegment]) -> [RouteStep] {
+        segments.map { seg in
+            let kind: RouteStep.Kind
+            switch seg.kind {
+            case .walk: kind = .walk
+            case .subway: kind = .subway
+            case .bus: kind = .bus
+            case .rail: kind = .rail
+            }
+            return RouteStep(
+                kind: kind,
+                title: seg.title,
+                detail: seg.detail,
+                lineName: seg.lineName,
+                lineShortName: seg.lineShortName,
+                headsign: seg.headsign,
+                departureStop: seg.departureStop,
+                arrivalStop: seg.arrivalStop,
+                departureTime: seg.departureTime,
+                arrivalTime: seg.arrivalTime,
+                stopCount: seg.stopCount,
+                distance: seg.distance,
+                duration: seg.duration
+            )
+        }
     }
 
     private static func appleTransitDirections(from: TravelPlace, to: TravelPlace,
@@ -805,6 +883,14 @@ struct ItineraryMap: View {
                                "~\(estimate) min · \(distanceStyle.text(meters: route.distance))"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Palette.accent)
+                        if let fare = route.fareText, !fare.isEmpty {
+                            Text(fare)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Palette.success)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Palette.success.opacity(0.12), in: .capsule)
+                        }
                         if let summary = route.summary, !summary.isEmpty {
                             Text(summary)
                                 .font(.caption2.weight(.semibold))
@@ -832,7 +918,10 @@ struct ItineraryMap: View {
                             }
                         }
                     } else if route.source == .estimatedTransit {
-                        Text("公共交通参考方案（含周边站点与换乘耗时估算）")
+                        Text("公共交通参考方案（含周边站点与换乘耗时估算；可在设置配置 Google Key 获取海外详细站表）")
+                            .font(.caption2).foregroundStyle(Palette.muted)
+                    } else if route.source == .google {
+                        Text("路线由 Google 地图计算")
                             .font(.caption2).foregroundStyle(Palette.muted)
                     } else if route.source == .amap || route.source == .tomTom || route.source == .apple {
                         Text(route.source == .amap
@@ -903,27 +992,92 @@ struct ItineraryMap: View {
 
     private func routeStepRow(_ step: RouteStep, isLast: Bool) -> some View {
         let (icon, color) = stepAppearance(step.kind)
+        let isTransitLeg = [.subway, .bus, .rail].contains(step.kind)
         return HStack(alignment: .top, spacing: 10) {
             VStack(spacing: 0) {
-                Image(systemName: icon)
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(color, in: .circle)
+                if isTransitLeg, let short = step.lineShortName, !short.isEmpty, short.count <= 4 {
+                    Text(short)
+                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 24, minHeight: 24)
+                        .background(color, in: .capsule)
+                } else {
+                    Image(systemName: icon)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(color, in: .circle)
+                }
                 if !isLast {
                     Rectangle()
                         .fill(Palette.edge)
                         .frame(width: 2)
-                        .frame(minHeight: 16)
+                        .frame(minHeight: 18)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(step.title)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                if let detail = step.detail, !detail.isEmpty {
+
+                if let headsign = step.headsign, !headsign.isEmpty {
+                    Text(L("开往 \(headsign)", "Toward \(headsign)"))
+                        .font(.caption2)
+                        .foregroundStyle(Palette.muted)
+                }
+
+                if isTransitLeg, let dep = step.departureStop, let arr = step.arrivalStop,
+                   !dep.isEmpty, !arr.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .strokeBorder(color, lineWidth: 2)
+                                .frame(width: 8, height: 8)
+                            Text(dep)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Palette.ink)
+                            Spacer()
+                            if let t = step.departureTime, !t.isEmpty {
+                                Text(t)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Palette.muted)
+                            }
+                        }
+
+                        if let detail = step.detail, !detail.isEmpty {
+                            HStack(spacing: 6) {
+                                Rectangle()
+                                    .fill(color.opacity(0.45))
+                                    .frame(width: 2, height: 14)
+                                    .padding(.leading, 3)
+                                Text(detail)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Palette.accent)
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(color)
+                                .frame(width: 8, height: 8)
+                            Text(arr)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Palette.ink)
+                            Spacer()
+                            if let t = step.arrivalTime, !t.isEmpty {
+                                Text(t)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Palette.muted)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                } else if let detail = step.detail, !detail.isEmpty {
                     Text(detail)
                         .font(.caption2)
                         .foregroundStyle(Palette.muted)
@@ -933,7 +1087,7 @@ struct ItineraryMap: View {
                         .foregroundStyle(Palette.muted)
                 }
             }
-            .padding(.bottom, isLast ? 2 : 8)
+            .padding(.bottom, isLast ? 2 : 10)
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2)

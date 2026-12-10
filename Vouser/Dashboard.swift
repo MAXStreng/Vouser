@@ -87,7 +87,7 @@ struct Dashboard: View {
                                 .id(current)
                                 .transition(.asymmetric(
                                     insertion: reduceMotion ? .opacity : .offset(x: dayDirection * 24).combined(with: .opacity),
-                                    removal: .identity
+                                    removal: reduceMotion ? .opacity : .offset(x: -dayDirection * 18).combined(with: .opacity)
                                 ))
                         }
                         .clipped()

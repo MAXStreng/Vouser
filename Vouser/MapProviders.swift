@@ -9,6 +9,7 @@ struct MapServiceKeys: Hashable, Sendable {
     var tomTom = ""
     var globalAmapWeb = ""
     var globalAmapSDK = ""
+    var googleMaps = ""
 }
 
 enum VouserBuiltInKeys {
@@ -46,7 +47,7 @@ final class MapProviderSettings {
     private init() {
         keys = MapServiceKeys(amapWeb: Self.read("amapWeb"), amapSDK: Self.read("amapSDK"),
                               tomTom: Self.read("tomTom"), globalAmapWeb: Self.read("globalAmapWeb"),
-                              globalAmapSDK: Self.read("globalAmapSDK"))
+                              globalAmapSDK: Self.read("globalAmapSDK"), googleMaps: Self.read("googleMaps"))
         amapConsent = UserDefaults.standard.bool(forKey: Self.privacyKey)
         if let data = UserDefaults.standard.data(forKey: Self.sourcesKey),
            let saved = try? JSONDecoder().decode(MapSourceOptions.self, from: data) {
@@ -57,11 +58,12 @@ final class MapProviderSettings {
     func save(_ new: MapServiceKeys, amapConsent: Bool) -> Bool {
         let values = MapServiceKeys(amapWeb: new.amapWeb.trimmed, amapSDK: new.amapSDK.trimmed,
                                     tomTom: new.tomTom.trimmed, globalAmapWeb: new.globalAmapWeb.trimmed,
-                                    globalAmapSDK: new.globalAmapSDK.trimmed)
+                                    globalAmapSDK: new.globalAmapSDK.trimmed, googleMaps: new.googleMaps.trimmed)
         let changes = [("amapWeb", keys.amapWeb, values.amapWeb),
                        ("amapSDK", keys.amapSDK, values.amapSDK), ("tomTom", keys.tomTom, values.tomTom),
                        ("globalAmapWeb", keys.globalAmapWeb, values.globalAmapWeb),
-                       ("globalAmapSDK", keys.globalAmapSDK, values.globalAmapSDK)]
+                       ("globalAmapSDK", keys.globalAmapSDK, values.globalAmapSDK),
+                       ("googleMaps", keys.googleMaps, values.googleMaps)]
             .filter { $0.1 != $0.2 }
         var written: [(String, String)] = []
         for (account, old, value) in changes {
@@ -271,6 +273,7 @@ private struct MapCapabilitySettingsPage: View {
     private enum Route: Hashable {
         case credentials(MapCredentialProvider)
         case report(MapCredentialProvider)
+        case googleTransit
     }
 
     let region: MapRegion
@@ -295,6 +298,25 @@ private struct MapCapabilitySettingsPage: View {
             } footer: {
                 Text(capabilityCopy)
             }
+            if region == .global && capability == .route {
+                Section {
+                    Button {
+                        route = .googleTransit
+                    } label: {
+                        LabeledContent {
+                            Text(settings.keys.googleMaps.isEmpty ? L("未配置", "Not Set") : L("已配置", "Configured"))
+                                .foregroundStyle(settings.keys.googleMaps.isEmpty ? Palette.muted : Palette.success)
+                        } label: {
+                            Label("Google Maps 公交路线（可选）", systemImage: "tram.fill")
+                                .foregroundStyle(Palette.ink)
+                        }
+                    }
+                } header: {
+                    Text("海外精准公共交通")
+                } footer: {
+                    Text("配置个人 Google Maps Directions API Key 后，海外地区可直接获取详细地铁/公交线路编号、换乘站点数、发车与到达时刻及参考票价。")
+                }
+            }
             if capability == .baseMap && amapSelected {
                 Section {
                     AmapPrivacyRows()
@@ -312,6 +334,8 @@ private struct MapCapabilitySettingsPage: View {
                 MapCredentialEditor(provider: provider, capability: capability)
             case .report(let provider):
                 MapAvailabilityDetailPage(provider: provider, capability: capability)
+            case .googleTransit:
+                GoogleTransitKeyEditor()
             }
         }
         .navigationTitle(capability.title)
@@ -670,6 +694,51 @@ private struct MapCredentialEditor: View {
             "同一个 API Key 同时用于底图瓦片、路线和搜索，需开启地图瓦片权限。Key 保存在本机钥匙串。"
         case (.tomTom, .route):
             "同一个 API Key 同时用于底图瓦片、路线和搜索，需开启路线权限。Key 保存在本机钥匙串。"
+        }
+    }
+}
+
+private struct GoogleTransitKeyEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var settings = MapProviderSettings.shared
+    @State private var googleKey = ""
+    @State private var savingFailed = false
+
+    var body: some View {
+        Form {
+            Section {
+                SecureField("Google Maps Directions API Key", text: $googleKey)
+            } header: {
+                Label("Google Maps 公交路线", systemImage: "tram.fill")
+            } footer: {
+                Text("需要已在 Google Cloud Console 启用 Directions API 的密钥。密钥仅保存在本机钥匙串（Keychain）中，留空并保存可移除密钥。")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .background { TravelBackground() }
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .navigationTitle("海外精准公共交通")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") {
+                    var updated = settings.keys
+                    updated.googleMaps = googleKey
+                    if settings.save(updated, amapConsent: settings.amapConsent) {
+                        dismiss()
+                    } else {
+                        savingFailed = true
+                    }
+                }
+            }
+        }
+        .onAppear {
+            googleKey = settings.keys.googleMaps
+        }
+        .alert("无法保存密钥", isPresented: $savingFailed) {
+            Button("好", role: .cancel) {}
         }
     }
 }
@@ -1236,8 +1305,43 @@ actor CommercialMapServices {
         let title: String
         let detail: String?
         let lineName: String?
+        let lineShortName: String?
+        let headsign: String?
+        let departureStop: String?
+        let arrivalStop: String?
+        let departureTime: String?
+        let arrivalTime: String?
+        let stopCount: Int?
         let distance: Double
         let duration: Double
+
+        init(kind: Kind,
+             title: String,
+             detail: String?,
+             lineName: String?,
+             lineShortName: String? = nil,
+             headsign: String? = nil,
+             departureStop: String? = nil,
+             arrivalStop: String? = nil,
+             departureTime: String? = nil,
+             arrivalTime: String? = nil,
+             stopCount: Int? = nil,
+             distance: Double,
+             duration: Double) {
+            self.kind = kind
+            self.title = title
+            self.detail = detail
+            self.lineName = lineName
+            self.lineShortName = lineShortName
+            self.headsign = headsign
+            self.departureStop = departureStop
+            self.arrivalStop = arrivalStop
+            self.departureTime = departureTime
+            self.arrivalTime = arrivalTime
+            self.stopCount = stopCount
+            self.distance = distance
+            self.duration = duration
+        }
     }
 
     struct TransitRouteResult: Sendable {
@@ -1245,6 +1349,19 @@ actor CommercialMapServices {
         let distance: Double
         let duration: Double
         let segments: [TransitSegment]
+        let fareText: String?
+
+        init(points: [MainlandMapCoordinates.Point],
+             distance: Double,
+             duration: Double,
+             segments: [TransitSegment],
+             fareText: String? = nil) {
+            self.points = points
+            self.distance = distance
+            self.duration = duration
+            self.segments = segments
+            self.fareText = fareText
+        }
     }
 
     func transitRoute(from: TravelPlace, to: TravelPlace, keys: MapServiceKeys) async throws -> TransitRouteResult? {
@@ -1312,20 +1429,18 @@ actor CommercialMapServices {
                 let viaCount = Int(bus.via_num?.value ?? "") ?? 0
                 let mins = max(1, Int((dur / 60).rounded()))
                 let stopSpan = (!dep.isEmpty && !arr.isEmpty) ? "\(dep) → \(arr)" : ""
-                let title: String
-                if !cleanLine.isEmpty && !stopSpan.isEmpty {
-                    title = "\(cleanLine) · \(stopSpan)"
-                } else if !cleanLine.isEmpty {
-                    title = cleanLine
-                } else {
-                    title = stopSpan.isEmpty ? L("乘坐公共交通", "Take Public Transit") : stopSpan
-                }
-                let stopDetail = viaCount > 0
-                    ? L("乘坐 \(viaCount + 1) 站 · 约 \(mins) 分钟", "\(viaCount + 1) stops · ~\(mins) min")
+                let title = cleanLine.isEmpty ? (stopSpan.isEmpty ? L("乘坐公共交通", "Take Public Transit") : stopSpan) : cleanLine
+                let totalStops = viaCount + 1
+                let stopDetail = totalStops > 1
+                    ? L("乘坐 \(totalStops) 站 · 约 \(mins) 分钟", "\(totalStops) stops · ~\(mins) min")
                     : L("约 \(mins) 分钟", "~\(mins) min")
                 segments.append(TransitSegment(kind: isSubway ? .subway : .bus,
                                                title: title, detail: stopDetail,
                                                lineName: cleanLine.isEmpty ? nil : cleanLine,
+                                               lineShortName: cleanLine.isEmpty ? nil : String(cleanLine.prefix(6)),
+                                               departureStop: dep.isEmpty ? nil : dep,
+                                               arrivalStop: arr.isEmpty ? nil : arr,
+                                               stopCount: totalStops,
                                                distance: dist, duration: dur))
             }
 
@@ -1338,10 +1453,13 @@ actor CommercialMapServices {
                 fallbackDistance += dist
                 fallbackDuration += dur
                 let mins = max(1, Int((dur / 60).rounded()))
-                let title = (!dep.isEmpty && !arr.isEmpty) ? "\(name) · \(dep) → \(arr)" : name
-                segments.append(TransitSegment(kind: .rail, title: title,
+                segments.append(TransitSegment(kind: .rail, title: name,
                                                detail: L("约 \(mins) 分钟", "~\(mins) min"),
-                                               lineName: name, distance: dist, duration: dur))
+                                               lineName: name,
+                                               lineShortName: String(name.prefix(6)),
+                                               departureStop: dep.isEmpty ? nil : dep,
+                                               arrivalStop: arr.isEmpty ? nil : arr,
+                                               distance: dist, duration: dur))
             }
         }
 
@@ -1367,6 +1485,133 @@ actor CommercialMapServices {
         if let city = regeo.regeocode?.addressComponent?.citycode?.value.trimmed, !city.isEmpty { return city }
         if let ad = regeo.regeocode?.addressComponent?.adcode?.value.trimmed, !ad.isEmpty { return ad }
         return nil
+    }
+
+    func googleTransitRoute(from: TravelPlace, to: TravelPlace, key: String,
+                            departureDate: Date?, isEnglish: Bool) async throws -> TransitRouteResult? {
+        guard !key.isEmpty, let a = from.coordinates, let b = to.coordinates else { return nil }
+        var params = [
+            URLQueryItem(name: "origin", value: "\(a.latitude),\(a.longitude)"),
+            URLQueryItem(name: "destination", value: "\(b.latitude),\(b.longitude)"),
+            URLQueryItem(name: "mode", value: "transit"),
+            URLQueryItem(name: "language", value: isEnglish ? "en" : "zh-CN"),
+            URLQueryItem(name: "key", value: key)
+        ]
+        if let departureDate {
+            let epoch = Int(max(Date.now.timeIntervalSince1970, departureDate.timeIntervalSince1970))
+            params.append(URLQueryItem(name: "departure_time", value: "\(epoch)"))
+        }
+        let response: GoogleDirectionsResponse = try await request(
+            host: "maps.googleapis.com",
+            path: "/maps/api/directions/json",
+            items: params
+        )
+        guard response.status == "OK", let route = response.routes?.first, let leg = route.legs?.first else {
+            return nil
+        }
+        let duration = leg.duration?.value ?? 0
+        let distance = leg.distance?.value ?? 0
+        guard duration.isFinite, duration > 0 else { return nil }
+
+        var points = Self.decodeGooglePolyline(route.overview_polyline?.points ?? "")
+        if points.count < 2 {
+            points = [
+                MainlandMapCoordinates.Point(latitude: a.latitude, longitude: a.longitude),
+                MainlandMapCoordinates.Point(latitude: b.latitude, longitude: b.longitude)
+            ]
+        }
+
+        let segments: [TransitSegment] = (leg.steps ?? []).compactMap { step in
+            let stepDist = step.distance?.value ?? 0
+            let stepDur = step.duration?.value ?? 0
+            let mins = max(1, Int((stepDur / 60).rounded()))
+            if let details = step.transit_details {
+                let vehicleType = details.line?.vehicle?.type?.uppercased() ?? ""
+                let kind: TransitSegment.Kind
+                if ["SUBWAY", "METRO_RAIL", "MONORAIL"].contains(vehicleType) {
+                    kind = .subway
+                } else if ["BUS", "INTERCITY_BUS", "TROLLEYBUS"].contains(vehicleType) {
+                    kind = .bus
+                } else {
+                    kind = .rail
+                }
+                let fullName = details.line?.name?.trimmed ?? ""
+                let shortName = details.line?.short_name?.trimmed
+                let title = !fullName.isEmpty ? fullName : (shortName ?? L("乘坐公共交通", "Take Transit"))
+                let numStops = details.num_stops
+                let detail = numStops.map { stops in
+                    L("乘坐 \(stops) 站 · 约 \(mins) 分钟", "\(stops) stops · ~\(mins) min")
+                } ?? L("约 \(mins) 分钟", "~\(mins) min")
+                return TransitSegment(
+                    kind: kind,
+                    title: title,
+                    detail: detail,
+                    lineName: shortName ?? (fullName.isEmpty ? nil : fullName),
+                    lineShortName: shortName,
+                    headsign: details.headsign?.trimmed,
+                    departureStop: details.departure_stop?.name?.trimmed,
+                    arrivalStop: details.arrival_stop?.name?.trimmed,
+                    departureTime: details.departure_time?.text?.trimmed,
+                    arrivalTime: details.arrival_time?.text?.trimmed,
+                    stopCount: numStops,
+                    distance: stepDist,
+                    duration: stepDur
+                )
+            } else {
+                let rawInstruction = Self.stripHTML(step.html_instructions ?? "").trimmed
+                let fallbackTitle = L("步行约 \(mins) 分钟（\(Int(stepDist.rounded())) 米）",
+                                      "Walk ~\(mins) min (\(Int(stepDist.rounded())) m)")
+                let title = rawInstruction.isEmpty ? fallbackTitle : rawInstruction
+                let detail = L("\(Int(stepDist.rounded())) 米 · 约 \(mins) 分钟",
+                               "\(Int(stepDist.rounded())) m · ~\(mins) min")
+                return TransitSegment(kind: .walk, title: title, detail: detail, lineName: nil,
+                                      distance: stepDist, duration: stepDur)
+            }
+        }
+        return TransitRouteResult(points: points, distance: max(0, distance), duration: duration,
+                                  segments: segments, fareText: route.fare?.text?.trimmed)
+    }
+
+    private static func stripHTML(_ html: String) -> String {
+        html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+    }
+
+    private static func decodeGooglePolyline(_ encoded: String) -> [MainlandMapCoordinates.Point] {
+        guard !encoded.isEmpty else { return [] }
+        let bytes = Array(encoded.utf8)
+        var points: [MainlandMapCoordinates.Point] = []
+        var index = 0
+        var lat = 0
+        var lon = 0
+        while index < bytes.count {
+            var result = 0
+            var shift = 0
+            var byte: Int
+            repeat {
+                guard index < bytes.count else { return points }
+                byte = Int(bytes[index]) - 63
+                index += 1
+                result |= (byte & 0x1F) << shift
+                shift += 5
+            } while byte >= 0x20
+            lat += (result & 1) != 0 ? ~(result >> 1) : (result >> 1)
+
+            result = 0
+            shift = 0
+            repeat {
+                guard index < bytes.count else { return points }
+                byte = Int(bytes[index]) - 63
+                index += 1
+                result |= (byte & 0x1F) << shift
+                shift += 5
+            } while byte >= 0x20
+            lon += (result & 1) != 0 ? ~(result >> 1) : (result >> 1)
+
+            let pt = MainlandMapCoordinates.Point(latitude: Double(lat) / 1e5, longitude: Double(lon) / 1e5)
+            if pt.valid { points.append(pt) }
+        }
+        return points
     }
 
     private static func decodeAMapPolyline(_ raw: String, toWGS: Bool) -> [MainlandMapCoordinates.Point] {
@@ -1617,6 +1862,51 @@ actor CommercialMapServices {
             let latitude: Double
             let longitude: Double
         }
+    }
+
+    private struct GoogleDirectionsResponse: Decodable {
+        let status: String
+        let routes: [GRoute]?
+
+        struct GRoute: Decodable {
+            let legs: [GLeg]?
+            let overview_polyline: GPolyline?
+            let fare: GFare?
+        }
+        struct GFare: Decodable { let text: String? }
+        struct GPolyline: Decodable { let points: String? }
+        struct GLeg: Decodable {
+            let distance: GMetric?
+            let duration: GMetric?
+            let steps: [GStep]?
+        }
+        struct GMetric: Decodable {
+            let value: Double?
+            let text: String?
+        }
+        struct GStep: Decodable {
+            let distance: GMetric?
+            let duration: GMetric?
+            let html_instructions: String?
+            let transit_details: GTransitDetails?
+        }
+        struct GTransitDetails: Decodable {
+            let departure_stop: GStop?
+            let arrival_stop: GStop?
+            let departure_time: GTime?
+            let arrival_time: GTime?
+            let headsign: String?
+            let num_stops: Int?
+            let line: GLine?
+        }
+        struct GStop: Decodable { let name: String? }
+        struct GTime: Decodable { let text: String? }
+        struct GLine: Decodable {
+            let name: String?
+            let short_name: String?
+            let vehicle: GVehicle?
+        }
+        struct GVehicle: Decodable { let type: String? }
     }
 }
 

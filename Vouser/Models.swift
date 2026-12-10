@@ -1281,12 +1281,25 @@ struct LedgerMember: Codable, Identifiable, Hashable {
     var name: String
     var isSelf: Bool = false
     var colorTone: WalletCardTone = .accent
+
+    static func selfDisplayName(language: TravelFormatLanguage = .current) -> String {
+        let profile = (UserDefaults.standard.string(forKey: "profileName") ?? "").trimmed
+        if profile.isEmpty {
+            return L("我", "Me", language: language)
+        }
+        return L("\(profile)（我）", "\(profile) (Me)", language: language)
+    }
+
+    func displayName(language: TravelFormatLanguage = .current) -> String {
+        isSelf ? Self.selfDisplayName(language: language) : name
+    }
 }
 
 struct LedgerEntry: Codable, Identifiable, Hashable {
     var id = UUID()
     var title: String
     var amount: Double
+    var taxAmount: Double? = nil
     var currency: String
     var category: ExpenseCategory = .other
     var date: Date = Date()
@@ -1295,8 +1308,13 @@ struct LedgerEntry: Codable, Identifiable, Hashable {
     var customShares: [UUID: Double]? = nil
     var splitMode: ExpenseSplitMode = .equal
     var note: String = ""
+    var receiptImages: [Data]? = nil
     var linkedStopID: UUID? = nil
     var createdAt: Date = Date()
+
+    var totalAmount: Double {
+        amount + max(0, taxAmount ?? 0)
+    }
 
     func resolvedPayerID(in members: [LedgerMember]) -> UUID? {
         if let paidByMemberID, members.contains(where: { $0.id == paidByMemberID }) {
@@ -1408,7 +1426,7 @@ struct TravelLedgerBook: Codable, Identifiable, Hashable {
                customRatesToUSD: [String: Double]? = nil,
                cachedPairs: [String: Double]? = nil) -> Double {
         entries.reduce(0) { sum, entry in
-            sum + TravelExchangeRates.convert(entry.amount, from: entry.currency, to: currency,
+            sum + TravelExchangeRates.convert(entry.totalAmount, from: entry.currency, to: currency,
                                               customRatesToUSD: customRatesToUSD, cachedPairs: cachedPairs)
         }
     }
@@ -1418,7 +1436,7 @@ struct TravelLedgerBook: Codable, Identifiable, Hashable {
                         cachedPairs: [String: Double]? = nil) -> [(category: ExpenseCategory, amount: Double)] {
         var bucket: [ExpenseCategory: Double] = [:]
         for entry in entries {
-            let value = TravelExchangeRates.convert(entry.amount, from: entry.currency, to: currency,
+            let value = TravelExchangeRates.convert(entry.totalAmount, from: entry.currency, to: currency,
                                                     customRatesToUSD: customRatesToUSD, cachedPairs: cachedPairs)
             bucket[entry.category, default: 0] += value
         }
@@ -1432,7 +1450,7 @@ struct TravelLedgerBook: Codable, Identifiable, Hashable {
         var bucket: [TravelDay: Double] = [:]
         for entry in entries {
             let day = TravelDay(entry.date, in: zone)
-            let value = TravelExchangeRates.convert(entry.amount, from: entry.currency, to: currency,
+            let value = TravelExchangeRates.convert(entry.totalAmount, from: entry.currency, to: currency,
                                                     customRatesToUSD: customRatesToUSD, cachedPairs: cachedPairs)
             bucket[day, default: 0] += value
         }
@@ -1447,7 +1465,7 @@ struct TravelLedgerBook: Codable, Identifiable, Hashable {
         var owedByID: [UUID: Double] = [:]
 
         for entry in entries {
-            let converted = TravelExchangeRates.convert(entry.amount, from: entry.currency, to: currency,
+            let converted = TravelExchangeRates.convert(entry.totalAmount, from: entry.currency, to: currency,
                                                         customRatesToUSD: customRatesToUSD, cachedPairs: cachedPairs)
             if let payerID = entry.resolvedPayerID(in: members) {
                 paidByID[payerID, default: 0] += converted

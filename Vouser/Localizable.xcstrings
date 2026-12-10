@@ -103,6 +103,40 @@
         }
       }
     },
+    "Google Maps 公交路线": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Maps Transit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Maps 公交路线"
+          }
+        }
+      }
+    },
+    "Google Maps 公交路线（可选）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Maps Transit (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Maps 公交路线（可选）"
+          }
+        }
+      }
+    },
     "Google 地图": {
       "extractionState": "manual",
       "localizations": {
@@ -800,6 +834,23 @@
         }
       }
     },
+    "从相册添加票据": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Receipts from Photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从相册添加票据"
+          }
+        }
+      }
+    },
     "从相册选封面": {
       "extractionState": "manual",
       "localizations": {
@@ -1140,6 +1191,40 @@
         }
       }
     },
+    "公共交通参考方案（含周边站点与换乘耗时估算）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transit reference route (nearby stations & transfer estimated)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公共交通参考方案（含周边站点与换乘耗时估算）"
+          }
+        }
+      }
+    },
+    "公共交通参考方案（含周边站点与换乘耗时估算；可在设置配置 Google Key 获取海外详细站表）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transit reference route (station & transfer estimate; add a Google Key in Settings for full overseas timetables)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公共交通参考方案（含周边站点与换乘耗时估算；可在设置配置 Google Key 获取海外详细站表）"
+          }
+        }
+      }
+    },
     "公制（米、公里）": {
       "extractionState": "manual",
       "localizations": {
@@ -1272,6 +1357,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "写入系统日历"
+          }
+        }
+      }
+    },
+    "写第一篇随记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write Your First Note"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写第一篇随记"
           }
         }
       }
@@ -1565,6 +1667,23 @@
         }
       }
     },
+    "分享所选照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Selected Photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享所选照片"
+          }
+        }
+      }
+    },
     "分享旅行": {
       "extractionState": "manual",
       "localizations": {
@@ -1578,6 +1697,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "分享旅行"
+          }
+        }
+      }
+    },
+    "分享旅行相册": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Trip Album"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享旅行相册"
           }
         }
       }
@@ -1871,6 +2007,23 @@
         }
       }
     },
+    "删除后文字与图片将无法恢复。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text and photos cannot be recovered after deletion."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除后文字与图片将无法恢复。"
+          }
+        }
+      }
+    },
     "删除后，该分类下的卡片将自动归入「其他票券」。": {
       "extractionState": "manual",
       "localizations": {
@@ -1884,6 +2037,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除后，该分类下的卡片将自动归入「其他票券」。"
+          }
+        }
+      }
+    },
+    "删除所选照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Selected Photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除所选照片"
+          }
+        }
+      }
+    },
+    "删除所选照片？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Selected Photos?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除所选照片？"
           }
         }
       }
@@ -1935,6 +2122,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除这个分类"
+          }
+        }
+      }
+    },
+    "删除这张图片？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Photo?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除这张图片？"
+          }
+        }
+      }
+    },
+    "删除这张照片？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Photo?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除这张照片？"
+          }
+        }
+      }
+    },
+    "删除这篇随记？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Note?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除这篇随记？"
           }
         }
       }
@@ -2088,6 +2326,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "前往「隐私与权限」管理授权"
+          }
+        }
+      }
+    },
+    "前往系统设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往系统设置"
           }
         }
       }
@@ -2483,6 +2738,23 @@
         }
       }
     },
+    "可以从上方拍照或导入新照片到此地点。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take or import new photos above to add to this place."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以从上方拍照或导入新照片到此地点。"
+          }
+        }
+      }
+    },
     "可以跳过，创建后再补行程。": {
       "extractionState": "manual",
       "localizations": {
@@ -2513,6 +2785,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "可在地图数据来源中启用中国大陆底图。"
+          }
+        }
+      }
+    },
+    "可插入待办清单、表格、照片，或点 Aa 调整文字样式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert checklists, tables, or photos, or tap Aa to style your text."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可插入待办清单、表格、照片，或点 Aa 调整文字样式。"
           }
         }
       }
@@ -2649,6 +2938,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "名称（可根据班次生成）"
+          }
+        }
+      }
+    },
+    "含税合计": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total with Tax"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "含税合计"
           }
         }
       }
@@ -3197,6 +3503,23 @@
         }
       }
     },
+    "复制文本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制文本"
+          }
+        }
+      }
+    },
     "复制诊断报告": {
       "extractionState": "manual",
       "localizations": {
@@ -3503,6 +3826,74 @@
         }
       }
     },
+    "导入到此集": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Here"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入到此集"
+          }
+        }
+      }
+    },
+    "导入照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入照片"
+          }
+        }
+      }
+    },
+    "导出全部": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出全部"
+          }
+        }
+      }
+    },
+    "导出到系统相册": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to Photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出到系统相册"
+          }
+        }
+      }
+    },
     "导航": {
       "extractionState": "manual",
       "localizations": {
@@ -3703,6 +4094,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "已开启提醒"
+          }
+        }
+      }
+    },
+    "已归档": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已归档"
+          }
+        }
+      }
+    },
+    "已归档账本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived Ledgers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已归档账本"
           }
         }
       }
@@ -4030,6 +4455,57 @@
         }
       }
     },
+    "引用块": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quote Block"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引用块"
+          }
+        }
+      }
+    },
+    "归档": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档"
+          }
+        }
+      }
+    },
+    "归类地点": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assign Location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归类地点"
+          }
+        }
+      }
+    },
     "当前位置": {
       "extractionState": "manual",
       "localizations": {
@@ -4115,6 +4591,23 @@
         }
       }
     },
+    "当前设备不支持相机": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera Unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前设备不支持相机"
+          }
+        }
+      }
+    },
     "当天地点": {
       "extractionState": "manual",
       "localizations": {
@@ -4166,6 +4659,23 @@
         }
       }
     },
+    "待办清单": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checklist"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待办清单"
+          }
+        }
+      }
+    },
     "待安排": {
       "extractionState": "manual",
       "localizations": {
@@ -4213,6 +4723,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "快速排期"
+          }
+        }
+      }
+    },
+    "恢复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复"
+          }
+        }
+      }
+    },
+    "恢复正文": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Body Text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复正文"
           }
         }
       }
@@ -4366,6 +4910,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "护照及签证"
+          }
+        }
+      }
+    },
+    "拍摄": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shoot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍摄"
+          }
+        }
+      }
+    },
+    "拍照加入": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Photo Here"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍照加入"
           }
         }
       }
@@ -4710,6 +5288,40 @@
         }
       }
     },
+    "插入分割线": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Divider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入分割线"
+          }
+        }
+      }
+    },
+    "插入当前时间": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Timestamp"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入当前时间"
+          }
+        }
+      }
+    },
     "搜索其他起点": {
       "extractionState": "manual",
       "localizations": {
@@ -4880,6 +5492,23 @@
         }
       }
     },
+    "支持批量导入相册照片或现场拍摄，系统会根据照片 GPS 位置自动匹配对应行程地点并分类归档。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import or take photos; GPS locations are automatically matched to your trip stops and grouped into albums."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持批量导入相册照片或现场拍摄，系统会根据照片 GPS 位置自动匹配对应行程地点并分类归档。"
+          }
+        }
+      }
+    },
     "收纳护照签证、机票车票、酒店确认单和门票二维码，按旅行或内容分类管理。": {
       "extractionState": "manual",
       "localizations": {
@@ -4944,6 +5573,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "数字格式"
+          }
+        }
+      }
+    },
+    "文本格式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text Format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本格式"
           }
         }
       }
@@ -5284,6 +5930,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法保存地图服务设置"
+          }
+        }
+      }
+    },
+    "无法保存密钥": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Save Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存密钥"
           }
         }
       }
@@ -6155,6 +6818,23 @@
         }
       }
     },
+    "此设备未检测到可用相机，请改为从相册选择照片。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No camera was detected on this device. Please choose a photo from your library instead."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备未检测到可用相机，请改为从相册选择照片。"
+          }
+        }
+      }
+    },
     "步骤必需授权": {
       "extractionState": "manual",
       "localizations": {
@@ -6308,6 +6988,23 @@
         }
       }
     },
+    "没有匹配的随记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Matching Notes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的随记"
+          }
+        }
+      }
+    },
     "活动时长请填写 1 至 1440 分钟。": {
       "extractionState": "manual",
       "localizations": {
@@ -6372,6 +7069,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "测试定位"
+          }
+        }
+      }
+    },
+    "海外精准公共交通": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overseas Precision Transit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "海外精准公共交通"
           }
         }
       }
@@ -6954,6 +7668,74 @@
         }
       }
     },
+    "现场拍摄封面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Cover Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现场拍摄封面"
+          }
+        }
+      }
+    },
+    "现场拍摄照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现场拍摄照片"
+          }
+        }
+      }
+    },
+    "现场拍摄票券": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Ticket Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现场拍摄票券"
+          }
+        }
+      }
+    },
+    "现场拍摄票据": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Receipt Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现场拍摄票据"
+          }
+        }
+      }
+    },
     "班次资料": {
       "extractionState": "manual",
       "localizations": {
@@ -7124,6 +7906,23 @@
         }
       }
     },
+    "相机权限": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相机权限"
+          }
+        }
+      }
+    },
     "石墨": {
       "extractionState": "manual",
       "localizations": {
@@ -7243,6 +8042,23 @@
         }
       }
     },
+    "票据凭证（选填）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Receipts (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "票据凭证（选填）"
+          }
+        }
+      }
+    },
     "离线打开票券": {
       "extractionState": "manual",
       "localizations": {
@@ -7290,6 +8106,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "移至分类"
+          }
+        }
+      }
+    },
+    "移至未识别地点": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Other Moments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移至未识别地点"
           }
         }
       }
@@ -7443,6 +8276,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "稍后安排"
+          }
+        }
+      }
+    },
+    "税费（选填，同币种）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tax (Optional, same currency)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "税费（选填，同币种）"
           }
         }
       }
@@ -7732,6 +8582,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "继续编辑"
+          }
+        }
+      }
+    },
+    "编号列表": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Numbered List"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编号列表"
           }
         }
       }
@@ -8382,6 +9249,40 @@
         }
       }
     },
+    "记下旅途中想留住的一刻：支持待办清单、表格、高亮与现场拍照。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture moments worth keeping: checklists, tables, highlights, and live camera capture."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记下旅途中想留住的一刻：支持待办清单、表格、高亮与现场拍照。"
+          }
+        }
+      }
+    },
+    "记下此刻的旅途见闻…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jot down a travel moment…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记下此刻的旅途见闻…"
+          }
+        }
+      }
+    },
     "设置": {
       "extractionState": "manual",
       "localizations": {
@@ -8467,6 +9368,23 @@
         }
       }
     },
+    "试试搜索其他关键词。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try searching with a different keyword."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试试搜索其他关键词。"
+          }
+        }
+      }
+    },
     "试试搜索名称、编号、备注或切换顶部分类。": {
       "extractionState": "manual",
       "localizations": {
@@ -8480,6 +9398,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "试试搜索名称、编号、备注或切换顶部分类。"
+          }
+        }
+      }
+    },
+    "该相册集已清空": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Album Is Empty"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该相册集已清空"
           }
         }
       }
@@ -8565,6 +9500,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "请在地图上选择到达地点，以便计算路线与时区。"
+          }
+        }
+      }
+    },
+    "请在系统设置中开启 Vouser 的相机权限，以便现场拍摄照片。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Camera access for Vouser in Settings to take photos directly."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在系统设置中开启 Vouser 的相机权限，以便现场拍摄照片。"
           }
         }
       }
@@ -8909,6 +9861,23 @@
         }
       }
     },
+    "路线由 Google 地图计算": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Routed via Google Maps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "路线由 Google 地图计算"
+          }
+        }
+      }
+    },
     "路线结果": {
       "extractionState": "manual",
       "localizations": {
@@ -9109,6 +10078,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "还没有待安排事项"
+          }
+        }
+      }
+    },
+    "还没有旅行照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Trip Photos Yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有旅行照片"
           }
         }
       }
@@ -9521,6 +10507,23 @@
         }
       }
     },
+    "配置个人 Google Maps Directions API Key 后，海外地区可直接获取详细地铁/公交线路编号、换乘站点数、发车与到达时刻及参考票价。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure a personal Google Maps Directions API Key for detailed overseas metro/bus line numbers, stop counts, departure/arrival times, and fares."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置个人 Google Maps Directions API Key 后，海外地区可直接获取详细地铁/公交线路编号、换乘站点数、发车与到达时刻及参考票价。"
+          }
+        }
+      }
+    },
     "酒店": {
       "extractionState": "manual",
       "localizations": {
@@ -9602,6 +10605,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新开启实时活动"
+          }
+        }
+      }
+    },
+    "重新拍摄封面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retake Cover Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新拍摄封面"
           }
         }
       }
@@ -9810,6 +10830,23 @@
         }
       }
     },
+    "隐私条款与地图服务授权": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy Terms & Map Consent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐私条款与地图服务授权"
+          }
+        }
+      }
+    },
     "隐私条款与地图服务授权（必选）": {
       "extractionState": "manual",
       "localizations": {
@@ -9861,6 +10898,40 @@
         }
       }
     },
+    "需要已在 Google Cloud Console 启用 Directions API 的密钥。密钥仅保存在本机钥匙串（Keychain）中，留空并保存可移除密钥。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requires an API key with Directions API enabled in Google Cloud Console. Stored only in your local iOS Keychain; save empty to remove."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要已在 Google Cloud Console 启用 Directions API 的密钥。密钥仅保存在本机钥匙串（Keychain）中，留空并保存可移除密钥。"
+          }
+        }
+      }
+    },
+    "需要相机权限": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera Access Needed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要相机权限"
+          }
+        }
+      }
+    },
     "项目名称": {
       "extractionState": "manual",
       "localizations": {
@@ -9874,6 +10945,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "项目名称"
+          }
+        }
+      }
+    },
+    "项目符号列表": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bulleted List"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目符号列表"
           }
         }
       }
@@ -10146,873 +11234,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认付款人"
-          }
-        }
-      }
-    },
-    "相机权限": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Camera"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相机权限"
-          }
-        }
-      }
-    },
-    "当前设备不支持相机": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Camera Unavailable"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前设备不支持相机"
-          }
-        }
-      }
-    },
-    "此设备未检测到可用相机，请改为从相册选择照片。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No camera was detected on this device. Please choose a photo from your library instead."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此设备未检测到可用相机，请改为从相册选择照片。"
-          }
-        }
-      }
-    },
-    "需要相机权限": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Camera Access Needed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要相机权限"
-          }
-        }
-      }
-    },
-    "请在系统设置中开启 Vouser 的相机权限，以便现场拍摄照片。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable Camera access for Vouser in Settings to take photos directly."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请在系统设置中开启 Vouser 的相机权限，以便现场拍摄照片。"
-          }
-        }
-      }
-    },
-    "前往系统设置": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Settings"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前往系统设置"
-          }
-        }
-      }
-    },
-    "现场拍摄封面": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Take Cover Photo"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现场拍摄封面"
-          }
-        }
-      }
-    },
-    "重新拍摄封面": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retake Cover Photo"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新拍摄封面"
-          }
-        }
-      }
-    },
-    "现场拍摄票券": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Take Ticket Photo"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现场拍摄票券"
-          }
-        }
-      }
-    },
-    "现场拍摄照片": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Take Photo"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现场拍摄照片"
-          }
-        }
-      }
-    },
-    "没有匹配的随记": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Matching Notes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有匹配的随记"
-          }
-        }
-      }
-    },
-    "试试搜索其他关键词。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try searching with a different keyword."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "试试搜索其他关键词。"
-          }
-        }
-      }
-    },
-    "复制文本": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy Text"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制文本"
-          }
-        }
-      }
-    },
-    "删除这篇随记？": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete This Note?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除这篇随记？"
-          }
-        }
-      }
-    },
-    "删除后文字与图片将无法恢复。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text and photos cannot be recovered after deletion."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除后文字与图片将无法恢复。"
-          }
-        }
-      }
-    },
-    "记下旅途中想留住的一刻：支持待办清单、表格、高亮与现场拍照。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Capture moments worth keeping: checklists, tables, highlights, and live camera capture."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记下旅途中想留住的一刻：支持待办清单、表格、高亮与现场拍照。"
-          }
-        }
-      }
-    },
-    "写第一篇随记": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Write Your First Note"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "写第一篇随记"
-          }
-        }
-      }
-    },
-    "删除这张图片？": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete This Photo?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除这张图片？"
-          }
-        }
-      }
-    },
-    "记下此刻的旅途见闻…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jot down a travel moment…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记下此刻的旅途见闻…"
-          }
-        }
-      }
-    },
-    "可插入待办清单、表格、照片，或点 Aa 调整文字样式。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert checklists, tables, or photos, or tap Aa to style your text."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可插入待办清单、表格、照片，或点 Aa 调整文字样式。"
-          }
-        }
-      }
-    },
-    "项目符号列表": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bulleted List"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "项目符号列表"
-          }
-        }
-      }
-    },
-    "编号列表": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Numbered List"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编号列表"
-          }
-        }
-      }
-    },
-    "待办清单": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checklist"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待办清单"
-          }
-        }
-      }
-    },
-    "引用块": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quote Block"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "引用块"
-          }
-        }
-      }
-    },
-    "恢复正文": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Body Text"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "恢复正文"
-          }
-        }
-      }
-    },
-    "插入分割线": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert Divider"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "插入分割线"
-          }
-        }
-      }
-    },
-    "插入当前时间": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert Timestamp"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "插入当前时间"
-          }
-        }
-      }
-    },
-    "文本格式": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text Format"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本格式"
-          }
-        }
-      }
-    },
-    "隐私条款与地图服务授权": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Privacy Terms & Map Consent"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐私条款与地图服务授权"
-          }
-        }
-      }
-    },
-    "已归档账本": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archived Ledgers"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已归档账本"
-          }
-        }
-      }
-    },
-    "已归档": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archived"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已归档"
-          }
-        }
-      }
-    },
-    "归档": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archive"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "归档"
-          }
-        }
-      }
-    },
-    "恢复": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "恢复"
-          }
-        }
-      }
-    },
-    "删除所选照片？": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete Selected Photos?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除所选照片？"
-          }
-        }
-      }
-    },
-    "拍摄": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shoot"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拍摄"
-          }
-        }
-      }
-    },
-    "导入照片": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import Photos"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入照片"
-          }
-        }
-      }
-    },
-    "分享旅行相册": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Share Trip Album"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分享旅行相册"
-          }
-        }
-      }
-    },
-    "导出全部": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export All"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导出全部"
-          }
-        }
-      }
-    },
-    "移至未识别地点": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move to Other Moments"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移至未识别地点"
-          }
-        }
-      }
-    },
-    "归类地点": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Assign Location"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "归类地点"
-          }
-        }
-      }
-    },
-    "导出到系统相册": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save to Photos"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导出到系统相册"
-          }
-        }
-      }
-    },
-    "分享所选照片": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Share Selected Photos"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分享所选照片"
-          }
-        }
-      }
-    },
-    "删除所选照片": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete Selected Photos"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除所选照片"
-          }
-        }
-      }
-    },
-    "还没有旅行照片": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Trip Photos Yet"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有旅行照片"
-          }
-        }
-      }
-    },
-    "支持批量导入相册照片或现场拍摄，系统会根据照片 GPS 位置自动匹配对应行程地点并分类归档。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import or take photos; GPS locations are automatically matched to your trip stops and grouped into albums."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "支持批量导入相册照片或现场拍摄，系统会根据照片 GPS 位置自动匹配对应行程地点并分类归档。"
-          }
-        }
-      }
-    },
-    "拍照加入": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Take Photo Here"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拍照加入"
-          }
-        }
-      }
-    },
-    "导入到此集": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import Here"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入到此集"
-          }
-        }
-      }
-    },
-    "该相册集已清空": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Album Is Empty"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "该相册集已清空"
-          }
-        }
-      }
-    },
-    "可以从上方拍照或导入新照片到此地点。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Take or import new photos above to add to this place."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可以从上方拍照或导入新照片到此地点。"
-          }
-        }
-      }
-    },
-    "删除这张照片？": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete This Photo?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除这张照片？"
-          }
-        }
-      }
-    },
-    "公共交通参考方案（含周边站点与换乘耗时估算）": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Transit reference route (nearby stations & transfer estimated)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "公共交通参考方案（含周边站点与换乘耗时估算）"
           }
         }
       }

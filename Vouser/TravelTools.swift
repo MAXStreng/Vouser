@@ -5594,11 +5594,18 @@ private struct LedgerBookRowCard: View {
     }
 }
 
+private struct LedgerReceiptPreview: Identifiable {
+    let id = UUID()
+    let images: [Data]
+    let initialIndex: Int
+}
+
 private struct LedgerBookDetailPage: View {
     @Environment(TripStore.self) private var tripStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(TravelHomeCurrency.storageKey) private var homeCurrency = TravelHomeCurrency.defaultCode
+    @AppStorage("profileName") private var profileName = ""
 
     let bookID: UUID
 
@@ -5613,6 +5620,7 @@ private struct LedgerBookDetailPage: View {
     @State private var confirmingDeleteBook = false
     @State private var newMemberName = ""
     @State private var copiedSettlementToast = false
+    @State private var receiptPreview: LedgerReceiptPreview?
 
     private var isDark: Bool { colorScheme == .dark }
     private var cachedRates: [String: Double] { TravelYahooRateBridge.cachedPairs() }
@@ -5621,6 +5629,7 @@ private struct LedgerBookDetailPage: View {
 
     var body: some View {
         let lang = LanguageManager.shared.current
+        let _ = profileName
         Group {
             if let book {
                 detailContent(for: book, language: lang)
@@ -5696,6 +5705,9 @@ private struct LedgerBookDetailPage: View {
                     ledgerStore.saveBook(updated)
                 }
             }
+        }
+        .fullScreenCover(item: $receiptPreview) { preview in
+            NotePhotoPreview(images: preview.images, initialIndex: preview.initialIndex)
         }
         .alert(L("删除这本账本？", "Delete This Book?", language: lang), isPresented: $confirmingDeleteBook) {
             Button("取消", role: .cancel) {}
@@ -5916,7 +5928,7 @@ private struct LedgerBookDetailPage: View {
                 let grouped = groupByDay(filtered)
                 ForEach(grouped, id: \.day) { section in
                     let daySum = section.items.reduce(0.0) {
-                        $0 + TravelExchangeRates.convert($1.amount, from: $1.currency, to: displayCurrency, cachedPairs: cachedRates)
+                        $0 + TravelExchangeRates.convert($1.totalAmount, from: $1.currency, to: displayCurrency, cachedPairs: cachedRates)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -5943,67 +5955,109 @@ private struct LedgerBookDetailPage: View {
 
     private func entryRow(_ entry: LedgerEntry, in book: TravelLedgerBook,
                           displayCurrency: String, language: TravelFormatLanguage) -> some View {
-        let converted = TravelExchangeRates.convert(entry.amount, from: entry.currency, to: displayCurrency, cachedPairs: cachedRates)
-        let payerName = book.members.first(where: { $0.id == entry.resolvedPayerID(in: book.members) })?.name ?? L("我", "Me", language: language)
+        let converted = TravelExchangeRates.convert(entry.totalAmount, from: entry.currency, to: displayCurrency, cachedPairs: cachedRates)
+        let payerName = book.members.first(where: { $0.id == entry.resolvedPayerID(in: book.members) })?.displayName(language: language)
+            ?? LedgerMember.selfDisplayName(language: language)
         let participantIDs = entry.splitMode == .payerOnly
             ? [entry.resolvedPayerID(in: book.members)].compactMap { $0 }
             : entry.resolvedParticipants(in: book.members)
-        let memberLookup = Dictionary(uniqueKeysWithValues: book.members.map { ($0.id, $0.name) })
+        let memberLookup = Dictionary(uniqueKeysWithValues: book.members.map { ($0.id, $0.displayName(language: language)) })
         let participantNames = participantIDs.compactMap { memberLookup[$0] }
         let participantsText = participantNames.isEmpty ? payerName : participantNames.joined(separator: L("、", ", ", language: language))
         let timeText = entry.date.travelText("HH:mm", in: .current, language: language)
 
-        return Button {
-            editingEntry = entry
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: entry.category.icon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(entry.category.tone.color)
-                    .frame(width: 38, height: 38)
-                    .background(entry.category.tone.color.opacity(isDark ? 0.22 : 0.12), in: .rect(cornerRadius: 12))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.title)
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                editingEntry = entry
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: entry.category.icon)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Palette.ink)
+                        .foregroundStyle(entry.category.tone.color)
+                        .frame(width: 38, height: 38)
+                        .background(entry.category.tone.color.opacity(isDark ? 0.22 : 0.12), in: .rect(cornerRadius: 12))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+
+                        HStack(spacing: 4) {
+                            Text(entry.category.label)
+                            Text("·")
+                            Text(L("参与成员：\(participantsText)", "Members: \(participantsText)", language: language))
+                        }
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
                         .lineLimit(1)
 
-                    HStack(spacing: 4) {
-                        Text(entry.category.label)
-                        Text("·")
-                        Text(L("参与成员：\(participantsText)", "Members: \(participantsText)", language: language))
-                    }
-                    .font(.caption)
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
-
-                    Text(timeText)
+                        HStack(spacing: 6) {
+                            Text(timeText)
+                            if let tax = entry.taxAmount, tax > 0 {
+                                Text("·")
+                                Text(L("含税 +\(TravelCurrencyFormat.format(tax, currency: entry.currency, language: language))",
+                                       "Tax +\(TravelCurrencyFormat.format(tax, currency: entry.currency, language: language))",
+                                       language: language))
+                            }
+                        }
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(Palette.muted)
-                }
+                        .lineLimit(1)
+                    }
 
-                Spacer(minLength: 8)
+                    Spacer(minLength: 8)
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(TravelCurrencyFormat.format(converted, currency: displayCurrency, language: language))
-                        .font(.subheadline.monospacedDigit().weight(.bold))
-                        .foregroundStyle(Palette.ink)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(TravelCurrencyFormat.format(converted, currency: displayCurrency, language: language))
+                            .font(.subheadline.monospacedDigit().weight(.bold))
+                            .foregroundStyle(Palette.ink)
 
-                    if displayCurrency != entry.currency {
-                        Text(TravelCurrencyFormat.format(entry.amount, currency: entry.currency, language: language))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(Palette.muted)
+                        if displayCurrency != entry.currency {
+                            Text(TravelCurrencyFormat.format(entry.totalAmount, currency: entry.currency, language: language))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(Palette.muted)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .travelPanel(radius: 18)
-            .contentShape(.rect(cornerRadius: 18))
+            .buttonStyle(.plain)
+
+            if let receipts = entry.receiptImages, !receipts.isEmpty {
+                let visibleCount = min(receipts.count, 4)
+                HStack(spacing: 6) {
+                    ForEach(0..<visibleCount, id: \.self) { index in
+                        Button {
+                            receiptPreview = LedgerReceiptPreview(images: receipts, initialIndex: index)
+                        } label: {
+                            ZStack {
+                                NoteThumbnail(data: receipts[index], side: 42, cornerRadius: 8)
+                                if index == 3 && receipts.count > 4 {
+                                    Color.black.opacity(0.48)
+                                    Text("+\(receipts.count - 3)")
+                                        .font(.caption2.monospacedDigit().weight(.bold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .frame(width: 42, height: 42)
+                            .clipShape(.rect(cornerRadius: 8))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(Palette.edge)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.leading, 50)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .travelPanel(radius: 18)
         .contextMenu {
             Button(L("编辑记录", "Edit Entry", language: language), systemImage: "pencil") {
                 editingEntry = entry
@@ -6021,7 +6075,7 @@ private struct LedgerBookDetailPage: View {
         let daily = book.dailyTotals(in: displayCurrency, cachedPairs: cachedRates)
         let dayCount = max(daily.count, 1)
         let maxSingle = book.entries.map {
-            TravelExchangeRates.convert($0.amount, from: $0.currency, to: displayCurrency, cachedPairs: cachedRates)
+            TravelExchangeRates.convert($0.totalAmount, from: $0.currency, to: displayCurrency, cachedPairs: cachedRates)
         }.max() ?? 0
 
         if book.entries.isEmpty {
@@ -6148,19 +6202,20 @@ private struct LedgerBookDetailPage: View {
                 }
 
                 ForEach(balances) { balance in
+                    let memberTitle = balance.member.displayName(language: language)
                     HStack(spacing: 12) {
                         Circle()
                             .fill(balance.member.colorTone.color.opacity(0.18))
                             .frame(width: 36, height: 36)
                             .overlay {
-                                Text(String(balance.member.name.prefix(1)))
+                                Text(String(memberTitle.prefix(1)))
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(balance.member.colorTone.color)
                             }
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(balance.member.name)
+                                Text(memberTitle)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(Palette.ink)
                                 if balance.member.isSelf {
@@ -6214,13 +6269,13 @@ private struct LedgerBookDetailPage: View {
                 } else {
                     ForEach(transfers) { transfer in
                         HStack(spacing: 10) {
-                            Text(transfer.fromMember.name)
+                            Text(transfer.fromMember.displayName(language: language))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Palette.amber)
                             Image(systemName: "arrow.right")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(Palette.muted)
-                            Text(transfer.toMember.name)
+                            Text(transfer.toMember.displayName(language: language))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Palette.success)
                             Spacer()
@@ -6272,11 +6327,12 @@ private struct LedgerBookDetailPage: View {
 
     private func filteredEntries(in book: TravelLedgerBook) -> [LedgerEntry] {
         let needle = searchText.trimmed
+        let language = LanguageManager.shared.current
         return book.entries
             .filter { entry in
                 if let selectedCategory, entry.category != selectedCategory { return false }
                 if !needle.isEmpty {
-                    let payer = book.members.first(where: { $0.id == entry.resolvedPayerID(in: book.members) })?.name ?? ""
+                    let payer = book.members.first(where: { $0.id == entry.resolvedPayerID(in: book.members) })?.displayName(language: language) ?? ""
                     let matches = entry.title.localizedStandardContains(needle)
                         || entry.note.localizedStandardContains(needle)
                         || payer.localizedStandardContains(needle)
@@ -6299,7 +6355,7 @@ private struct LedgerBookDetailPage: View {
     private func settlementCopyText(book: TravelLedgerBook, transfers: [LedgerSettlementTransfer],
                                     currency: String, language: TravelFormatLanguage) -> String {
         let lines = transfers.map { item in
-            "\(item.fromMember.name) → \(item.toMember.name): \(TravelCurrencyFormat.format(item.amount, currency: currency, language: language))"
+            "\(item.fromMember.displayName(language: language)) → \(item.toMember.displayName(language: language)): \(TravelCurrencyFormat.format(item.amount, currency: currency, language: language))"
         }
         return ([book.name] + lines).joined(separator: "\n")
     }
@@ -6307,6 +6363,7 @@ private struct LedgerBookDetailPage: View {
 
 private struct LedgerEntryEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("profileName") private var profileName = ""
 
     let book: TravelLedgerBook
     let linkedTrip: Trip?
@@ -6316,6 +6373,7 @@ private struct LedgerEntryEditorSheet: View {
 
     @State private var title: String
     @State private var amountText: String
+    @State private var taxText: String
     @State private var currency: String
     @State private var category: ExpenseCategory
     @State private var date: Date
@@ -6325,6 +6383,10 @@ private struct LedgerEntryEditorSheet: View {
     @State private var customShares: [UUID: String]
     @State private var linkedStopID: UUID?
     @State private var note: String
+    @State private var receiptImages: [Data]
+    @State private var pickedReceiptPhotos: [PhotosPickerItem] = []
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
 
     init(book: TravelLedgerBook, linkedTrip: Trip?, entry: LedgerEntry?,
          homeCurrency: String, onSave: @escaping (LedgerEntry) -> Void) {
@@ -6337,6 +6399,7 @@ private struct LedgerEntryEditorSheet: View {
         let fallbackMemberID = book.members.first(where: \.isSelf)?.id ?? book.members.first?.id ?? UUID()
         _title = State(initialValue: entry?.title ?? "")
         _amountText = State(initialValue: entry.map { String(format: "%.2f", $0.amount).replacingOccurrences(of: ".00", with: "") } ?? "")
+        _taxText = State(initialValue: entry?.taxAmount.flatMap { $0 > 0 ? String(format: "%.2f", $0).replacingOccurrences(of: ".00", with: "") : nil } ?? "")
         _currency = State(initialValue: entry?.currency ?? book.defaultCurrency)
         _category = State(initialValue: entry?.category ?? .dining)
         _date = State(initialValue: entry?.date ?? .now)
@@ -6350,6 +6413,7 @@ private struct LedgerEntryEditorSheet: View {
         _customShares = State(initialValue: shareMap)
         _linkedStopID = State(initialValue: entry?.linkedStopID)
         _note = State(initialValue: entry?.note ?? "")
+        _receiptImages = State(initialValue: entry?.receiptImages ?? [])
     }
 
     private var parsedAmount: Double? {
@@ -6358,8 +6422,19 @@ private struct LedgerEntryEditorSheet: View {
         return value
     }
 
+    private var parsedTax: Double {
+        let normalized = taxText.replacingOccurrences(of: ",", with: ".").trimmed
+        guard let value = Double(normalized), value > 0 else { return 0 }
+        return value
+    }
+
+    private var parsedTotal: Double? {
+        parsedAmount.map { $0 + parsedTax }
+    }
+
     var body: some View {
         let lang = LanguageManager.shared.current
+        let _ = profileName
         NavigationStack {
             Form {
                 Section("消费信息") {
@@ -6371,13 +6446,25 @@ private struct LedgerEntryEditorSheet: View {
                         currencyPicker("币种", selection: $currency)
                             .labelsHidden()
                     }
-                    if let parsedAmount, currency != homeCurrency {
-                        let approx = TravelExchangeRates.convert(parsedAmount, from: currency, to: homeCurrency,
-                                                                cachedPairs: TravelYahooRateBridge.cachedPairs())
-                        LabeledContent("约合母币种") {
-                            Text("≈ \(TravelCurrencyFormat.format(approx, currency: homeCurrency, language: lang))")
-                                .monospacedDigit()
-                                .foregroundStyle(Palette.accent)
+                    TextField("税费（选填，同币种）", text: $taxText)
+                        .keyboardType(.decimalPad)
+                    if let total = parsedTotal {
+                        if parsedTax > 0 {
+                            LabeledContent("含税合计") {
+                                Text(TravelCurrencyFormat.format(total, currency: currency, language: lang))
+                                    .monospacedDigit()
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(Palette.ink)
+                            }
+                        }
+                        if currency != homeCurrency {
+                            let approx = TravelExchangeRates.convert(total, from: currency, to: homeCurrency,
+                                                                     cachedPairs: TravelYahooRateBridge.cachedPairs())
+                            LabeledContent("约合母币种") {
+                                Text("≈ \(TravelCurrencyFormat.format(approx, currency: homeCurrency, language: lang))")
+                                    .monospacedDigit()
+                                    .foregroundStyle(Palette.accent)
+                            }
                         }
                     }
                     Picker("分类", selection: $category) {
@@ -6402,7 +6489,7 @@ private struct LedgerEntryEditorSheet: View {
                 Section("付款与均摊") {
                     Picker("付款人", selection: $paidByID) {
                         ForEach(book.members) { member in
-                            Text(member.name).tag(member.id)
+                            Text(member.displayName(language: lang)).tag(member.id)
                         }
                     }
                     Picker("分摊方式", selection: $splitMode) {
@@ -6413,7 +6500,7 @@ private struct LedgerEntryEditorSheet: View {
 
                     if splitMode == .equal {
                         ForEach(book.members) { member in
-                            Toggle(member.name, isOn: Binding(
+                            Toggle(member.displayName(language: lang), isOn: Binding(
                                 get: { selectedParticipants.contains(member.id) },
                                 set: { included in
                                     if included { selectedParticipants.insert(member.id) }
@@ -6424,7 +6511,7 @@ private struct LedgerEntryEditorSheet: View {
                     } else if splitMode == .custom {
                         ForEach(book.members) { member in
                             HStack {
-                                Text(member.name)
+                                Text(member.displayName(language: lang))
                                 Spacer()
                                 TextField("0", text: Binding(
                                     get: { customShares[member.id] ?? "" },
@@ -6441,6 +6528,50 @@ private struct LedgerEntryEditorSheet: View {
                 Section("备注") {
                     TextField("补充说明（选填）", text: $note, axis: .vertical)
                         .lineLimit(2...4)
+                }
+
+                Section("票据凭证（选填）") {
+                    PhotosPicker(selection: $pickedReceiptPhotos,
+                                 maxSelectionCount: max(1, 6 - receiptImages.count),
+                                 matching: .images) {
+                        Label("从相册添加票据", systemImage: "photo.on.rectangle.angled")
+                    }
+                    .disabled(receiptImages.count >= 6)
+
+                    Button {
+                        CameraPermission.requestAndPresent(
+                            onReady: { showingCamera = true },
+                            onIssue: { cameraIssue = $0 }
+                        )
+                    } label: {
+                        Label("现场拍摄票据", systemImage: "camera")
+                    }
+                    .disabled(receiptImages.count >= 6)
+
+                    if !receiptImages.isEmpty {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 10) {
+                                ForEach(Array(receiptImages.enumerated()), id: \.offset) { index, data in
+                                    NoteThumbnail(data: data, side: 56, cornerRadius: 10)
+                                        .overlay(alignment: .topTrailing) {
+                                            Button {
+                                                receiptImages.remove(at: index)
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundStyle(.white)
+                                                    .frame(width: 18, height: 18)
+                                                    .background(Color.black.opacity(0.6), in: .circle)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .padding(3)
+                                        }
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .scrollIndicators(.hidden)
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -6462,6 +6593,7 @@ private struct LedgerEntryEditorSheet: View {
                             id: entry?.id ?? UUID(),
                             title: title.trimmed,
                             amount: parsedAmount,
+                            taxAmount: parsedTax > 0 ? parsedTax : nil,
                             currency: currency,
                             category: category,
                             date: date,
@@ -6470,6 +6602,7 @@ private struct LedgerEntryEditorSheet: View {
                             customShares: splitMode == .custom ? parsedCustom : nil,
                             splitMode: splitMode,
                             note: note.trimmed,
+                            receiptImages: receiptImages.isEmpty ? nil : receiptImages,
                             linkedStopID: linkedStopID,
                             createdAt: entry?.createdAt ?? .now
                         )
@@ -6479,12 +6612,32 @@ private struct LedgerEntryEditorSheet: View {
                     .disabled(title.trimmed.isEmpty || parsedAmount == nil)
                 }
             }
+            .onChange(of: pickedReceiptPhotos) { _, items in
+                guard !items.isEmpty else { return }
+                Task { @MainActor in
+                    for item in items {
+                        guard receiptImages.count < 6 else { break }
+                        if let raw = try? await item.loadTransferable(type: Data.self),
+                           let compressed = ImportedPhoto.optimizedData(raw, maximumSize: 1600, preserveDetail: true) {
+                            receiptImages.append(compressed)
+                        }
+                    }
+                    pickedReceiptPhotos = []
+                }
+            }
+            .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+                guard receiptImages.count < 6 else { return }
+                if let compressed = ImportedPhoto.optimizedData(image, maximumSize: 1600, preserveDetail: true) {
+                    receiptImages.append(compressed)
+                }
+            }
         }
     }
 }
 
 private struct LedgerBookEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("profileName") private var profileName = ""
 
     let book: TravelLedgerBook?
     let trips: [Trip]
@@ -6524,7 +6677,8 @@ private struct LedgerBookEditorSheet: View {
     }
 
     var body: some View {
-        let _ = LanguageManager.shared.current
+        let lang = LanguageManager.shared.current
+        let _ = profileName
         NavigationStack {
             Form {
                 Section("基本信息") {
@@ -6621,7 +6775,7 @@ private struct LedgerBookEditorSheet: View {
                 Section("同行成员") {
                     ForEach(members) { member in
                         HStack {
-                            Text(member.name)
+                            Text(member.displayName(language: lang))
                             if member.isSelf {
                                 Spacer()
                                 Text("默认付款人")
