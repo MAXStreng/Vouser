@@ -614,7 +614,7 @@ enum ModelChecks {
 
         let formattedUSD = TravelCurrencyFormat.format(1234.5, currency: "USD", language: .english)
         precondition(formattedUSD.contains("1,234.50"))
-        let formattedJPY = TravelCurrencyFormat.format(10000, currency: "JPY", language: .chinese)
+        let formattedJPY = TravelCurrencyFormat.format(10000.0, currency: "JPY", language: .chinese)
         precondition(!formattedJPY.contains("."))
 
         precondition(abs(TravelExchangeRates.convert(100, from: "CNY", to: "CNY") - 100) < 0.0001)

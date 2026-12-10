@@ -1157,9 +1157,9 @@ enum TravelCurrencyFormat {
         return formatter.string(from: NSNumber(value: amount)) ?? "\(upper) \(number(amount, maxDigits: maxDigits, language: language))"
     }
 
-    static func format(_ amount: Decimal, currency code: String,
-                       language: TravelFormatLanguage = .current,
-                       trimZeroDecimals: Bool = false) -> String {
+    static func formatDecimal(_ amount: Decimal, currency code: String,
+                              language: TravelFormatLanguage = .current,
+                              trimZeroDecimals: Bool = false) -> String {
         let doubleValue = NSDecimalNumber(decimal: amount).doubleValue
         return format(doubleValue, currency: code, language: language, trimZeroDecimals: trimZeroDecimals)
     }
