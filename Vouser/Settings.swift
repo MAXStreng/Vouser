@@ -519,7 +519,7 @@ enum TripCalendarWriter {
         let rangeEnd = start.addingTimeInterval(7 * 86400)
         let predicate = store.predicateForEvents(withStart: rangeStart, end: rangeEnd, calendars: nil)
         let existing = stopURL.flatMap { targetURL in
-            store.eventsMatching(predicate).first { $0.url == targetURL }
+            store.events(matching: predicate).first { $0.url == targetURL }
         }
 
         let event = existing ?? EKEvent(eventStore: store)

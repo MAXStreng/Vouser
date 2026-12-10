@@ -1696,7 +1696,7 @@ private struct WalletPage: View {
                 if section.cards.count > stackedLimit {
                     Button {
                         withAnimation(motion) {
-                            expandedDeckIDs.insert(section.id)
+                            _ = expandedDeckIDs.insert(section.id)
                         }
                     } label: {
                         Label(L("展开全部 \(section.cards.count) 张卡片", "Show All \(section.cards.count) Cards"),

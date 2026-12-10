@@ -563,6 +563,7 @@ struct TripCover: View {
         }
     }
 
+    @ViewBuilder
     private var tripInfo: some View {
         let lang = LanguageManager.shared.current
         HStack(spacing: 10) {
