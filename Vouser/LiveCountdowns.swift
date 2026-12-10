@@ -51,14 +51,14 @@ final class LiveCountdowns {
     }
 
     func status(for stop: Stop, at now: Date) -> String {
-        guard isEnabled else { return "系统已关闭实时活动" }
-        guard let launch = stop.liveActivationDate, let start = stop.start else { return "需要开始时间" }
-        if start <= now { return "已到开始时间" }
-        if runningStopIDs.contains(stop.id) { return "倒计时已在运行" }
-        if scheduledStopIDs.contains(stop.id) { return launch > now ? "已预约" : "等待系统启动" }
-        if failedStopIDs.contains(stop.id) { return "开启失败，可重试" }
-        if queuedStopIDs.contains(stop.id) { return "排队等候" }
-        return "尚未开启"
+        guard isEnabled else { return L("系统已关闭实时活动", "Live Activities Off") }
+        guard let launch = stop.liveActivationDate, let start = stop.start else { return L("需要开始时间", "Start Time Required") }
+        if start <= now { return L("已到开始时间", "Started") }
+        if runningStopIDs.contains(stop.id) { return L("倒计时已在运行", "Live Countdown Active") }
+        if scheduledStopIDs.contains(stop.id) { return launch > now ? L("已预约", "Scheduled") : L("等待系统启动", "Starting Soon") }
+        if failedStopIDs.contains(stop.id) { return L("开启失败，可重试", "Failed · Retry") }
+        if queuedStopIDs.contains(stop.id) { return L("排队等候", "Queued") }
+        return L("尚未开启", "Not Started")
     }
 
     private func reconcile(_ trips: [Trip]) async {

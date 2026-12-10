@@ -33,43 +33,43 @@ struct TripWizard: View {
 
         var title: String {
             switch self {
-            case .name: "给旅行取个名字"
-            case .cover: "选择旅行封面"
-            case .origin: "从哪里出发？"
-            case .destination: "去哪里旅行？"
-            case .mode: "怎么去？"
-            case .boardingOrigin: "在哪里出发？"
-            case .boardingDestination: "在哪里到达？"
-            case .service: "补充班次信息"
-            case .dates: "安排旅行日期"
-            case .departure: "什么时候出发？"
-            case .arrival: "什么时候到达？"
-            case .reminder: "设置出发通知"
-            case .liveActivity: "设置出发倒计时"
-            case .days: "安排每一天"
-            case .review: "核对旅行计划"
-            case .checklist: "添加旅行清单"
+            case .name: L("给旅行取个名字", "Name Your Trip")
+            case .cover: L("选择旅行封面", "Choose a Cover")
+            case .origin: L("从哪里出发？", "Departing From?")
+            case .destination: L("去哪里旅行？", "Where Are You Going?")
+            case .mode: L("怎么去？", "How Will You Travel?")
+            case .boardingOrigin: L("在哪里出发？", "Departure Point?")
+            case .boardingDestination: L("在哪里到达？", "Arrival Point?")
+            case .service: L("补充班次信息", "Add Service Details")
+            case .dates: L("安排旅行日期", "Pick Travel Dates")
+            case .departure: L("什么时候出发？", "When Do You Depart?")
+            case .arrival: L("什么时候到达？", "When Do You Arrive?")
+            case .reminder: L("设置出发通知", "Departure Alert")
+            case .liveActivity: L("设置出发倒计时", "Live Countdown")
+            case .days: L("安排每一天", "Plan Each Day")
+            case .review: L("核对旅行计划", "Review Your Trip")
+            case .checklist: L("添加旅行清单", "Add a Checklist")
             }
         }
 
         var subtitle: String {
             switch self {
-            case .name: "填写一个旅行名称，也可以留一句备注。"
-            case .cover: "选一个配色，或从相册选张照片。"
-            case .origin: "选择出发城市，并核对出发地时区。"
-            case .destination: "选择目的地，并核对行程使用的时区。"
-            case .mode: "选择第一段交通方式，或之后再安排。"
-            case .boardingOrigin: "可以沿用出发城市，也可以改成具体机场、车站或地址。"
-            case .boardingDestination: "可以沿用目的地，也可以填写具体到达地点。"
-            case .service: "班次、航站楼或站台都可以稍后补充。"
-            case .dates: "只需要确定旅行的第一天和最后一天。"
-            case .departure: "出发时间使用出发地的当地日期和时刻。"
-            case .arrival: "到达时间可留空，跨日抵达时请选择当地日期。"
-            case .reminder: "决定是否在出发前收到通知。"
-            case .liveActivity: "可以在锁屏和灵动岛显示出发倒计时。"
-            case .days: "选一天添加安排，时间未定也可以先记下。"
-            case .review: "确认路线、时间和每日安排。"
-            case .checklist: "为这趟旅行添加行前或途中项目。也可以创建后再补。"
+            case .name: L("填写一个旅行名称，也可以留一句备注。", "Give this trip a title and an optional note.")
+            case .cover: L("选一个配色，或从相册选张照片。", "Pick a color theme or a photo from your library.")
+            case .origin: L("选择出发城市，并核对出发地时区。", "Choose your departure city and confirm its time zone.")
+            case .destination: L("选择目的地，并核对行程使用的时区。", "Choose your destination and confirm its local time zone.")
+            case .mode: L("选择第一段交通方式，或之后再安排。", "Pick your first leg of travel, or skip for later.")
+            case .boardingOrigin: L("可以沿用出发城市，也可以改成具体机场、车站或地址。", "Keep the city or enter the exact airport, station, or address.")
+            case .boardingDestination: L("可以沿用目的地，也可以填写具体到达地点。", "Keep the destination or enter the arrival terminal/station.")
+            case .service: L("班次、航站楼或站台都可以稍后补充。", "Flight/train numbers, terminals, or gates can be added anytime.")
+            case .dates: L("只需要确定旅行的第一天和最后一天。", "Just pick your start and return dates.")
+            case .departure: L("出发时间使用出发地的当地日期和时刻。", "Uses your departure city's local date and time.")
+            case .arrival: L("到达时间可留空，跨日抵达时请选择当地日期。", "Optional — choose destination local date for overnight trips.")
+            case .reminder: L("决定是否在出发前收到通知。", "Decide whether to receive an alert before departure.")
+            case .liveActivity: L("可以在锁屏和灵动岛显示出发倒计时。", "Show a departure countdown on Lock Screen and Dynamic Island.")
+            case .days: L("选一天添加安排，时间未定也可以先记下。", "Pick any day to add stops — even unscheduled ones.")
+            case .review: L("确认路线、时间和每日安排。", "Review routes, dates, and daily plans.")
+            case .checklist: L("为这趟旅行添加行前或途中项目。也可以创建后再补。", "Add pre-trip or on-trip tasks now or after creating the trip.")
             }
         }
 
@@ -340,8 +340,9 @@ struct TripWizard: View {
     }
 
     private var servicePage: some View {
-        Section("班次资料") {
-            TextField("\(draft.selectedMode?.serviceLabel ?? "班次")（选填）", text: $draft.service)
+        let baseService = draft.selectedMode?.serviceLabel ?? L("班次", "Service No.")
+        return Section("班次资料") {
+            TextField(L("\(baseService)（选填）", "\(baseService) (Optional)"), text: $draft.service)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
             TextField("航站楼、站台或检票口（选填）", text: $draft.boarding)
         }
@@ -351,7 +352,8 @@ struct TripWizard: View {
         Section("出发时间") {
             Toggle("已确定出发时间", isOn: $draft.planTransportTime)
             if draft.planTransportTime {
-                DatePicker("出发 · \(draft.originZone.identifier.zoneLabel)", selection: $draft.departure,
+                DatePicker(L("出发 · \(draft.originZone.identifier.zoneLabel)", "Depart · \(draft.originZone.identifier.zoneLabel)"),
+                           selection: $draft.departure,
                            in: firstDeparture...lastDeparture, displayedComponents: [.date, .hourAndMinute])
                     .environment(\.timeZone, draft.originZone)
                     .environment(\.calendar, TravelDay.calendar(draft.originZone))
@@ -363,7 +365,8 @@ struct TripWizard: View {
         Section("到达时间") {
             Toggle("添加到达时间", isOn: includesArrival)
             if draft.arrival != nil {
-                DatePicker("到达 · \(draft.destinationZone.identifier.zoneLabel)", selection: arrivalDate,
+                DatePicker(L("到达 · \(draft.destinationZone.identifier.zoneLabel)", "Arrive · \(draft.destinationZone.identifier.zoneLabel)"),
+                           selection: arrivalDate,
                            displayedComponents: [.date, .hourAndMinute])
                     .environment(\.timeZone, draft.destinationZone)
                     .environment(\.calendar, TravelDay.calendar(draft.destinationZone))
@@ -402,7 +405,8 @@ struct TripWizard: View {
                     set: { selectedDay = $0 }
                 )) {
                     ForEach(Array(draft.trip.days.enumerated()), id: \.element.id) { number, date in
-                        Text("第 \(number + 1) 天 · \(date.display("M月d日 EEE"))").tag(date)
+                        Text(L("第 \(number + 1) 天 · \(date.display("M月d日 EEE"))",
+                               "Day \(number + 1) · \(date.display("M月d日 EEE"))")).tag(date)
                     }
                 }
             }
@@ -444,7 +448,7 @@ struct TripWizard: View {
             LabeledContent("名称", value: travel.title)
             LabeledContent("路线", value: "\(draft.origin.label) → \(draft.destination.label)")
             LabeledContent("日期", value: travel.dateRange)
-            LabeledContent("安排", value: "\(travel.stops.count) 项")
+            LabeledContent("安排", value: L("\(travel.stops.count) 项", "\(travel.stops.count) stops"))
             if let transport = draft.transportStop { summaryRow(transport) }
         }
     }
@@ -455,7 +459,7 @@ struct TripWizard: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("清单项目").font(.headline)
-                        Text("\(draft.trip.checklist.count) 项").font(.subheadline).foregroundStyle(.secondary)
+                        Text(L("\(draft.trip.checklist.count) 项", "\(draft.trip.checklist.count) items")).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
                     ChecklistAddMenu(
@@ -512,7 +516,7 @@ struct TripWizard: View {
                         if step == .checklist { finish() }
                         else if validateStep() { move(1) }
                     } label: {
-                        Text(step == .checklist ? "创建旅行" : "继续")
+                        Text(LocalizedStringKey(step == .checklist ? "创建旅行" : "继续"))
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 29)
                     }
@@ -613,27 +617,27 @@ struct TripWizard: View {
         confirmConflicts = false
         switch step {
         case .name where draft.trip.title.trimmed.isEmpty:
-            warning = "请为这趟旅行取个名字。"
+            warning = L("请为这趟旅行取个名字。", "Please enter a name for this trip.")
         case .origin where draft.origin.coordinates == nil:
-            warning = "请在地图上选择始发地，以便计算路线与时区。"
+            warning = L("请在地图上选择始发地，以便计算路线与时区。", "Select a departure location on the map for routing & time zone.")
         case .destination where draft.destination.coordinates == nil:
-            warning = "请在地图上选择目的地，以便计算路线与时区。"
+            warning = L("请在地图上选择目的地，以便计算路线与时区。", "Select a destination on the map for routing & time zone.")
         case .boardingOrigin where (draft.boardingOrigin ?? draft.origin).coordinates == nil:
-            warning = "请在地图上选择出发地点。"
+            warning = L("请在地图上选择出发地点。", "Select a departure point on the map.")
         case .boardingDestination where (draft.boardingDestination ?? draft.destination).coordinates == nil:
-            warning = "请在地图上选择到达地点。"
+            warning = L("请在地图上选择到达地点。", "Select an arrival point on the map.")
         case .dates where draft.trip.end >= draft.trip.start.adding(366):
-            warning = "一趟旅行最多安排 366 天。"
+            warning = L("一趟旅行最多安排 366 天。", "Trips can span up to 366 days.")
         case .dates where draft.trip.stops.contains(where: { !draft.trip.contains($0.day) }):
-            warning = "新日期范围外还有安排。请先恢复原日期并移动这些事项。"
+            warning = L("新日期范围外还有安排。请先恢复原日期并移动这些事项。", "Some stops fall outside the new dates. Move them before shortening the trip.")
         case .arrival where draft.arrival.map({ $0 <= draft.departure }) == true:
-            warning = "到达时刻必须晚于出发。请检查日期和时区。"
+            warning = L("到达时刻必须晚于出发。请检查日期和时区。", "Arrival must be after departure. Check dates and time zones.")
         case .arrival where draft.arrival.map({ TravelDay($0, in: draft.destinationZone) > draft.trip.end }) == true:
-            warning = "当地到达日期晚于旅行结束日，请延长旅行日期或核对到达时间。"
+            warning = L("当地到达日期晚于旅行结束日，请延长旅行日期或核对到达时间。", "Local arrival date is after the trip end date. Extend the trip or adjust arrival.")
         case .reminder where draft.transportReminderOn && !(1...10080).contains(draft.transportReminderMinutes):
-            warning = "请输入 1 至 10080 分钟的提前提醒时间。"
+            warning = L("请输入 1 至 10080 分钟的提前提醒时间。", "Enter a reminder lead time between 1 and 10080 minutes.")
         case .liveActivity where draft.enableLive && !(1...180).contains(draft.transportLiveMinutes):
-            warning = "实时活动请设置为开始前 1 至 180 分钟。"
+            warning = L("实时活动请设置为开始前 1 至 180 分钟。", "Live Activity lead time must be 1 to 180 minutes.")
         default:
             return true
         }
@@ -649,8 +653,9 @@ struct TripWizard: View {
         } ?? false
         if conflicts || expired {
             confirmConflicts = true
-            warning = conflicts ? "有安排的时间重叠。你可以返回调整日期和时间，也可以保留现有安排。"
-                                : "首段交通的提醒时刻已过。可以调整出发时间或继续创建。"
+            warning = conflicts
+                ? L("有安排的时间重叠。你可以返回调整日期和时间，也可以保留现有安排。", "Some stops overlap in time. You can adjust dates or keep as is.")
+                : L("首段交通的提醒时刻已过。可以调整出发时间或继续创建。", "The departure alert is already in the past. Adjust departure or continue anyway.")
         } else {
             commit()
         }
@@ -751,7 +756,7 @@ private struct WizardDateRangePage: View {
                     .foregroundStyle(Palette.ink)
             }
             Spacer(minLength: 8)
-            Text("\(dayCount) 天")
+            Text(L("\(dayCount) 天", "\(dayCount) days"))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Palette.accent)
                 .padding(.horizontal, 12)
@@ -767,8 +772,12 @@ private struct WizardDateRangePage: View {
     }
 
     private var weekdayHeader: some View {
-        HStack(spacing: 0) {
-            ForEach(Self.weekdays, id: \.self) { weekday in
+        let symbols = [
+            L("一", "M"), L("二", "T"), L("三", "W"),
+            L("四", "T"), L("五", "F"), L("六", "S"), L("日", "S")
+        ]
+        return HStack(spacing: 0) {
+            ForEach(Array(symbols.enumerated()), id: \.offset) { _, weekday in
                 Text(weekday)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Palette.muted)
@@ -864,7 +873,7 @@ private struct WizardDateRangePage: View {
             .onTapGesture { if isAvailable { tap(day) } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(day.display("M月d日"))
-            .accessibilityValue(isEndpoint ? "已选" : (isAvailable ? "" : "不可选择"))
+            .accessibilityValue(isEndpoint ? L("已选", "Selected") : (isAvailable ? "" : L("不可选择", "Unavailable")))
             .accessibilityAddTraits(.isButton)
         } else {
             Color.clear.frame(width: width, height: 44)
@@ -911,7 +920,7 @@ struct LeadTimePicker: View {
         _minutes = minutes
         self.presets = presets
         self.isDuration = isDuration
-        self.customTitle = customTitle ?? (isDuration ? "自定义分钟数" : "自定义提前")
+        self.customTitle = customTitle ?? L(isDuration ? "自定义分钟数" : "自定义提前", isDuration ? "Custom Minutes" : "Custom Lead Time")
         self.customMode = customMode
         let value = minutes.wrappedValue
         _localCustom = State(initialValue: !presets.contains(value))
@@ -939,9 +948,9 @@ struct LeadTimePicker: View {
                 }
                 .transition(.opacity)
             } else {
-                Picker(isDuration ? "常用时长" : "常用提前时间", selection: $minutes) {
+                Picker(LocalizedStringKey(isDuration ? "常用时长" : "常用提前时间"), selection: $minutes) {
                     ForEach(presets, id: \.self) { value in
-                        Text(value == 1440 && !isDuration ? "1 天" : "\(value) 分钟").tag(value)
+                        Text(value == 1440 && !isDuration ? L("1 天", "1 day") : L("\(value) 分钟", "\(value) min")).tag(value)
                     }
                 }
                 .pickerStyle(.menu)

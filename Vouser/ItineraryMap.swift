@@ -6,9 +6,9 @@ enum RouteMode: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .walking: "步行"
-        case .driving: "驾车"
-        case .transit: "公共交通"
+        case .walking: L("步行", "Walk")
+        case .driving: L("驾车", "Drive")
+        case .transit: L("公共交通", "Transit")
         }
     }
     var openStreetProfile: String? {
@@ -268,7 +268,7 @@ struct ItineraryMap: View {
             guard let arrival = stop.arrival, let destination = stop.journey?.destination,
                   TravelDay(arrival, in: stop.arrivalZone) == day, destination.coordinate != nil else { return nil }
             return ItineraryPin(id: "\(stop.id)-arrival", stopID: stop.id,
-                                title: "\(destination.label) · 到达", place: destination, arrival: true)
+                                title: L("\(destination.label) · 到达", "\(destination.label) · Arrival"), place: destination, arrival: true)
         }
         let departures = dayStops.compactMap { stop -> ItineraryPin? in
             let place = stop.navigablePlace
@@ -503,7 +503,7 @@ struct ItineraryMap: View {
             .pickerStyle(.segmented)
             if !originChoices.isEmpty {
                 Picker("路线起点", selection: $routeOriginID) {
-                    Text(previousPin.map { "上一站 · \($0.place.label)" } ?? "选择起点").tag(nil as String?)
+                    Text(previousPin.map { L("上一站 · \($0.place.label)", "Previous · \($0.place.label)") } ?? L("选择起点", "Choose Origin")).tag(nil as String?)
                     ForEach(originChoices) { origin in Text(origin.title).tag(Optional(origin.id)) }
                 }
                 .pickerStyle(.menu)
@@ -519,7 +519,8 @@ struct ItineraryMap: View {
                     ProgressView("正在计算路线")
                 } else if let route {
                     let estimate = max(1, Int((route.expectedTravelTime / 60).rounded(.up)))
-                    Text("约 \(estimate) 分钟 · \(distanceStyle.text(meters: route.distance))")
+                    Text(L("约 \(estimate) 分钟 · \(distanceStyle.text(meters: route.distance))",
+                           "~\(estimate) min · \(distanceStyle.text(meters: route.distance))"))
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
                     if route.source == .openStreetMap {
                         VStack(alignment: .leading, spacing: 2) {
@@ -533,8 +534,9 @@ struct ItineraryMap: View {
                             }
                         }
                     } else if route.source == .amap || route.source == .tomTom || route.source == .apple {
-                        Text(route.source == .amap ? "路线由高德地图计算" :
-                             (route.source == .tomTom ? "路线由 TomTom 计算" : "路线由 Apple 地图计算"))
+                        Text(route.source == .amap
+                             ? L("路线由高德地图计算", "Routed via Amap")
+                             : (route.source == .tomTom ? L("路线由 TomTom 计算", "Routed via TomTom") : L("路线由 Apple 地图计算", "Routed via Apple Maps")))
                             .font(.caption2).foregroundStyle(Palette.muted)
                     }
                     if !trip.isExample, !pin.arrival,
@@ -606,7 +608,7 @@ struct ItineraryMap: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(stop.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
                                 .lineLimit(1)
-                            Text(stop.navigablePlace.label.isEmpty ? "地点待补充" : stop.navigablePlace.label)
+                            Text(stop.navigablePlace.label.isEmpty ? L("地点待补充", "No Place Set") : stop.navigablePlace.label)
                                 .font(.caption).foregroundStyle(Palette.muted)
                                 .lineLimit(1)
                         }
@@ -720,9 +722,9 @@ private struct RouteReminderSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("预计路程", value: "\(plan.travelMinutes) 分钟")
-                    LeadTimePicker(title: "额外预留", minutes: $buffer, presets: [0, 5, 10, 15, 20, 30, 45, 60],
-                                   isDuration: true, customTitle: "自定义提前通知时间")
+                    LabeledContent("预计路程", value: L("\(plan.travelMinutes) 分钟", "\(plan.travelMinutes) min"))
+                    LeadTimePicker(title: L("额外预留", "Extra Buffer"), minutes: $buffer, presets: [0, 5, 10, 15, 20, 30, 45, 60],
+                                   isDuration: true, customTitle: L("自定义提前通知时间", "Custom Lead Time"))
                     LabeledContent("出发提醒", value: fireDate.travelText("M月d日 HH:mm", in: plan.zone))
                     if fireDate <= .now { Text("按此设定，预计出发时间已过。").foregroundStyle(Palette.amber) }
                 } header: {
@@ -783,7 +785,7 @@ struct DailyRouteSheet: View {
                     .frame(height: 300)
                     .listRowInsets(EdgeInsets())
                 }
-                Section("行程顺序 · \(day.display("M月d日"))") {
+                Section(L("行程顺序 · \(day.display("M月d日"))", "Stops · \(day.display("M月d日"))")) {
                     if stops.isEmpty {
                         Text("这一天还没有定时行程。")
                     }
@@ -792,7 +794,7 @@ struct DailyRouteSheet: View {
                             Text("\(index + 1)").foregroundStyle(Palette.accent)
                             Text(stop.title)
                             Spacer()
-                            Text(stop.navigablePlace.coordinate == nil ? "\(stop.timeLabel) · 未定位" : stop.timeLabel)
+                            Text(stop.navigablePlace.coordinate == nil ? L("\(stop.timeLabel) · 未定位", "\(stop.timeLabel) · No Pin") : stop.timeLabel)
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -801,7 +803,7 @@ struct DailyRouteSheet: View {
                     Text("虚线按行程顺序连接已定位的站点。").font(.footnote)
                 }
             }
-            .navigationTitle(day == trip.today() ? "今日路线" : "当日路线")
+            .navigationTitle(LocalizedStringKey(day == trip.today() ? "今日路线" : "当日路线"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
@@ -879,10 +881,12 @@ private struct ScheduleStopSheet: View {
                                         .foregroundStyle(selectedSuggestionID == suggestion.id
                                                          ? Palette.accent : Palette.muted)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text("\(suggestion.day.display("M月d日")) · \(suggestion.start.travelText("HH:mm", in: stop.zone)) 起")
+                                        Text(L("\(suggestion.day.display("M月d日")) · \(suggestion.start.travelText("HH:mm", in: stop.zone)) 起",
+                                               "\(suggestion.day.display("M月d日")) · From \(suggestion.start.travelText("HH:mm", in: stop.zone))"))
                                             .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(Palette.ink)
-                                        Text("可开始至 \(suggestion.end.travelText("HH:mm", in: stop.zone))")
+                                        Text(L("可开始至 \(suggestion.end.travelText("HH:mm", in: stop.zone))",
+                                               "Start before \(suggestion.end.travelText("HH:mm", in: stop.zone))"))
                                             .font(.caption)
                                             .foregroundStyle(Palette.muted)
                                     }

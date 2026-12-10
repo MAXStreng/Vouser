@@ -7,12 +7,12 @@ enum TravelMode: String, Codable, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .driving: "驾车"
-        case .rail: "铁路"
-        case .flight: "飞机"
-        case .coach: "巴士"
-        case .ferry: "轮渡"
-        case .walking: "步行"
+        case .driving: L("驾车", "Drive")
+        case .rail: L("铁路", "Rail")
+        case .flight: L("飞机", "Flight")
+        case .coach: L("巴士", "Bus")
+        case .ferry: L("轮渡", "Ferry")
+        case .walking: L("步行", "Walk")
         }
     }
 
@@ -29,9 +29,9 @@ enum TravelMode: String, Codable, CaseIterable, Identifiable {
 
     var serviceLabel: String? {
         switch self {
-        case .rail: "车次"
-        case .flight: "航班号"
-        case .coach, .ferry: "班次"
+        case .rail: L("车次", "Train No.")
+        case .flight: L("航班号", "Flight No.")
+        case .coach, .ferry: L("班次", "Service No.")
         case .driving, .walking: nil
         }
     }
@@ -244,9 +244,9 @@ enum CoverTheme: String, Codable, CaseIterable, Identifiable {
     var id: Self { self }
     var label: String {
         switch self {
-        case .coast: "海岸"
-        case .sunset: "日落"
-        case .forest: "山林"
+        case .coast: L("海岸", "Coast")
+        case .sunset: L("日落", "Sunset")
+        case .forest: L("山林", "Forest")
         }
     }
 }

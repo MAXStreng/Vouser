@@ -38,7 +38,7 @@ struct AboutSettingsPage: View {
                     Button {
                         countPress()
                     } label: {
-                        Text("版本 \(VouserVersion.label)")
+                        Text(L("版本 \(VouserVersion.label)", "Version \(VouserVersion.label)"))
                             .font(.subheadline.monospacedDigit().weight(.semibold))
                             .foregroundStyle(Palette.ink)
                             .padding(.horizontal, 18)
@@ -51,7 +51,7 @@ struct AboutSettingsPage: View {
                     .accessibilityAction(named: Text("点击版本")) { countPress() }
 
                     if !unlocked && presses >= 5 && presses < 10 {
-                        Text("再点击 \(10 - presses) 次解锁开发者模式")
+                        Text(L("再点击 \(10 - presses) 次解锁开发者模式", "Tap \(10 - presses) more times to unlock Developer Menu"))
                             .font(.caption)
                             .foregroundStyle(Palette.muted)
                     }
@@ -191,7 +191,7 @@ private struct DeveloperToolsPage: View {
                     DeveloperLog.shared.record("通知", "手动请求同步行程提醒")
                     store.syncNotifications()
                 }
-                Button(pendingTest ? "正在测试定位" : "测试定位", systemImage: "location") {
+                Button(LocalizedStringKey(pendingTest ? "正在测试定位" : "测试定位"), systemImage: "location") {
                     pendingTest = true
                     locationStatus = nil
                     location.locate()
@@ -208,9 +208,9 @@ private struct DeveloperToolsPage: View {
                 LabeledContent("版本", value: VouserVersion.label)
                 LabeledContent("系统", value: "iOS \(UIDevice.current.systemVersion)")
                 LabeledContent("待送达行程提醒", value: "\(store.pendingReminderIDs.count)")
-                LabeledContent("实时活动", value: store.live.isEnabled ? "已允许" : "已关闭")
+                LabeledContent("实时活动", value: store.live.isEnabled ? L("已允许", "Allowed") : L("已关闭", "Off"))
                 LabeledContent("实时活动失败", value: "\(store.live.failedStopIDs.count)")
-                LabeledContent("最近提醒同步", value: store.reminderSyncFailed ? "有错误" : "暂无错误")
+                LabeledContent("最近提醒同步", value: store.reminderSyncFailed ? L("有错误", "Failed") : L("暂无错误", "OK"))
             }
             Section {
                 ShareLink(item: report) { Label("分享诊断报告", systemImage: "square.and.arrow.up") }
@@ -236,7 +236,7 @@ private struct DeveloperToolsPage: View {
         .settingsPage("开发者菜单")
         .onReceive(location.$fix) { fix in
             if fix != nil && pendingTest {
-                locationStatus = "已成功取得定位。"
+                locationStatus = L("已成功取得定位。", "Location verified successfully.")
                 pendingTest = false
             }
         }

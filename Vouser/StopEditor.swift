@@ -65,11 +65,12 @@ struct StopEditor: View {
         if !draft.title.trimmed.isEmpty { return draft.title.trimmed }
         guard isTransport else { return "" }
         if mode.serviceLabel != nil && !segment.service.trimmed.isEmpty { return "\(mode.label) \(segment.service.trimmed)" }
-        if !segment.destination.label.isEmpty { return "\(mode.label)前往\(segment.destination.label)" }
+        if !segment.destination.label.isEmpty { return L("\(mode.label)前往\(segment.destination.label)", "\(mode.label) to \(segment.destination.label)") }
         return ""
     }
 
     var body: some View {
+        let _ = LanguageManager.shared.current
         NavigationStack {
             Form {
                 if remindersFirst { reminderSection }
@@ -81,7 +82,7 @@ struct StopEditor: View {
             }
             .scrollContentBackground(.hidden)
             .background { TravelBackground() }
-            .navigationTitle(existing == nil ? "添加行程" : "编辑行程")
+            .navigationTitle(LocalizedStringKey(existing == nil ? "添加行程" : "编辑行程"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
@@ -114,7 +115,7 @@ struct StopEditor: View {
             Picker("类别", selection: $draft.kind) {
                 ForEach(StopKind.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
             }
-            TextField(isTransport ? "名称（可根据班次生成）" : "例如：表参道午餐", text: $draft.title)
+            TextField(LocalizedStringKey(isTransport ? "名称（可根据班次生成）" : "例如：表参道午餐"), text: $draft.title)
                 .accessibilityLabel("行程名称")
             if draft.kind == .transit {
                 Picker("交通方式", selection: $segment.mode) {
@@ -124,7 +125,7 @@ struct StopEditor: View {
                 }
             }
             if isTransport, let label = mode.serviceLabel {
-                TextField("\(label)（选填）", text: $segment.service)
+                TextField(L("\(label)（选填）", "\(label) (Optional)"), text: $segment.service)
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 TextField("航站楼、站台或检票口（选填）", text: $segment.boarding)
             }
@@ -154,8 +155,9 @@ struct StopEditor: View {
         Section {
             Toggle("已确定时间", isOn: $timed)
             if timed {
-                ZoneLink(title: isTransport ? "出发时区" : "当地时区", zoneID: $draft.zoneID, date: start)
-                DatePicker(isTransport ? "出发时间" : "开始时间", selection: $start,
+                ZoneLink(title: L(isTransport ? "出发时区" : "当地时区", isTransport ? "Departure Time Zone" : "Local Time Zone"),
+                         zoneID: $draft.zoneID, date: start)
+                DatePicker(LocalizedStringKey(isTransport ? "出发时间" : "开始时间"), selection: $start,
                            in: trip.start.date(in: draft.zone, hour: 0)...endOfTripDay,
                            displayedComponents: [.date, .hourAndMinute])
                     .environment(\.calendar, TravelDay.calendar(draft.zone))
@@ -256,7 +258,7 @@ struct StopEditor: View {
                                 Image(systemName: "trash")
                             }
                             .buttonStyle(.borderless)
-                            .accessibilityLabel("移除这条\(entry.kind.shortLabel)")
+                            .accessibilityLabel(L("移除这条\(entry.kind.shortLabel)", "Remove \(entry.kind.shortLabel)"))
                         }
                         if entry.kind == .booking {
                             TextField(entry.kind.placeholder, text: $entry.content, axis: .vertical)
@@ -294,7 +296,7 @@ struct StopEditor: View {
                             TicketThumbnail(data: ticket.image, size: 48)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("预览 \(ticket.title)")
+                        .accessibilityLabel(L("预览 \(ticket.title)", "Preview \(ticket.title)"))
 
                         VStack(alignment: .leading, spacing: 3) {
                             TextField("票券名称", text: $ticket.title)
@@ -308,7 +310,7 @@ struct StopEditor: View {
                             draft.tickets.removeAll { $0.id == ticket.id }
                         } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("移除 \(ticket.title)")
+                        .accessibilityLabel(L("移除 \(ticket.title)", "Remove \(ticket.title)"))
                     }
                     .padding(.vertical, 2)
                 }
@@ -358,9 +360,9 @@ struct StopEditor: View {
                 }
                 Menu {
                     if timed {
-                        Button(isTransport ? "出发前通知" : "开始前通知") { addReminder(kind: .before) }
+                        Button(LocalizedStringKey(isTransport ? "出发前通知" : "开始前通知")) { addReminder(kind: .before) }
                         if mode == .flight && isTransport {
-                            Button("提前一天提醒值机") { addReminder(kind: .before, label: "值机提醒", minutes: 1440) }
+                            Button("提前一天提醒值机") { addReminder(kind: .before, label: L("值机提醒", "Check-in Reminder"), minutes: 1440) }
                         }
                     }
                     Button("固定时间通知") { addReminder(kind: .fixed) }
@@ -392,7 +394,7 @@ struct StopEditor: View {
     private func addReminder(kind: ReminderKind, label: String? = nil, minutes: Int? = nil) {
         let lead = minutes ?? (isTransport ? mode.suggestedLead : activityLead)
         let defaultTime = max(Date.now.addingTimeInterval(3600), start.addingTimeInterval(-Double(lead) * 60))
-        let name = label ?? (isTransport ? "交通出发提醒" : "活动提醒")
+        let name = label ?? L(isTransport ? "交通出发提醒" : "活动提醒", isTransport ? "Departure Alert" : "Event Alert")
         draft.reminders.append(TripReminder(label: name, kind: kind, minutesBefore: lead, fixedDate: defaultTime))
     }
 
@@ -487,14 +489,16 @@ struct StopEditor: View {
         var warnings: [String] = []
         let conflicts = currentTrip.conflicts(with: stop)
         if !conflicts.isEmpty {
-            warnings.append("与 \(conflicts.prefix(3).map(\.title).joined(separator: "、")) 时间重叠。")
+            let names = conflicts.prefix(3).map(\.title).joined(separator: L("、", ", "))
+            warnings.append(L("与 \(names) 时间重叠。", "Overlaps with \(names)."))
         }
         let now = Date.now
         if stop.reminders.contains(where: { reminder in
             guard let fire = reminder.fireDate(for: stop) else { return true }
             return fire <= now || (reminder.kind == .fixed && fire > (stop.start ?? .distantFuture))
         }) {
-            warnings.append("部分提醒已过时、晚于行程开始，或在等待开始时间。")
+            warnings.append(L("部分提醒已过时、晚于行程开始，或在等待开始时间。",
+                              "Some reminders are in the past, after start time, or awaiting a start time."))
         }
         if warnings.isEmpty { save() }
         else { issue = EditorIssue(message: warnings.joined(separator: "\n"), allowSave: true) }
@@ -524,13 +528,16 @@ struct StopEditor: View {
                     continue
                 }
                 var number = draft.tickets.count + 1
-                while draft.tickets.contains(where: { $0.title == "票券 \(number)" }) { number += 1 }
-                draft.tickets.append(Ticket(title: "票券 \(number)", image: saved))
+                while draft.tickets.contains(where: { $0.title == "票券 \(number)" || $0.title == "Ticket \(number)" }) { number += 1 }
+                draft.tickets.append(Ticket(title: L("票券 \(number)", "Ticket \(number)"), image: saved))
             } catch {
                 failures += 1
             }
         }
-        if failures > 0 { issue = EditorIssue(message: "有 \(failures) 张照片无法读取，请重新选择。") }
+        if failures > 0 {
+            issue = EditorIssue(message: L("有 \(failures) 张照片无法读取，请重新选择。",
+                                           "\(failures) photo(s) couldn't be read. Please choose again."))
+        }
     }
 }
 

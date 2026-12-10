@@ -117,7 +117,7 @@ final class TripStore {
             try JSONEncoder().encode(draft).write(to: draftURL, options: .atomic)
             return true
         } catch {
-            storageError = "无法保存旅行草稿，请检查设备空间。"
+            storageError = L("无法保存旅行草稿，请检查设备空间。", "Couldn't save trip draft. Check available storage.")
             return false
         }
     }
@@ -125,7 +125,7 @@ final class TripStore {
     func clearWizardDraft() {
         if FileManager.default.fileExists(atPath: draftURL.path) {
             do { try FileManager.default.removeItem(at: draftURL) }
-            catch { storageError = "无法移除旅行草稿。" }
+            catch { storageError = L("无法移除旅行草稿。", "Couldn't remove trip draft.") }
         }
     }
 
@@ -229,12 +229,12 @@ final class TripStore {
     }
 
     func reminderStatus(_ reminder: TripReminder, for stop: Stop, example: Bool) -> String {
-        if example { return "示例" }
-        guard let date = reminder.fireDate(for: stop) else { return "等待安排时间" }
-        if date <= .now { return "已过提醒时间" }
-        if authorization == .denied { return "系统通知已关闭" }
+        if example { return L("示例", "Example") }
+        guard let date = reminder.fireDate(for: stop) else { return L("等待安排时间", "Unscheduled") }
+        if date <= .now { return L("已过提醒时间", "Past Due") }
+        if authorization == .denied { return L("系统通知已关闭", "Notifications Off") }
         let id = ReminderRequest.identifier(for: reminder.id)
-        return pendingReminderIDs.contains(id) ? "已安排" : "尚未安排"
+        return pendingReminderIDs.contains(id) ? L("已安排", "Scheduled") : L("尚未安排", "Pending")
     }
 }
 

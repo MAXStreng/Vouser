@@ -13,6 +13,8 @@ struct StopDetail: View {
     @State private var confirmDelete = false
     @State private var ticket: Ticket?
     @State private var copiedEntryID: UUID?
+    @State private var calendarStatusText: String?
+    @State private var syncingCalendar = false
 
     var body: some View {
         NavigationStack {
@@ -23,7 +25,7 @@ struct StopDetail: View {
                         VStack(alignment: .leading, spacing: 20) {
                             header(stop)
                             location(stop)
-                            if !trip.isHistorical { reminders(stop, example: trip.isExample) }
+                            if !trip.isHistorical { reminders(stop, tripTitle: trip.title, example: trip.isExample) }
                             if !trip.isHistorical || !stop.bookingEntries.isEmpty || !stop.tickets.isEmpty {
                                 booking(stop, allowsEditing: !trip.isHistorical)
                             }
@@ -128,7 +130,8 @@ struct StopDetail: View {
                     Label("\(stop.timeLabel) · \(stop.zoneID.zoneLabel)", systemImage: "clock")
                         .foregroundStyle(Palette.accent)
                     if let end = stop.scheduledEnd {
-                        Text("预计结束 \(end.travelText("M月d日 HH:mm", in: stop.zone))")
+                        Text(L("预计结束 \(end.travelText("M月d日 HH:mm", in: stop.zone))",
+                               "Ends around \(end.travelText("M月d日 HH:mm", in: stop.zone))"))
                             .font(.caption).foregroundStyle(Palette.muted)
                     }
                 } else {
@@ -197,7 +200,7 @@ struct StopDetail: View {
                 }
                 Spacer(minLength: 4)
                 if let url = place.directionsURL() {
-                    Button("导航到\(label)", systemImage: "location") { openURL(url) }
+                    Button(L("导航到\(label)", "Navigate to \(label)"), systemImage: "location") { openURL(url) }
                         .labelStyle(.iconOnly).buttonStyle(.glass)
                 }
             }
@@ -213,7 +216,7 @@ struct StopDetail: View {
                 let isCopied = copiedEntryID == entry.id
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(bookings.count > 1 ? "预订编号 \(index + 1)" : "预订编号")
+                        Text(bookings.count > 1 ? L("预订编号 \(index + 1)", "Booking Ref \(index + 1)") : L("预订编号", "Booking Ref"))
                             .font(.caption).foregroundStyle(Palette.muted)
                         Text(entry.content)
                             .font(.system(.body, design: .monospaced, weight: .medium))
@@ -227,7 +230,7 @@ struct StopDetail: View {
                         copiedEntryID = entry.id
                     } label: {
                         Label {
-                            Text(isCopied ? "已复制" : "复制")
+                            Text(LocalizedStringKey(isCopied ? "已复制" : "复制"))
                         } icon: {
                             Image(systemName: isCopied ? "checkmark" : "document.on.document")
                                 .foregroundStyle(isCopied ? Palette.success : Palette.accent)
@@ -264,13 +267,13 @@ struct StopDetail: View {
         .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
     }
 
-    private func reminders(_ stop: Stop, example: Bool) -> some View {
+    private func reminders(_ stop: Stop, tripTitle: String, example: Bool) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             sectionTitle("提醒", icon: "bell")
             ForEach(stop.reminders) { reminder in
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(reminder.label.trimmed.isEmpty ? "行程提醒" : reminder.label)
+                        Text(reminder.label.trimmed.isEmpty ? L("行程提醒", "Trip Reminder") : reminder.label)
                             .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
                         if let date = reminder.fireDate(for: stop) {
                             Text("\(reminder.kind.label) · \(date.travelText("M月d日 HH:mm", in: stop.zone))")
@@ -292,7 +295,8 @@ struct StopDetail: View {
                             .font(.caption).foregroundStyle(Palette.accent)
                     }
                 }
-                Text("开始前 \(lead) 分钟 · \(activation.travelText("M月d日 HH:mm", in: stop.zone))")
+                Text(L("开始前 \(lead) 分钟 · \(activation.travelText("M月d日 HH:mm", in: stop.zone))",
+                       "\(lead) min before · \(activation.travelText("M月d日 HH:mm", in: stop.zone))"))
                     .font(.caption).foregroundStyle(Palette.muted)
                 if !store.live.isEnabled {
                     Button("打开 App 设置", systemImage: "gear") {
@@ -310,9 +314,35 @@ struct StopDetail: View {
                     }
                 }
             }
-            Button(stop.reminders.isEmpty ? "添加提醒" : "编辑提醒", systemImage: "bell.badge") {
+            Button(LocalizedStringKey(stop.reminders.isEmpty ? "添加提醒" : "编辑提醒"), systemImage: "bell.badge") {
                 edit(reminders: true)
             }.buttonStyle(.glass)
+            if !example && stop.start != nil {
+                Button(LocalizedStringKey(syncingCalendar ? "正在写入日历" : "写入系统日历"), systemImage: "calendar.badge.plus") {
+                    syncingCalendar = true
+                    Task {
+                        defer { syncingCalendar = false }
+                        do {
+                            let outcome = try await TripCalendarWriter.syncStop(stop, tripTitle: tripTitle)
+                            switch outcome {
+                            case .created: calendarStatusText = L("已写入系统日历", "Added to iOS Calendar")
+                            case .updated: calendarStatusText = L("已更新系统日历日程", "Updated iOS Calendar event")
+                            case .missingStartTime: calendarStatusText = L("请先为这项行程安排开始时间", "Set a start time first")
+                            case .permissionRequired: calendarStatusText = L("请先在「隐私与权限」中开启日历完全访问", "Enable Full Calendar Access in Privacy & Permissions")
+                            }
+                        } catch {
+                            calendarStatusText = L("未能写入系统日历，请稍后重试", "Couldn't add to iOS Calendar. Please try again.")
+                        }
+                    }
+                }
+                .buttonStyle(.glass)
+                .disabled(syncingCalendar)
+                if let calendarStatusText {
+                    Text(calendarStatusText)
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                }
+            }
             if !example && !stop.reminders.isEmpty && store.authorization == .denied {
                 Button("打开通知设置", systemImage: "gear") {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
@@ -327,7 +357,7 @@ struct StopDetail: View {
     }
 
     private func sectionTitle(_ label: String, icon: String) -> some View {
-        Label(label, systemImage: icon)
+        Label(LocalizedStringKey(label), systemImage: icon)
             .font(.headline).foregroundStyle(Palette.ink)
             .accessibilityAddTraits(.isHeader)
     }

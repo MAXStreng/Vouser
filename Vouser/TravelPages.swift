@@ -106,8 +106,8 @@ struct TripsPage: View {
                         .listRowSeparator(.hidden)
                         .moveDisabled(true)
                 case .historyShelf:
-                    historyShelf(archived)
-                        .listRowInsets(EdgeInsets(top: 19, leading: 20, bottom: 16, trailing: 20))
+                    historyShelf(archived, showsDivider: !active.isEmpty)
+                        .listRowInsets(EdgeInsets(top: active.isEmpty ? 4 : 19, leading: 20, bottom: 16, trailing: 20))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .moveDisabled(true)
@@ -173,7 +173,8 @@ struct TripsPage: View {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { animateDeletion(trip) }
         } message: { trip in
-            Text("「\(trip.title)」的行程、清单、票券和提醒都会从设备移除。")
+            Text(L("「\(trip.title)」的行程、清单、票券和提醒都会从设备移除。",
+                   "All stops, checklists, passes, and alerts for \"\(trip.title)\" will be removed."))
         }
         .alert("分享旅行", isPresented: $showSharePlaceholder) {
             Button("好", role: .cancel) {}
@@ -207,20 +208,9 @@ struct TripsPage: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder private var emptyState: some View {
-        if isFiltering {
-            EmptyTravelState(icon: "magnifyingglass", title: "没有匹配的旅行",
-                             message: "试试其他旅行名称或地点。")
-        } else {
-            AmbientTravelState(
-                icon: "suitcase.rolling",
-                messages: ["下一段旅程，由此开始", "把心里的远方，变成下一站", "每一次出发，都值得期待"],
-                detail: history.isEmpty ? "选一个目的地，开始计划你的旅行。"
-                    : "开启下一趟旅行，或在下方重游旧地。",
-                addTrip: add
-            )
-            .padding(.vertical, 16)
-        }
+    private var emptyState: some View {
+        EmptyTravelState(icon: "magnifyingglass", title: "没有匹配的旅行",
+                         message: "试试其他旅行名称或地点。")
     }
 
     private func matchesSearch(_ trip: Trip) -> Bool {
@@ -234,7 +224,7 @@ struct TripsPage: View {
 
     private func rowsForDisplay(active: [Trip], archived: [Trip]) -> [LibraryRow] {
         var rows = active.map(LibraryRow.card)
-        if active.isEmpty && (!isFiltering || archived.isEmpty) { rows.append(.empty) }
+        if active.isEmpty && archived.isEmpty { rows.append(.empty) }
         if !archived.isEmpty {
             rows.append(.historyShelf)
             if isHistoryOpen { rows.append(contentsOf: archived.map(LibraryRow.card)) }
@@ -262,9 +252,11 @@ struct TripsPage: View {
         withoutListAnimation { _ = reorder(order, group) }
     }
 
-    private func historyShelf(_ archived: [Trip]) -> some View {
+    private func historyShelf(_ archived: [Trip], showsDivider: Bool) -> some View {
         return VStack(alignment: .leading, spacing: 18) {
-            Divider().overlay(Palette.edge)
+            if showsDivider {
+                Divider().overlay(Palette.edge)
+            }
             Button {
                 guard !isFiltering && !busy else { return }
                 withAnimation(motion) { historyExpanded.toggle() }
@@ -273,7 +265,7 @@ struct TripsPage: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 5) {
                             Text("历史旅程").font(.title2.bold()).foregroundStyle(Palette.ink)
-                            Text("\(archived.count) 趟已回程")
+                            Text(L("\(archived.count) 趟已回程", "\(archived.count) past trips"))
                                 .font(.subheadline).foregroundStyle(Palette.muted)
                         }
                         Spacer(minLength: 4)
@@ -295,9 +287,9 @@ struct TripsPage: View {
             }
             .buttonStyle(.plain)
             .disabled(isFiltering || busy)
-            .accessibilityLabel("历史旅程，\(archived.count) 趟已回程")
-            .accessibilityValue(isHistoryOpen ? "已展开" : "已折叠")
-            .accessibilityHint(isHistoryOpen ? "收起卡片" : "展开卡片")
+            .accessibilityLabel(L("历史旅程，\(archived.count) 趟已回程", "Past trips, \(archived.count) archived"))
+            .accessibilityValue(isHistoryOpen ? L("已展开", "Expanded") : L("已折叠", "Collapsed"))
+            .accessibilityHint(isHistoryOpen ? L("收起卡片", "Collapse deck") : L("展开卡片", "Expand deck"))
         }
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
@@ -341,7 +333,7 @@ struct TripsPage: View {
     private func row(for trip: Trip) -> some View {
         let historical = trip.isHistorical
         let revision = layoutRevision
-        let pinTitle = trip.pinnedAt == nil ? "置顶" : "取消置顶"
+        let pinTitle = trip.pinnedAt == nil ? L("置顶", "Pin") : L("取消置顶", "Unpin")
         let pinIcon = trip.pinnedAt == nil ? "pin" : "pin.slash"
 
         return cardFace(trip, isCurrent: current == trip.id)
@@ -401,7 +393,7 @@ struct TripsPage: View {
             .buttonStyle(.plain)
 
             if !trip.isHistorical {
-                GlassIconButton(icon: "pencil", title: "编辑 \(trip.title)") { edit(trip) }
+                GlassIconButton(icon: "pencil", title: L("编辑 \(trip.title)", "Edit \(trip.title)")) { edit(trip) }
                     .padding(13)
             }
         }
@@ -677,7 +669,7 @@ struct ChecklistPage: View {
                     }
                     .foregroundStyle(Palette.ink)
                 }
-                .accessibilityLabel("切换清单，当前为\(scope.label)")
+                .accessibilityLabel(L("切换清单，当前为\(scope.label)", "Switch checklist, current: \(scope.label)"))
                 Text(trip.title).font(.subheadline).foregroundStyle(Palette.muted)
             }
             Spacer()
@@ -720,7 +712,7 @@ struct ChecklistPage: View {
         .travelPanel()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("清单进度")
-        .accessibilityValue("\(progress.total) 项中已完成 \(progress.completed) 项")
+        .accessibilityValue(L("\(progress.total) 项中已完成 \(progress.completed) 项", "\(progress.completed) of \(progress.total) completed"))
     }
 
     private var completionCard: some View {
@@ -758,8 +750,10 @@ struct ChecklistPage: View {
                 }
             }
         } else {
-            EmptyTravelState(icon: "checklist", title: "还没有\(scope.phase?.label ?? "清单")项目",
-                             message: "点按右上角的加号，新建项目或添加准备模板。")
+            let scopeTitle = scope.phase?.label ?? L("清单", "Checklist")
+            EmptyTravelState(icon: "checklist",
+                             title: L("还没有\(scopeTitle)项目", "No \(scopeTitle) Items"),
+                             message: L("点按右上角的加号，新建项目或添加准备模板。", "Tap '+' in the top right to add an item or template."))
         }
     }
 
@@ -954,7 +948,7 @@ struct ChecklistEntry: View {
             }
             .scrollContentBackground(.hidden)
             .background { TravelBackground() }
-            .navigationTitle(isNew ? "添加清单项目" : "编辑清单项目")
+            .navigationTitle(LocalizedStringKey(isNew ? "添加清单项目" : "编辑清单项目"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }

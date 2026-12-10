@@ -38,24 +38,48 @@ struct VouserApp: App {
     @AppStorage("reminderTone") private var tone = ReminderTone.system
     @AppStorage("travelFormatLanguage") private var formatLanguage = TravelFormatLanguage.chinese
     @AppStorage("travelClock") private var clock = TravelClock.twentyFourHour
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @State private var store = TripStore()
     @State private var themeManager = ThemeManager.shared
+    @State private var languageManager = LanguageManager.shared
 
     var body: some Scene {
         WindowGroup {
-            VouserRoot()
-                .environment(store)
-                .environment(\.locale, clock.locale(for: formatLanguage))
-                .preferredColorScheme(appearance.scheme)
-                .tint(Palette.accent)
-                .onChange(of: themeManager.current) { _, _ in store.live.update(store.trips) }
-                .onChange(of: tone) { _, _ in store.syncNotifications() }
-                .onChange(of: clock) { _, _ in store.live.update(store.trips) }
-                .onChange(of: formatLanguage) { _, _ in store.live.update(store.trips) }
-                .onChange(of: scenePhase, initial: true) { _, phase in
-                    store.setForeground(phase == .active)
-                    if phase == .active { DeveloperLog.shared.record("应用", "Vouser 进入前台") }
+            ZStack {
+                if hasCompletedOnboarding {
+                    VouserRoot()
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                } else {
+                    VouserOnboardingView(isReplay: false) {
+                        DeveloperLog.shared.record("引导", "初次使用引导已完成")
+                        withAnimation(.smooth(duration: 0.45)) {
+                            hasCompletedOnboarding = true
+                        }
+                    }
+                    .transition(.opacity)
                 }
+            }
+            .animation(.smooth(duration: 0.45), value: hasCompletedOnboarding)
+            .environment(store)
+            .environment(\.locale, clock.locale(for: languageManager.current))
+            .preferredColorScheme(appearance.scheme)
+            .tint(Palette.accent)
+            .onChange(of: themeManager.current) { _, _ in store.live.update(store.trips) }
+            .onChange(of: tone) { _, _ in store.syncNotifications() }
+            .onChange(of: clock) { _, _ in store.live.update(store.trips) }
+            .onChange(of: formatLanguage, initial: true) { _, newValue in
+                languageManager.select(newValue)
+                store.live.update(store.trips)
+            }
+            .onChange(of: hasCompletedOnboarding) { _, completed in
+                if completed && scenePhase == .active {
+                    store.setForeground(true)
+                }
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                store.setForeground(phase == .active && hasCompletedOnboarding)
+                if phase == .active { DeveloperLog.shared.record("应用", "Vouser 进入前台") }
+            }
         }
     }
 }

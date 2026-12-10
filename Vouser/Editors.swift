@@ -93,19 +93,19 @@ struct TripEditor: View {
 
     private func save() {
         if let origin = draft.overview?.origin, !origin.label.isEmpty, origin.coordinates == nil {
-            validation = "请在地图上选定始发地位置。"
+            validation = L("请在地图上选定始发地位置。", "Select the origin on the map.")
             return
         }
         guard draft.overview?.destination.coordinates != nil else {
-            validation = "请在地图上选定目的地位置，以便计算路线与时区。"
+            validation = L("请在地图上选定目的地位置，以便计算路线与时区。", "Select the destination on the map for routing & time zone.")
             return
         }
         guard draft.end < draft.start.adding(366) else {
-            validation = "一趟旅行最多安排 366 天。"
+            validation = L("一趟旅行最多安排 366 天。", "Trips can span up to 366 days.")
             return
         }
         guard draft.stops.allSatisfy({ draft.contains($0.day) }) else {
-            validation = "新日期范围外仍有行程。请先移动这些行程，再缩短旅行日期。"
+            validation = L("新日期范围外仍有行程。请先移动这些行程，再缩短旅行日期。", "Some stops fall outside the new dates. Move them first.")
             return
         }
         draft.title = draft.title.trimmed
@@ -126,7 +126,7 @@ struct ZoneLink: View {
         NavigationLink {
             ZonePicker(selection: $zoneID, date: date)
         } label: {
-            LabeledContent(title) {
+            LabeledContent(LocalizedStringKey(title)) {
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(zoneID.zoneLabel)
                     Text(zoneID.travelZone.utcOffsetLabel(at: date))

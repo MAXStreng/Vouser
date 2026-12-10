@@ -8,6 +8,16 @@ private struct CurrencyPair: Hashable {
     var isSameCurrency: Bool { base == quote }
 }
 
+enum TravelYahooRateBridge {
+    static func cachedPairs() -> [String: Double] {
+        guard let data = UserDefaults.standard.data(forKey: "yahooTravelRateCache"),
+              let saved = try? JSONDecoder().decode([String: YahooRate].self, from: data) else {
+            return [:]
+        }
+        return saved.mapValues { NSDecimalNumber(decimal: $0.rate).doubleValue }
+    }
+}
+
 private struct YahooRate: Codable {
     let rate: Decimal
     let quotedAt: Date
@@ -100,10 +110,10 @@ private enum CalculatorOperation: String {
 
     var title: String {
         switch self {
-        case .add: "加"
-        case .subtract: "减"
-        case .multiply: "乘"
-        case .divide: "除"
+        case .add: L("加", "Add")
+        case .subtract: L("减", "Subtract")
+        case .multiply: L("乘", "Multiply")
+        case .divide: L("除", "Divide")
         }
     }
 }
@@ -209,11 +219,12 @@ struct ExchangePage: View {
     }
 
     var body: some View {
+        let lang = LanguageManager.shared.current
         let pair = pair
         let entry = saved[pair.key]
         ScrollView {
             VStack(spacing: 16) {
-                display(entry)
+                display(entry, language: lang)
                     .padding(18)
                     .travelPanel(radius: 28)
                 keypad
@@ -229,11 +240,12 @@ struct ExchangePage: View {
         .task(id: "\(pair.key)-\(retry)") { await refresh(pair) }
     }
 
-    private func display(_ entry: YahooRate?) -> some View {
+    private func display(_ entry: YahooRate?, language: TravelFormatLanguage) -> some View {
         VStack(spacing: 10) {
-            valueRow(calculator.value == nil ? "计算错误" : localizedInput, currency: $base, title: "原币", isResult: false)
+            valueRow(calculator.value == nil ? L("计算错误", "Error", language: language) : localizedInput,
+                     currency: $base, title: L("原币", "From", language: language), isResult: false)
             HStack(spacing: 12) {
-                GlassIconButton(icon: "arrow.up.arrow.down", title: "对调币种") {
+                GlassIconButton(icon: "arrow.up.arrow.down", title: L("对调币种", "Swap Currencies", language: language)) {
                     let original = base
                     base = quote
                     quote = original
@@ -241,23 +253,28 @@ struct ExchangePage: View {
                 Divider().frame(height: 1)
                     .overlay(Palette.edge)
             }
-            valueRow(converted(using: entry), currency: $quote, title: "目标币", isResult: true)
+            valueRow(converted(using: entry), currency: $quote, title: L("目标币", "To", language: language), isResult: true)
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(pair.isSameCurrency ? "同币种换算" : "Yahoo Finance")
+                    Text(pair.isSameCurrency ? L("同币种换算", "Same Currency", language: language) : "Yahoo Finance")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Palette.ink)
                     if !pair.isSameCurrency {
                         if let entry {
-                            Text("1 \(base) = \(entry.rate.formatted(.number.precision(.significantDigits(1...8)))) \(quote)")
+                            let formattedRate = entry.rate.formatted(.number.precision(.significantDigits(1...8)).locale(locale))
+                            let updatedText = entry.updatedAt.formatted(.dateTime.year().month().day().hour().minute().second().locale(locale))
+                            let quotedText = entry.quotedAt.formatted(.dateTime.month().day().hour().minute().locale(locale))
+                            Text("1 \(base) = \(formattedRate) \(quote)")
                                 .monospacedDigit()
-                            Text("上次更新 \(entry.updatedAt.formatted(.dateTime.year().month().day().hour().minute().second().locale(locale)))")
-                            Text("报价时间 \(entry.quotedAt.formatted(.dateTime.month().day().hour().minute().locale(locale)))")
+                            Text(L("上次更新 \(updatedText)", "Updated \(updatedText)", language: language))
+                            Text(L("报价时间 \(quotedText)", "Quoted \(quotedText)", language: language))
                         } else {
                             Text("上次更新 · 暂无")
                         }
                         if failed {
-                            Text(entry == nil ? "暂时无法获取汇率，点右侧重试。" : "更新失败，正在使用上次的汇率。")
+                            Text(entry == nil
+                                 ? L("暂时无法获取汇率，点右侧重试。", "Unable to fetch rate. Tap refresh to retry.", language: language)
+                                 : L("更新失败，正在使用上次的汇率。", "Update failed. Showing cached rate.", language: language))
                         }
                     }
                 }
@@ -267,7 +284,7 @@ struct ExchangePage: View {
                 if !pair.isSameCurrency {
                     if refreshing { ProgressView().accessibilityLabel("正在更新汇率") }
                     else {
-                        GlassIconButton(icon: "arrow.clockwise", title: "更新汇率") { retry += 1 }
+                        GlassIconButton(icon: "arrow.clockwise", title: L("更新汇率", "Refresh Rate", language: language)) { retry += 1 }
                     }
                 }
             }
@@ -283,7 +300,7 @@ struct ExchangePage: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel(isResult ? "换算结果 \(amount)" : "输入金额 \(amount)")
+                .accessibilityLabel(isResult ? L("换算结果 \(amount)", "Result \(amount)") : L("输入金额 \(amount)", "Amount \(amount)"))
             Menu {
                 currencyPicker(title, selection: currency)
             } label: {
@@ -310,9 +327,9 @@ struct ExchangePage: View {
     private var keypad: some View {
         Grid(horizontalSpacing: 9, verticalSpacing: 9) {
             GridRow {
-                key("删除一位", icon: "delete.left", action: { calculator.backspace() })
-                key("清除", caption: "AC", action: { calculator = ExchangeArithmetic() })
-                key("百分比", caption: "%", action: { calculator.percent() })
+                key(L("删除一位", "Backspace"), icon: "delete.left", action: { calculator.backspace() })
+                key(L("清除", "Clear"), caption: "AC", action: { calculator = ExchangeArithmetic() })
+                key(L("百分比", "Percent"), caption: "%", action: { calculator.percent() })
                 operationKey(.divide)
             }
             GridRow {
@@ -334,10 +351,10 @@ struct ExchangePage: View {
                 operationKey(.add)
             }
             GridRow {
-                key("正负切换", caption: "±", action: { calculator.negate() })
+                key(L("正负切换", "Toggle Sign"), caption: "±", action: { calculator.negate() })
                 digit("0")
-                key("小数点", caption: locale.decimalSeparator ?? ".", action: { calculator.decimalPoint() })
-                key("等于", caption: "=", tint: Palette.accent.opacity(0.27), action: { calculator.equals() })
+                key(L("小数点", "Decimal Point"), caption: locale.decimalSeparator ?? ".", action: { calculator.decimalPoint() })
+                key(L("等于", "Equals"), caption: "=", tint: Palette.accent.opacity(0.27), action: { calculator.equals() })
             }
         }
     }

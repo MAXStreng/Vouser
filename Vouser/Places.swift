@@ -75,14 +75,14 @@ struct PlaceEditor: View {
                                 .multilineTextAlignment(.leading)
                         }
                     } else if !place.label.isEmpty {
-                        Text("「\(place.label)」尚未定位")
+                        Text(L("「\(place.label)」尚未定位", "\"\(place.label)\" needs coordinates"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Palette.amber)
-                        Text("请在地图上选定此\(title)，以便计算路线与时区")
+                        Text(L("请在地图上选定此地点，以便计算路线与时区", "Pick this spot on the map for routing & time zones"))
                             .font(.caption)
                             .foregroundStyle(Palette.muted)
                     } else {
-                        Text("在地图上选择\(title)")
+                        Text(L("在地图上选择地点", "Choose on Map"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Palette.accent)
                         Text("需在地图上定位，以计算路线、距离和时区")
@@ -93,7 +93,7 @@ struct PlaceEditor: View {
 
                 Spacer(minLength: 4)
 
-                Text(hasCoordinates ? "更改" : "选点")
+                Text(LocalizedStringKey(hasCoordinates ? "更改" : "选点"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Palette.accent)
                 Image(systemName: "chevron.right")
@@ -693,14 +693,14 @@ private struct PlaceCandidate: Identifiable, Hashable {
     static func make(from mapItem: MKMapItem) -> Self {
         let place = TravelPlace(mapItem: mapItem)
         let meta = categoryMetadata(for: mapItem.pointOfInterestCategory)
-        return make(from: place, categoryTitle: meta.title ?? "Apple 地图", icon: meta.icon)
+        return make(from: place, categoryTitle: meta.title ?? L("Apple 地图", "Apple Maps"), icon: meta.icon)
     }
 
     private static func sourceCategory(_ source: TravelPlace.Source?) -> String? {
         switch source {
-        case .geoNames: "城市与地区"
+        case .geoNames: L("城市与地区", "City & Region")
         case .openStreetMap: "OpenStreetMap"
-        case .amap, .amapGlobal: "高德地图"
+        case .amap, .amapGlobal: L("高德地图", "Amap")
         case .tomTom: "TomTom"
         case nil: nil
         }
@@ -710,39 +710,39 @@ private struct PlaceCandidate: Identifiable, Hashable {
         guard let category else { return (nil, "mappin") }
         switch category {
         case .restaurant, .bakery, .brewery, .winery, .foodMarket:
-            return ("餐厅美食", "fork.knife")
+            return (L("餐厅美食", "Restaurant & Food"), "fork.knife")
         case .cafe:
-            return ("咖啡茶饮", "cup.and.saucer.fill")
+            return (L("咖啡茶饮", "Cafe & Tea"), "cup.and.saucer.fill")
         case .hotel:
-            return ("住宿酒店", "bed.double.fill")
+            return (L("住宿酒店", "Hotel & Stay"), "bed.double.fill")
         case .airport:
-            return ("机场", "airplane")
+            return (L("机场", "Airport"), "airplane")
         case .publicTransport:
-            return ("公共交通", "tram.fill")
+            return (L("公共交通", "Public Transit"), "tram.fill")
         case .museum:
-            return ("博物馆", "building.columns.fill")
+            return (L("博物馆", "Museum"), "building.columns.fill")
         case .park, .nationalPark, .campground:
-            return ("公园与自然", "leaf.fill")
+            return (L("公园与自然", "Park & Nature"), "leaf.fill")
         case .beach:
-            return ("海滩", "beach.umbrella.fill")
+            return (L("海滩", "Beach"), "beach.umbrella.fill")
         case .store:
-            return ("购物商店", "bag.fill")
+            return (L("购物商店", "Shopping"), "bag.fill")
         case .hospital, .pharmacy:
-            return ("医疗健康", "cross.case.fill")
+            return (L("医疗健康", "Healthcare"), "cross.case.fill")
         case .parking:
-            return ("停车场", "parkingsign.circle.fill")
+            return (L("停车场", "Parking"), "parkingsign.circle.fill")
         case .gasStation, .evCharger:
-            return ("加油与充电", "fuelpump.fill")
+            return (L("加油与充电", "Fuel & EV"), "fuelpump.fill")
         case .nightlife:
-            return ("夜生活", "wineglass.fill")
+            return (L("夜生活", "Nightlife"), "wineglass.fill")
         case .landmark, .castle, .fortress, .nationalMonument:
-            return ("地标景点", "camera.fill")
+            return (L("地标景点", "Landmark"), "camera.fill")
         case .theater, .movieTheater, .musicVenue, .stadium, .amusementPark, .aquarium, .zoo:
-            return ("文化娱乐", "ticket.fill")
+            return (L("文化娱乐", "Arts & Leisure"), "ticket.fill")
         case .university, .school, .library:
-            return ("学校与图书馆", "book.fill")
+            return (L("学校与图书馆", "Education & Library"), "book.fill")
         default:
-            return ("地点", "mappin")
+            return (L("地点", "Place"), "mappin")
         }
     }
 }
@@ -1015,9 +1015,10 @@ struct PlaceSearchSheet: View {
         let mapRegion: MapRegion = isMainland ? .mainland : .global
         let baseNames = MapSourceCatalog.enabledNames(region: mapRegion, capability: .baseMap, sources: settings.sources)
         let routeNames = MapSourceCatalog.enabledNames(region: mapRegion, capability: .route, sources: settings.sources)
-        let base = baseNames.isEmpty ? "默认" : baseNames.joined(separator: "、")
-        let route = routeNames.isEmpty ? "默认" : routeNames.joined(separator: "、")
-        return "当前配置（\(mapRegion.title)）· 底图：\(base) · 搜索与路线：\(route)"
+        let base = baseNames.isEmpty ? L("默认", "Default") : baseNames.joined(separator: L("、", ", "))
+        let route = routeNames.isEmpty ? L("默认", "Default") : routeNames.joined(separator: L("、", ", "))
+        return L("当前配置（\(mapRegion.title)）· 底图：\(base) · 搜索与路线：\(route)",
+                 "Active (\(mapRegion.title)) · Map: \(base) · Search & Route: \(route)")
     }
 
     private var offlineSuggestions: [TravelPlace] {
@@ -1038,6 +1039,7 @@ struct PlaceSearchSheet: View {
     }
 
     var body: some View {
+        let _ = LanguageManager.shared.current
         GeometryReader { proxy in
             let bottomInset = mapBottomInset(for: proxy.size.height)
             ZStack(alignment: .top) {
@@ -1209,7 +1211,7 @@ struct PlaceSearchSheet: View {
         VStack(spacing: 4) {
             if !usingCustomBackend {
                 mapControlButton(icon: satelliteStyle ? "map.fill" : "globe.asia.australia.fill",
-                                 title: satelliteStyle ? "切换标准地图" : "切换卫星混合地图") {
+                                 title: satelliteStyle ? L("切换标准地图", "Standard Map") : L("切换卫星混合地图", "Satellite Hybrid")) {
                     satelliteStyle.toggle()
                 }
                 Divider().frame(width: 24)
@@ -1434,17 +1436,17 @@ struct PlaceSearchSheet: View {
 
     private func detailMetricsStrip(for place: TravelPlace) -> some View {
         HStack(spacing: 10) {
-            metricTile(title: "当地时区",
+            metricTile(title: L("当地时区", "Local Time Zone"),
                        icon: "clock",
-                       value: place.zoneID?.zoneLabel ?? "待匹配")
+                       value: place.zoneID?.zoneLabel ?? L("待匹配", "Pending"))
             if let fix = locator.fix, let coord = place.coordinate {
                 let meters = fix.distance(from: CLLocation(latitude: coord.latitude, longitude: coord.longitude))
-                metricTile(title: "距离",
+                metricTile(title: L("距离", "Distance"),
                            icon: "location.north",
                            value: distanceStyle.text(meters: meters))
             }
             if let regionCode = place.countryCode, !regionCode.isEmpty {
-                metricTile(title: "国家或地区",
+                metricTile(title: L("国家或地区", "Country / Region"),
                            icon: "globe",
                            value: PlaceRegionSelector.label(regionCode))
             }
@@ -1487,7 +1489,8 @@ struct PlaceSearchSheet: View {
                     Image(systemName: "clock.fill")
                         .font(.caption)
                         .foregroundStyle(Palette.accent)
-                    Text("当地时区：\(zone)（\(zone.travelZone.utcOffsetLabel(at: .now))）")
+                    Text(L("当地时区：\(zone)（\(zone.travelZone.utcOffsetLabel(at: .now))）",
+                           "Time Zone: \(zone) (\(zone.travelZone.utcOffsetLabel(at: .now)))"))
                         .font(.caption)
                         .foregroundStyle(Palette.muted)
                         .lineLimit(1)
@@ -1498,7 +1501,9 @@ struct PlaceSearchSheet: View {
             Button {
                 confirm(place)
             } label: {
-                Label(unresolvedZone ? "使用此地点并手动核对时区" : "选定「\(place.label)」",
+                Label(unresolvedZone
+                      ? L("使用此地点并手动核对时区", "Use Place & Set Time Zone")
+                      : L("选定「\(place.label)」", "Select \"\(place.label)\""),
                       systemImage: "checkmark.circle.fill")
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 30)
@@ -1623,7 +1628,7 @@ struct PlaceSearchSheet: View {
                 HStack(spacing: 4) {
                     Image(systemName: "globe")
                         .font(.caption.weight(.semibold))
-                    Text(region.isEmpty ? "全球" : PlaceRegionSelector.label(region))
+                    Text(region.isEmpty ? L("全球", "Global") : PlaceRegionSelector.label(region))
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
@@ -1634,7 +1639,8 @@ struct PlaceSearchSheet: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityLabel("筛选国家或地区，当前为\(PlaceRegionSelector.label(region))")
+            .accessibilityLabel(L("筛选国家或地区，当前为\(PlaceRegionSelector.label(region))",
+                                  "Filter country or region, current: \(PlaceRegionSelector.label(region))"))
         }
     }
 
@@ -1766,7 +1772,7 @@ struct PlaceSearchSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Palette.accent)
-                Text("全面搜索「\(keyword)」")
+                Text(L("全面搜索「\(keyword)」", "Search Everywhere for \"\(keyword)\""))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Palette.ink)
                 Spacer()
@@ -1785,7 +1791,7 @@ struct PlaceSearchSheet: View {
         let recentsList = scopedRecents
         return VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(region.isEmpty ? "快捷探索" : "快捷探索 · \(PlaceRegionSelector.label(region))")
+                Text(region.isEmpty ? L("快捷探索", "Quick Explore") : L("快捷探索 · \(PlaceRegionSelector.label(region))", "Quick Explore · \(PlaceRegionSelector.label(region))"))
                     .font(.headline)
                     .foregroundStyle(Palette.ink)
                 ScrollView(.horizontal) {
@@ -1809,14 +1815,14 @@ struct PlaceSearchSheet: View {
 
             if !popularCities.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("热门城市 · \(PlaceRegionSelector.label(region))")
+                    Text(L("热门城市 · \(PlaceRegionSelector.label(region))", "Popular Cities · \(PlaceRegionSelector.label(region))"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Palette.muted)
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(popularCities, id: \.self) { city in
                                 Button {
-                                    let candidate = PlaceCandidate.make(from: city, categoryTitle: "热门城市", icon: "building.2.fill")
+                                    let candidate = PlaceCandidate.make(from: city, categoryTitle: L("热门城市", "Popular City"), icon: "building.2.fill")
                                     selectCandidate(candidate, mapItem: nil)
                                 } label: {
                                     Label(city.label, systemImage: "building.2.fill")
@@ -2239,7 +2245,7 @@ struct PlaceSearchSheet: View {
                     guard !Task.isCancelled else { return }
                     let title = feature.title?.trimmed ?? ""
                     let meta = PlaceCandidate.categoryMetadata(for: feature.pointOfInterestCategory)
-                    let fallback = TravelPlace(name: title.isEmpty ? "地图地点" : title,
+                    let fallback = TravelPlace(name: title.isEmpty ? L("地图地点", "Map Pin") : title,
                                                latitude: feature.coordinate.latitude,
                                                longitude: feature.coordinate.longitude)
                     let candidate = PlaceCandidate.make(from: fallback,
@@ -2408,19 +2414,24 @@ private struct PlaceRegionSelector: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var selection: String
     @State private var query = ""
-    private static let regionLocale = Locale(identifier: "zh_Hans")
-    private static let regions = Locale.Region.isoRegions.map(\.identifier).filter {
+    private static let regionCodes: [String] = Locale.Region.isoRegions.map(\.identifier).filter {
         $0.utf8.count == 2 && $0.utf8.allSatisfy { (65...90).contains($0) }
-    }.sorted { label($0).localizedCompare(label($1)) == .orderedAscending }
+    }
 
-    static func label(_ code: String) -> String {
-        code.isEmpty ? "不限" : regionLocale.localizedString(forRegionCode: code) ?? code
+    static func label(_ code: String, language: TravelFormatLanguage = .current) -> String {
+        guard !code.isEmpty else { return L("不限", "Any Region", language: language) }
+        return language.locale.localizedString(forRegionCode: code)
+            ?? Locale(identifier: "zh_Hans").localizedString(forRegionCode: code)
+            ?? code
     }
 
     var body: some View {
+        let sortedRegions = Self.regionCodes.sorted {
+            Self.label($0).localizedCompare(Self.label($1)) == .orderedAscending
+        }
         List {
             if query.trimmed.isEmpty { row("") }
-            ForEach(Self.regions.filter { code in
+            ForEach(sortedRegions.filter { code in
                 let key = query.trimmed
                 return key.isEmpty || Self.label(code).localizedCaseInsensitiveContains(key)
                     || code.localizedCaseInsensitiveContains(key)
@@ -2487,7 +2498,7 @@ struct CoverEditor: View {
                 }
             }
             PhotosPicker(selection: $picked, matching: .images) {
-                Label(importing ? "正在读取照片" : "从相册选封面", systemImage: "photo")
+                Label(LocalizedStringKey(importing ? "正在读取照片" : "从相册选封面"), systemImage: "photo")
                     .font(.subheadline.weight(.semibold))
             }
             .disabled(importing)

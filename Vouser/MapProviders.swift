@@ -167,9 +167,9 @@ struct MapProviderSettingsPage: View {
     private func regionSummary(_ region: MapRegion) -> String {
         let map = MapSourceCatalog.enabledNames(region: region, capability: .baseMap, sources: settings.sources)
         let route = MapSourceCatalog.enabledNames(region: region, capability: .route, sources: settings.sources)
-        let mapText = map.isEmpty ? "未设置" : map.joined(separator: "、")
-        let routeText = route.isEmpty ? "未设置" : route.joined(separator: "、")
-        return "底图：\(mapText) · 路线：\(routeText)"
+        let mapText = map.isEmpty ? L("未设置", "Not Set") : map.joined(separator: L("、", ", "))
+        let routeText = route.isEmpty ? L("未设置", "Not Set") : route.joined(separator: L("、", ", "))
+        return L("底图：\(mapText) · 路线：\(routeText)", "Map: \(mapText) · Route: \(routeText)")
     }
 }
 
@@ -178,8 +178,8 @@ enum MapRegion: String, CaseIterable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .mainland: "中国大陆"
-        case .global: "全球"
+        case .mainland: L("中国大陆", "Mainland China")
+        case .global: L("全球", "Global")
         }
     }
 }
@@ -322,13 +322,17 @@ private struct MapCapabilitySettingsPage: View {
     private var capabilityCopy: String {
         switch (region, capability) {
         case (.mainland, .baseMap):
-            "底图方案决定了地图绘制样式。\n默认启用 Vouser 配置，底层使用 Apple 地图绘制，无需额外配置。\n也可手动开启高德地图作为绘制方；届时高德地图优先，Apple 地图用于回退。"
+            L("底图方案决定了地图绘制样式。\n默认启用 Vouser 配置，底层使用 Apple 地图绘制，无需额外配置。\n也可手动开启高德地图作为绘制方；届时高德地图优先，Apple 地图用于回退。",
+              "Map engine controls tile rendering.\nDefault Vouser config renders via Apple Maps with no setup required. You can also enable Amap (prioritized with Apple Maps fallback).")
         case (.mainland, .route):
-            "路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置：地点搜索优先 Apple 地图，不可用时回退内置高德；路线由内置高德测算。\n也可手动开启 Apple 地图与 OSRM，或使用自己的高德 Key；商业服务不可用时会自动回退。"
+            L("路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置：地点搜索优先 Apple 地图，不可用时回退内置高德；路线由内置高德测算。\n也可手动开启 Apple 地图与 OSRM，或使用自己的高德 Key；商业服务不可用时会自动回退。",
+              "Routing estimates distance and ETA.\nDefault uses Apple Maps search (with built-in Amap fallback) and Amap routing. You can enable Apple Maps + OSRM or supply your own key.")
         case (.global, .baseMap):
-            "底图方案决定了地图绘制样式。\n默认启用 Vouser 配置，底层使用 Apple 地图绘制，无需额外配置。\n也可手动开启 TomTom 或 Amap 作为绘制方；Amap 优先，TomTom 作为回退。"
+            L("底图方案决定了地图绘制样式。\n默认启用 Vouser 配置，底层使用 Apple 地图绘制，无需额外配置。\n也可手动开启 TomTom 或 Amap 作为绘制方；Amap 优先，TomTom 作为回退。",
+              "Map engine controls tile rendering.\nDefault renders via Apple Maps. You can also enable TomTom or Amap.")
         case (.global, .route):
-            "路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置：地点搜索优先 Apple 地图，不可用时回退内置 TomTom；路线由内置 TomTom 测算。\n也可手动开启 Amap 或使用自己的 TomTom Key；商业服务不可用时会回退到 Apple 地图与 OSRM。"
+            L("路线测算用于测算大致路程与时间。\n默认启用 Vouser 配置：地点搜索优先 Apple 地图，不可用时回退内置 TomTom；路线由内置 TomTom 测算。\n也可手动开启 Amap 或使用自己的 TomTom Key；商业服务不可用时会回退到 Apple 地图与 OSRM。",
+              "Routing estimates distance and ETA.\nDefault uses Apple Maps search with built-in TomTom fallback and routing, with Apple/OSRM fallback when unavailable.")
         }
     }
 
@@ -488,8 +492,8 @@ enum MapCapability: String, Codable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .baseMap: "底图"
-        case .route: "路线测算"
+        case .baseMap: L("底图", "Base Map")
+        case .route: L("路线测算", "Routing")
         }
     }
 
@@ -508,7 +512,7 @@ enum MapCredentialProvider: String, Codable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .mainlandAmap: "高德地图"
+        case .mainlandAmap: L("高德地图", "Amap")
         case .tomTom: "TomTom"
         case .globalAmap: "Amap"
         }
@@ -524,22 +528,22 @@ enum MapCredentialProvider: String, Codable, Hashable, Sendable {
     func mapKeyStatus(with keys: MapServiceKeys) -> String {
         switch self {
         case .mainlandAmap:
-            keys.amapSDK.isEmpty ? "底图 Key 待配置" : "底图 Key 已配置"
+            keys.amapSDK.isEmpty ? L("底图 Key 待配置", "Map Key Needed") : L("底图 Key 已配置", "Map Key Configured")
         case .tomTom:
-            keys.tomTom.isEmpty ? "底图 Key 待配置" : "底图 Key 已配置"
+            keys.tomTom.isEmpty ? L("底图 Key 待配置", "Map Key Needed") : L("底图 Key 已配置", "Map Key Configured")
         case .globalAmap:
-            keys.globalAmapSDK.isEmpty ? "世界地图 SDK Key 待配置" : "世界地图 SDK Key 已配置"
+            keys.globalAmapSDK.isEmpty ? L("世界地图 SDK Key 待配置", "Global SDK Key Needed") : L("世界地图 SDK Key 已配置", "Global SDK Key Configured")
         }
     }
 
     func routeKeyStatus(with keys: MapServiceKeys) -> String {
         switch self {
         case .mainlandAmap:
-            keys.amapWeb.isEmpty ? "Web 服务 Key 待配置" : "Web 服务 Key 已配置"
+            keys.amapWeb.isEmpty ? L("Web 服务 Key 待配置", "Web Key Needed") : L("Web 服务 Key 已配置", "Web Key Configured")
         case .tomTom:
-            keys.tomTom.isEmpty ? "API Key 待配置" : "API Key 已配置"
+            keys.tomTom.isEmpty ? L("API Key 待配置", "API Key Needed") : L("API Key 已配置", "API Key Configured")
         case .globalAmap:
-            keys.globalAmapWeb.isEmpty ? "海外 Web 服务 Key 待配置" : "海外 Web 服务 Key 已配置"
+            keys.globalAmapWeb.isEmpty ? L("海外 Web 服务 Key 待配置", "Global Web Key Needed") : L("海外 Web 服务 Key 已配置", "Global Web Key Configured")
         }
     }
 
@@ -1023,7 +1027,7 @@ private struct MapAvailabilityDetailPage: View {
             .frame(maxWidth: .infinity)
         }
         .background { TravelBackground() }
-        .navigationTitle("\(provider.title) · \(capability.title)验证")
+        .navigationTitle(L("\(provider.title) · \(capability.title)验证", "\(provider.title) · \(capability.title) Check"))
         .navigationBarTitleDisplayMode(.inline)
     }
 

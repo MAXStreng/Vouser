@@ -60,6 +60,7 @@ struct Dashboard: View {
     }
 
     var body: some View {
+        let _ = LanguageManager.shared.current
         TimelineView(.everyMinute) { clock in
             let now = clock.date
             let today = trip.today(at: now)
@@ -70,7 +71,7 @@ struct Dashboard: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     TripCover(trip: trip, progress: trip.progress(at: now),
-                              routeTitle: current == today ? "今日路线" : "当日路线",
+                              routeTitle: current == today ? L("今日路线", "Today's Route") : L("当日路线", "Day Route"),
                               openRoute: { activeSheet = .route(current) })
                     if current == today, let next, !todayStops.isEmpty {
                         nextCardPager(stops: todayStops, next: next, now: now)
@@ -204,9 +205,9 @@ struct Dashboard: View {
         let activeMode = legModes[stop.id] ?? (distance.map { $0 < 1_500 ? .foot : .car } ?? .foot)
         let url = stop.navigablePlace.directionsURL(mode: activeMode.mapsMode)
         let badgeTitle: String = {
-            if index == nextIndex { return "下一站" }
-            if index == nextIndex - 1 { return "上一站" }
-            return index < nextIndex ? "较早行程" : "后续行程"
+            if index == nextIndex { return L("下一站", "Next Stop") }
+            if index == nextIndex - 1 { return L("上一站", "Previous Stop") }
+            return index < nextIndex ? L("较早行程", "Earlier Stop") : L("后续行程", "Later Stop")
         }()
         let badgeIcon: String = {
             if index == nextIndex { return "location.north.circle.fill" }
@@ -254,7 +255,9 @@ struct Dashboard: View {
                 if let when = stop.start {
                     let pillText: String = {
                         if when > now { return countdownText(to: when, now: now) }
-                        return stop.isCompleted(at: now) ? "\(stop.timeLabel) · 已结束" : "\(stop.timeLabel) · 待完成"
+                        return stop.isCompleted(at: now)
+                            ? L("\(stop.timeLabel) · 已结束", "\(stop.timeLabel) · Done")
+                            : L("\(stop.timeLabel) · 待完成", "\(stop.timeLabel) · Pending")
                     }()
                     Text(pillText)
                         .font(.system(.subheadline, design: .monospaced, weight: .semibold))
@@ -314,11 +317,12 @@ struct Dashboard: View {
                         .padding(.vertical, 6)
                         .background(Palette.accent.opacity(0.12), in: .capsule)
                     }
-                    .accessibilityLabel("出行方式，\(activeMode.actionLabel)")
+                    .accessibilityLabel(L("出行方式，\(activeMode.actionLabel)", "Transport, \(activeMode.actionLabel)"))
                     .accessibilityHint("点击切换步行、公共交通或驾车")
 
                     if let departure = stop.nextDepartureReminder(after: now) {
-                        Label("\(departure.travelText("HH:mm", in: stop.zone)) 出发", systemImage: "bell")
+                        Label(L("\(departure.travelText("HH:mm", in: stop.zone)) 出发",
+                                "Depart \(departure.travelText("HH:mm", in: stop.zone))"), systemImage: "bell")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(Palette.muted)
                             .lineLimit(1)
@@ -345,7 +349,7 @@ struct Dashboard: View {
     private func sectionHeader(current: TravelDay, today: TravelDay) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(current == today ? "今日安排" : "每日行程")
+                Text(LocalizedStringKey(current == today ? "今日安排" : "每日行程"))
                     .font(.title2.bold()).foregroundStyle(Palette.ink)
                     .accessibilityAddTraits(.isHeader)
                 Text(current.display("M月d日 EEEE"))
@@ -370,12 +374,12 @@ struct Dashboard: View {
                         }
                     } label: {
                         VStack(spacing: 4) {
-                            Text(day == today ? "今天" : day.display("EEE"))
+                            Text(day == today ? L("今天", "Today") : day.display("EEE"))
                                 .font(.caption2.weight(.semibold))
                             Text(day.display("M/d"))
                                 .font(.system(.subheadline, design: .rounded, weight: .bold))
                                 .monospacedDigit()
-                            Text(count == 0 ? "空" : "\(count)项")
+                            Text(count == 0 ? L("空", "Free") : L("\(count)项", "\(count)"))
                                 .font(.system(size: 9, weight: .medium))
                                 .opacity(selected ? 0.82 : 0.7)
                         }
@@ -429,7 +433,9 @@ struct Dashboard: View {
                                     hideCompleted.toggle()
                                 }
                             } label: {
-                                Label(hideCompleted ? "展开已结束 (\(completed.count))" : "收起已结束 (\(completed.count))",
+                                Label(hideCompleted
+                                      ? L("展开已结束 (\(completed.count))", "Show Completed (\(completed.count))")
+                                      : L("收起已结束 (\(completed.count))", "Hide Completed (\(completed.count))"),
                                       systemImage: hideCompleted ? "chevron.down" : "chevron.up")
                                     .font(.caption.weight(.semibold))
                             }
@@ -547,7 +553,7 @@ struct Dashboard: View {
             }
             .overlay(alignment: .topTrailing) {
                 if isDropTargeted {
-                    Text("松手调换至 \(stop.timeLabel)")
+                    Text(L("松手调换至 \(stop.timeLabel)", "Drop to swap to \(stop.timeLabel)"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Palette.background)
                         .padding(.horizontal, 8)
@@ -579,7 +585,7 @@ struct Dashboard: View {
                         }
                     }
                     if let arrival = stop.arrivalLabel {
-                        Text("到达 \(arrival) · \(stop.arrivalZoneID.zoneLabel)")
+                        Text(L("到达 \(arrival) · \(stop.arrivalZoneID.zoneLabel)", "Arrives \(arrival) · \(stop.arrivalZoneID.zoneLabel)"))
                             .font(.caption2)
                             .foregroundStyle(Palette.muted)
                             .lineLimit(1)
@@ -795,7 +801,7 @@ struct Dashboard: View {
                 }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("查看 \(stop.tickets.count) 张票据")
+        .accessibilityLabel(L("查看 \(stop.tickets.count) 张票据", "View \(stop.tickets.count) passes"))
     }
 
     private func schedule(_ id: UUID, at date: Date) {
@@ -850,8 +856,9 @@ struct Dashboard: View {
     }
 
     private func durationText(_ minutes: Int) -> String {
-        if minutes % 60 == 0 { return "约 \(minutes / 60)h" }
-        return String(format: "约 %.1fh", Double(minutes) / 60)
+        if minutes % 60 == 0 { return L("约 \(minutes / 60)h", "~\(minutes / 60)h") }
+        let hoursText = String(format: "%.1f", Double(minutes) / 60)
+        return L("约 \(hoursText)h", "~\(hoursText)h")
     }
 
     private func placeLine(_ stop: Stop) -> String? {
@@ -877,11 +884,11 @@ struct Dashboard: View {
 
     private func countdownText(to date: Date, now: Date) -> String {
         let minutes = Int(date.timeIntervalSince(now) / 60)
-        if minutes <= 0 { return "即将开始" }
-        if minutes < 60 { return "\(minutes)分钟后" }
+        if minutes <= 0 { return L("即将开始", "Starting now") }
+        if minutes < 60 { return L("\(minutes)分钟后", "In \(minutes)m") }
         let hours = minutes / 60
         let rest = minutes % 60
-        return rest > 0 ? "\(hours)小时\(rest)分后" : "\(hours)小时后"
+        return rest > 0 ? L("\(hours)小时\(rest)分后", "In \(hours)h \(rest)m") : L("\(hours)小时后", "In \(hours)h")
     }
 
     private func unscheduledIcon(_ stop: Stop) -> String {
@@ -894,7 +901,7 @@ struct Dashboard: View {
     @ViewBuilder
     private func stopActions(_ stop: Stop, now: Date) -> some View {
         let completed = stop.isCompleted(at: now)
-        Button(completed ? "标记为未完成" : "标记为已完成",
+        Button(LocalizedStringKey(completed ? "标记为未完成" : "标记为已完成"),
                systemImage: completed ? "arrow.uturn.backward.circle" : "checkmark.circle") {
             setCompleted(stop.id, completed: !completed)
         }
@@ -1022,17 +1029,17 @@ private enum TransitMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .foot: "步行"
-        case .transit: "公共交通"
-        case .car: "驾车"
+        case .foot: L("步行", "Walk")
+        case .transit: L("公共交通", "Transit")
+        case .car: L("驾车", "Drive")
         }
     }
 
     var actionLabel: String {
         switch self {
-        case .foot: "步行前往"
-        case .transit: "公共交通"
-        case .car: "驾车前往"
+        case .foot: L("步行前往", "Walk")
+        case .transit: L("公共交通", "Transit")
+        case .car: L("驾车前往", "Drive")
         }
     }
 
@@ -1094,12 +1101,12 @@ private struct InterStopConnectorView: View {
                 transitPill(request)
                 if let gap, gap > 120, let gapInterval {
                     if unscheduled.isEmpty {
-                        gapPill("空档期约 \(gapText(gap))")
+                        gapPill(L("空档期约 \(gapText(gap))", "Open gap ~\(gapText(gap))"))
                     } else {
                         Button {
                             chooseGap(gapInterval, unscheduled)
                         } label: {
-                            gapPill("空档期约 \(gapText(gap)) · 点击排入")
+                            gapPill(L("空档期约 \(gapText(gap)) · 点击排入", "Open gap ~\(gapText(gap)) · Tap to fill"))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1141,16 +1148,16 @@ private struct InterStopConnectorView: View {
     private func transitSummary(_ request: InterStopTransitStore.Request?) -> String? {
         if let request, let estimate = transit.estimates[request] {
             if estimate.distance > 0 {
-                return "\(distanceText(estimate.distance)) · 约 \(minutesText(estimate.duration))"
+                return "\(distanceText(estimate.distance)) · \(L("约", "~")) \(minutesText(estimate.duration))"
             }
-            return "约 \(minutesText(estimate.duration))"
+            return "\(L("约", "~")) \(minutesText(estimate.duration))"
         }
-        if let request, loadingRequest == request { return "正在计算路线…" }
+        if let request, loadingRequest == request { return L("正在计算路线…", "Calculating route…") }
         if let request, mode == .transit, transit.unavailable.contains(request) {
-            return "暂无公共交通方案"
+            return L("暂无公共交通方案", "No transit route available")
         }
         if let straight = source.approximateDistance(to: destination) {
-            return "直线约 \(distanceText(straight))"
+            return L("直线约 \(distanceText(straight))", "~\(distanceText(straight)) straight line")
         }
         return nil
     }
@@ -1216,7 +1223,7 @@ private struct InterStopConnectorView: View {
         }
         .buttonStyle(.glass)
         .tint(Palette.accent)
-        .accessibilityLabel("出行方式，\(mode.label)")
+        .accessibilityLabel(L("出行方式，\(mode.label)", "Transport, \(mode.label)"))
         .accessibilityHint("选择步行、公共交通或驾车并重新计算路线")
     }
 
@@ -1245,10 +1252,10 @@ private struct InterStopConnectorView: View {
 
     private func minutesText(_ seconds: Double) -> String {
         let minutes = max(1, Int((seconds / 60).rounded()))
-        if minutes < 60 { return "\(minutes) 分钟" }
+        if minutes < 60 { return L("\(minutes) 分钟", "\(minutes) min") }
         let hours = minutes / 60
         let rest = minutes % 60
-        return rest > 0 ? "\(hours) 小时 \(rest) 分钟" : "\(hours) 小时"
+        return rest > 0 ? L("\(hours) 小时 \(rest) 分钟", "\(hours)h \(rest)m") : L("\(hours) 小时", "\(hours)h")
     }
 
     private func gapText(_ minutes: Int) -> String {
@@ -1319,11 +1326,12 @@ private struct GapPickerSheet: View {
                                    in: range,
                                    displayedComponents: .hourAndMinute)
                             .environment(\.timeZone, selected.zone)
-                        Text("只能选择空档期 \(interval.start.travelText("HH:mm", in: selected.zone))–\(range.upperBound.travelText("HH:mm", in: selected.zone))")
+                        Text(L("只能选择空档期 \(interval.start.travelText("HH:mm", in: selected.zone))–\(range.upperBound.travelText("HH:mm", in: selected.zone))",
+                               "Available gap: \(interval.start.travelText("HH:mm", in: selected.zone))–\(range.upperBound.travelText("HH:mm", in: selected.zone))"))
                             .font(.caption)
                             .foregroundStyle(Palette.muted)
                     } header: {
-                        Text("排入「\(selected.title)」")
+                        Text(L("排入「\(selected.title)」", "Schedule \"\(selected.title)\""))
                     }
                 }
             }
@@ -1533,13 +1541,13 @@ private struct DayIdeasSheet: View {
                             }
                         }
                     } header: {
-                        Text(recommended ? "建议游览顺序" : "旅行中的待安排事项")
+                        Text(LocalizedStringKey(recommended ? "建议游览顺序" : "旅行中的待安排事项"))
                     } footer: {
                         if recommended { Text("优先按地点间的直线距离就近排列。点选一站可设置时间。") }
                     }
                 }
             }
-            .navigationTitle(recommended ? "参考推荐路线" : "从待安排挑选")
+            .navigationTitle(LocalizedStringKey(recommended ? "参考推荐路线" : "从待安排挑选"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .sheet(item: $selection) { stop in

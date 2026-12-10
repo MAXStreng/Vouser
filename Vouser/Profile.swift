@@ -9,6 +9,7 @@ struct ProfilePage: View {
     @AppStorage("profileAvatar") private var avatar = Data()
 
     var body: some View {
+        let _ = LanguageManager.shared.current
         NavigationStack {
             GeometryReader { viewport in
                 ScrollView {
@@ -43,7 +44,7 @@ struct ProfilePage: View {
                 }
             }
             .background { TravelBackground() }
-            .tabPageTitle("我的")
+            .tabPageTitle(VouserTab.profile.title)
         }
         .modelContainer(for: [TravelNote.self, WalletDocument.self, TravelExpense.self])
     }
@@ -62,7 +63,7 @@ struct ProfilePage: View {
                     Text("个人资料")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Palette.muted)
-                    Text(name.isEmpty ? "旅行者" : name)
+                    Text(name.isEmpty ? L("旅行者", "Traveler") : name)
                         .font(.title2.weight(.bold))
                     if !bio.isEmpty {
                         Text(bio)
@@ -133,7 +134,7 @@ private struct ProfileEditor: View {
                     ProfileAvatar(data: avatar)
                     VStack(alignment: .leading, spacing: 10) {
                         PhotosPicker(selection: $selection, matching: .images) {
-                            Label(selection == nil ? "选择头像" : "正在读取照片", systemImage: "photo")
+                            Label(selection == nil ? L("选择头像", "Choose Photo") : L("正在读取照片", "Loading Photo..."), systemImage: "photo")
                         }
                         .disabled(selection != nil)
                         if !avatar.isEmpty {

@@ -9,12 +9,12 @@ enum AppTheme: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .indigo: "星靛"
-        case .ocean: "海蓝"
-        case .emerald: "森绿"
-        case .sunset: "暖橘"
-        case .rose: "绯樱"
-        case .slate: "石墨"
+        case .indigo: L("星靛", "Indigo")
+        case .ocean: L("海蓝", "Ocean")
+        case .emerald: L("森绿", "Emerald")
+        case .sunset: L("暖橘", "Sunset")
+        case .rose: L("绯樱", "Rose")
+        case .slate: L("石墨", "Slate")
         }
     }
 
@@ -26,6 +26,17 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .sunset: (0xC4511E, 0xFFAE7A)
         case .rose: (0xBF3367, 0xFF9BC3)
         case .slate: (0x3A4459, 0xC6CEE0)
+        }
+    }
+
+    var buttonFillRGB: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .indigo: (0x4045BA, 0x5258D4)
+        case .ocean: (0x0E63B8, 0x1B76D1)
+        case .emerald: (0x16795A, 0x198260)
+        case .sunset: (0xC4511E, 0xC95622)
+        case .rose: (0xBF3367, 0xC93B71)
+        case .slate: (0x3A4459, 0x4D5870)
         }
     }
 
@@ -130,6 +141,27 @@ final class ThemeManager {
     }
 }
 
+@Observable
+final class LanguageManager {
+    static let shared = LanguageManager()
+    static let storageKey = "travelFormatLanguage"
+
+    var current: TravelFormatLanguage
+
+    private init() {
+        current = TravelFormatLanguage.current
+    }
+
+    func select(_ language: TravelFormatLanguage) {
+        if UserDefaults.standard.string(forKey: Self.storageKey) != language.rawValue {
+            UserDefaults.standard.set(language.rawValue, forKey: Self.storageKey)
+        }
+        if current != language {
+            current = language
+        }
+    }
+}
+
 enum Palette {
     static func adaptive(_ light: UInt32, _ dark: UInt32,
                          lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
@@ -165,6 +197,10 @@ enum Palette {
     static let muted = adaptive(0x525A75, 0xC6CCE0)
     static var accent: Color {
         let pair = active.accentRGB
+        return adaptive(pair.light, pair.dark)
+    }
+    static var buttonFill: Color {
+        let pair = active.buttonFillRGB
         return adaptive(pair.light, pair.dark)
     }
     static let success = adaptive(0x1F784A, 0x7EE3A8)
@@ -203,7 +239,7 @@ enum Palette {
 
 extension View {
     func tabPageTitle(_ title: String) -> some View {
-        navigationTitle(title)
+        navigationTitle(LocalizedStringKey(title))
             .navigationBarTitleDisplayMode(.large)
     }
 
@@ -295,7 +331,7 @@ struct GlassIconButton: View {
         .buttonStyle(.plain)
         .foregroundStyle(Palette.ink)
         .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(title)
+        .accessibilityLabel(LocalizedStringKey(title))
     }
 }
 
@@ -326,8 +362,8 @@ struct EmptyTravelState: View {
                 .foregroundStyle(Palette.accent)
                 .padding(.bottom, 4)
                 .accessibilityHidden(true)
-            Text(title).font(.headline).foregroundStyle(Palette.ink)
-            Text(message)
+            Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(Palette.ink)
+            Text(LocalizedStringKey(message))
                 .font(.subheadline).foregroundStyle(Palette.muted)
                 .multilineTextAlignment(.center)
         }
@@ -340,7 +376,6 @@ struct EmptyTravelState: View {
 struct AmbientTravelState: View {
     let icon: String
     let messages: [String]
-    let detail: String
     let addTrip: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -348,9 +383,11 @@ struct AmbientTravelState: View {
     @State private var floating = false
 
     var body: some View {
-        VStack(spacing: 18) {
+        let _ = ThemeManager.shared.current
+        let _ = LanguageManager.shared.current
+        VStack(spacing: 22) {
             Image(systemName: icon)
-                .font(.system(size: 42, weight: .medium))
+                .font(.system(size: 44, weight: .medium))
                 .foregroundStyle(Palette.accent)
                 .symbolRenderingMode(.hierarchical)
                 .offset(y: floating ? -4 : 4)
@@ -370,19 +407,24 @@ struct AmbientTravelState: View {
                         .accessibilityHidden(index != item)
                 }
             }
-            .frame(maxWidth: 390)
-            .frame(minHeight: 82)
+            .frame(maxWidth: 360)
+            .frame(minHeight: 40)
             .accessibilityAddTraits(.isHeader)
             .animation(reduceMotion ? nil : .smooth(duration: 0.52), value: index)
 
-            Text(detail)
-                .font(.subheadline)
-                .foregroundStyle(Palette.muted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button("新建旅行", systemImage: "plus", action: addTrip)
-                .buttonStyle(.glassProminent)
+            Button(action: addTrip) {
+                HStack(spacing: 7) {
+                    Image(systemName: "plus")
+                        .font(.subheadline.weight(.bold))
+                    Text("新建旅行")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Palette.buttonFill)
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
@@ -435,6 +477,7 @@ struct TripCover: View {
     }
 
     var body: some View {
+        let _ = LanguageManager.shared.current
         GeometryReader { proxy in
             ZStack(alignment: .bottomLeading) {
                 cover.frame(width: proxy.size.width, height: proxy.size.height)
@@ -449,7 +492,7 @@ struct TripCover: View {
                         Label(trip.destination, systemImage: "location.fill")
                             .font(.subheadline.weight(.medium)).foregroundStyle(hasPhoto ? .white : Palette.accent)
                     }
-                    Text(trip.title.trimmed.isEmpty ? "你的旅行" : trip.title)
+                    Text(trip.title.trimmed.isEmpty ? L("你的旅行", "Your Trip") : trip.title)
                         .font(.system(.largeTitle, design: .rounded, weight: .bold))
                         .foregroundStyle(hasPhoto ? .white : Palette.ink)
                         .lineLimit(2).minimumScaleFactor(0.72)
@@ -521,8 +564,9 @@ struct TripCover: View {
     }
 
     private var tripInfo: some View {
+        let lang = LanguageManager.shared.current
         HStack(spacing: 10) {
-            Label("\(trip.stops.count) 项行程", systemImage: "calendar")
+            Label(L("\(trip.stops.count) 项行程", "\(trip.stops.count) stops", language: lang), systemImage: "calendar")
             if isCurrent {
                 Label {
                     Text("当前显示")
@@ -531,7 +575,8 @@ struct TripCover: View {
                         .foregroundStyle(hasPhoto ? Palette.successOnDark : Palette.success)
                 }
             } else if let returned = trip.returnedAt {
-                Label("\(returned.travelText("M月d日", in: trip.zone)) 归档", systemImage: "archivebox")
+                let dateText = returned.travelText("M月d日", in: trip.zone, language: lang)
+                Label(L("\(dateText) 归档", "Archived \(dateText)", language: lang), systemImage: "archivebox")
             } else if trip.pinnedAt != nil {
                 Label("已置顶", systemImage: "pin.fill")
             }

@@ -466,6 +466,220 @@ enum ModelChecks {
         let usDining = QuickSearchLocalization.keywords(for: .dining, countryCode: "US")
         precondition(usDining.local == "restaurant" && usDining.searchTerms == ["restaurant"])
 
+        let legacyTicketJSON = """
+        {"id":"7E057E81-240A-4C9D-8B29-A8E37FBE5F51","title":"旧版机票","image":"AQID"}
+        """
+        let legacyTicket = try JSONDecoder().decode(Ticket.self, from: Data(legacyTicketJSON.utf8))
+        precondition(legacyTicket.title == "旧版机票")
+        precondition(legacyTicket.walletCategoryID == nil && legacyTicket.walletSortOrder == nil)
+        precondition(legacyTicket.walletPinnedAt == nil && legacyTicket.walletCode == nil)
+        precondition(legacyTicket.walletNote == nil && legacyTicket.walletToneRaw == nil)
+
+        var richTicket = Ticket(title: "新干线车票", image: bytes)
+        richTicket.walletCategoryID = WalletCategory.transportID
+        richTicket.walletSortOrder = 2
+        richTicket.walletPinnedAt = now
+        richTicket.walletCode = "EX-8821"
+        richTicket.walletNote = "提前15分钟到月台"
+        richTicket.walletToneRaw = WalletCardTone.aqua.rawValue
+        let decodedRichTicket = try JSONDecoder().decode(Ticket.self, from: JSONEncoder().encode(richTicket))
+        precondition(decodedRichTicket.walletCategoryID == WalletCategory.transportID)
+        precondition(decodedRichTicket.walletSortOrder == 2 && decodedRichTicket.walletPinnedAt == now)
+        precondition(decodedRichTicket.walletCode == "EX-8821")
+        precondition(decodedRichTicket.walletNote == "提前15分钟到月台")
+        precondition(decodedRichTicket.walletToneRaw == WalletCardTone.aqua.rawValue)
+
+        precondition(WalletCategory.defaultCategoryID(for: .flight) == WalletCategory.transportID)
+        precondition(WalletCategory.defaultCategoryID(for: .transit) == WalletCategory.transportID)
+        precondition(WalletCategory.defaultCategoryID(for: .hotel) == WalletCategory.hotelID)
+        precondition(WalletCategory.defaultCategoryID(for: .sight) == WalletCategory.admissionID)
+        precondition(WalletCategory.defaultCategoryID(for: .event) == WalletCategory.admissionID)
+        precondition(WalletCategory.defaultCategoryID(for: .dining) == WalletCategory.otherID)
+        precondition(WalletCategory.defaultCategoryID(for: .custom) == WalletCategory.otherID)
+
+        var catalog = WalletCategoryCatalog()
+        precondition(catalog.categories.count == 6)
+        precondition(catalog.categories.map(\.sortOrder) == Array(0..<6))
+        precondition(catalog.addCustom(name: "  ", icon: "bag.fill", tone: .amber) == nil)
+        guard let shopping = catalog.addCustom(name: " 免税退税 ", icon: "bag.fill", tone: .amber) else {
+            preconditionFailure("Expected custom category to be created")
+        }
+        precondition(shopping.name == "免税退税" && !shopping.isBuiltIn)
+        precondition(catalog.categories.count == 7)
+        precondition(catalog.categories[catalog.categories.count - 2].id == shopping.id)
+        precondition(catalog.categories.last?.id == WalletCategory.otherID)
+        precondition(catalog.update(id: shopping.id, name: "购物退税", icon: "creditcard.fill", tone: .violet))
+        precondition(catalog.category(for: shopping.id).name == "购物退税")
+        precondition(catalog.category(for: shopping.id).tone == .violet)
+
+        catalog.move(fromOffsets: IndexSet(integer: 5), toOffset: 1)
+        precondition(catalog.categories[1].id == shopping.id)
+        precondition(catalog.categories.map(\.sortOrder) == Array(0..<catalog.categories.count))
+        catalog.move(fromOffsets: IndexSet(integer: 0), toOffset: 4)
+        precondition(catalog.categories[3].id == WalletCategory.identityID)
+        precondition(catalog.categories.map(\.sortOrder) == Array(0..<catalog.categories.count))
+
+        precondition(!catalog.delete(id: WalletCategory.otherID))
+        precondition(catalog.delete(id: WalletCategory.insuranceID))
+        precondition(catalog.hasMissingBuiltInDefaults)
+        precondition(catalog.resolvedCategoryID(nil) == WalletCategory.otherID)
+        precondition(catalog.resolvedCategoryID(WalletCategory.insuranceID) == WalletCategory.otherID)
+        precondition(catalog.resolvedCategoryID(shopping.id) == shopping.id)
+
+        let encodedCatalog = try JSONEncoder().encode(catalog)
+        var restoredCatalog = try JSONDecoder().decode(WalletCategoryCatalog.self, from: encodedCatalog)
+        precondition(restoredCatalog.categories.contains(where: { $0.id == shopping.id }))
+        restoredCatalog.restoreDefaults()
+        precondition(!restoredCatalog.hasMissingBuiltInDefaults)
+        precondition(restoredCatalog.categories.contains(where: { $0.id == WalletCategory.insuranceID }))
+        precondition(restoredCatalog.categories.contains(where: { $0.id == shopping.id }))
+        precondition(restoredCatalog.delete(id: shopping.id))
+        precondition(restoredCatalog.resolvedCategoryID(shopping.id) == WalletCategory.otherID)
+
+        let pinnedOlder = WalletCardSortKey(id: "p1", title: "Alpha", added: now, sortOrder: 10, pinnedAt: now)
+        let pinnedNewer = WalletCardSortKey(id: "p2", title: "Zeta", added: now.addingTimeInterval(-100), sortOrder: 20, pinnedAt: now.addingTimeInterval(30))
+        let unpinnedOrder1 = WalletCardSortKey(id: "u1", title: "Bravo", added: now.addingTimeInterval(-50), sortOrder: 0, pinnedAt: nil)
+        let unpinnedOrder2 = WalletCardSortKey(id: "u2", title: "Charlie", added: now.addingTimeInterval(50), sortOrder: 1, pinnedAt: nil)
+        let unpinnedNoOrder = WalletCardSortKey(id: "u3", title: "Apple", added: now.addingTimeInterval(100), sortOrder: nil, pinnedAt: nil)
+
+        let manualSorted = [unpinnedNoOrder, pinnedOlder, unpinnedOrder2, unpinnedOrder1, pinnedNewer]
+            .sorted { WalletSortMode.manual.comesBefore($0, $1) }
+        precondition(manualSorted.map(\.id) == ["p2", "p1", "u1", "u2", "u3"])
+
+        let newestSorted = [unpinnedOrder1, unpinnedNoOrder, pinnedOlder]
+            .sorted { WalletSortMode.newest.comesBefore($0, $1) }
+        precondition(newestSorted.map(\.id) == ["p1", "u3", "u1"])
+
+        let oldestSorted = [unpinnedNoOrder, unpinnedOrder1, pinnedOlder]
+            .sorted { WalletSortMode.oldest.comesBefore($0, $1) }
+        precondition(oldestSorted.map(\.id) == ["p1", "u1", "u3"])
+
+        let nameSorted = [unpinnedOrder2, unpinnedNoOrder, unpinnedOrder1, pinnedOlder]
+            .sorted { WalletSortMode.name.comesBefore($0, $1) }
+        precondition(nameSorted.map(\.id) == ["p1", "u3", "u1", "u2"])
+
+        precondition(OnboardingStep.guidedSteps == [.welcome, .itinerary, .mapLocation, .notifications, .liveActivity, .walletAndTools])
+        precondition(OnboardingStep.guidedSteps.count == 6)
+
+        var permissionGate = OnboardingPermissionGate()
+        precondition(!permissionGate.allGranted && !permissionGate.canSkip)
+        precondition(permissionGate.missingCount == 7 && permissionGate.missingLabels.count == 7)
+        for step in OnboardingStep.allCases where step != .ready {
+            precondition(!permissionGate.canAdvance(from: step))
+        }
+        precondition(permissionGate.canAdvance(from: .ready))
+
+        permissionGate.amapConsentGranted = true
+        precondition(!permissionGate.canAdvance(from: .welcome))
+        permissionGate.termsAccepted = true
+        precondition(permissionGate.canAdvance(from: .welcome))
+        precondition(!permissionGate.canAdvance(from: .mapLocation))
+
+        permissionGate.calendarFullAccessGranted = true
+        precondition(permissionGate.canAdvance(from: .itinerary))
+
+        permissionGate.locationAlwaysGranted = true
+        precondition(permissionGate.canAdvance(from: .mapLocation))
+
+        permissionGate.notificationsGranted = true
+        precondition(permissionGate.canAdvance(from: .notifications))
+
+        permissionGate.liveActivitiesEnabled = true
+        precondition(permissionGate.canAdvance(from: .liveActivity))
+        precondition(!permissionGate.canSkip && permissionGate.missingLabels == ["蓝牙"])
+
+        permissionGate.bluetoothGranted = true
+        precondition(permissionGate.canAdvance(from: .walletAndTools))
+        precondition(permissionGate.allGranted && permissionGate.canSkip)
+        precondition(permissionGate.missingCount == 0 && permissionGate.missingLabels.isEmpty)
+
+        // Language & regional formatting checks
+        precondition(TravelFormatLanguage.chinese.isEnglish == false)
+        precondition(TravelFormatLanguage.english.isEnglish == true)
+        precondition(TravelFormatLanguage.chinese.defaultClock == .twentyFourHour)
+        precondition(TravelFormatLanguage.english.defaultClock == .twelveHour)
+        precondition(TravelFormatLanguage.chinese.defaultDistance == .metric)
+        precondition(TravelFormatLanguage.english.defaultDistance == .imperial)
+        precondition(L("旅行", "Trips", language: .chinese) == "旅行")
+        precondition(L("旅行", "Trips", language: .english) == "Trips")
+        precondition(StopKind.flight.label == "航班")
+
+        // Home currency, formatting & FX conversion checks
+        precondition(TravelHomeCurrency.defaultCode == "CNY")
+        precondition(TravelHomeCurrency.supportedCodes.contains("CNY"))
+        precondition(TravelHomeCurrency.supportedCodes.contains("JPY"))
+        precondition(TravelHomeCurrency.supportedCodes.contains("USD"))
+        precondition(TravelHomeCurrency.displayName(for: "CNY", language: .chinese) == "人民币 (CNY)")
+        precondition(TravelHomeCurrency.displayName(for: "CNY", language: .english) == "Chinese Yuan (CNY)")
+
+        let formattedUSD = TravelCurrencyFormat.format(1234.5, currency: "USD", language: .english)
+        precondition(formattedUSD.contains("1,234.50"))
+        let formattedJPY = TravelCurrencyFormat.format(10000, currency: "JPY", language: .chinese)
+        precondition(!formattedJPY.contains("."))
+
+        precondition(abs(TravelExchangeRates.convert(100, from: "CNY", to: "CNY") - 100) < 0.0001)
+        let jpyToCnyCached = TravelExchangeRates.convert(10000, from: "JPY", to: "CNY", cachedPairs: ["JPY_CNY": 0.05])
+        precondition(abs(jpyToCnyCached - 500) < 0.0001)
+        let customRates = ["USD": 1.0, "CNY": 7.0, "JPY": 140.0]
+        let jpyToCnyCustom = TravelExchangeRates.convert(2000, from: "JPY", to: "CNY", customRatesToUSD: customRates)
+        precondition(abs(jpyToCnyCustom - 100) < 0.0001)
+
+        // Travel Ledger book, category/daily rollups, AA & custom splits, settlement checks
+        let alice = LedgerMember(name: "Alice", isSelf: true, colorTone: .accent)
+        let bob = LedgerMember(name: "Bob", colorTone: .aqua)
+        let charlie = LedgerMember(name: "Charlie", colorTone: .violet)
+        let dinner = LedgerEntry(
+            title: "Sushi",
+            amount: 9000,
+            currency: "JPY",
+            category: .dining,
+            date: now,
+            paidByMemberID: alice.id,
+            participantMemberIDs: [alice.id, bob.id, charlie.id],
+            splitMode: .equal
+        )
+        let train = LedgerEntry(
+            title: "Shinkansen",
+            amount: 100,
+            currency: "CNY",
+            category: .transport,
+            date: now.addingTimeInterval(86_400),
+            paidByMemberID: bob.id,
+            participantMemberIDs: [alice.id, bob.id],
+            customShares: [alice.id: 30, bob.id: 70],
+            splitMode: .custom
+        )
+        let book = TravelLedgerBook(
+            name: "Tokyo Ledger",
+            defaultCurrency: "CNY",
+            budget: 2000,
+            members: [alice, bob, charlie],
+            entries: [dinner, train]
+        )
+        let fxCache = ["JPY_CNY": 0.05]
+        let bookTotalCNY = book.total(in: "CNY", cachedPairs: fxCache)
+        precondition(abs(bookTotalCNY - 550) < 0.01) // 9000 * 0.05 + 100
+        let catTotals = book.categoryTotals(in: "CNY", cachedPairs: fxCache)
+        precondition(catTotals.first?.category == .dining && abs((catTotals.first?.amount ?? 0) - 450) < 0.01)
+        let balances = book.memberBalances(in: "CNY", cachedPairs: fxCache)
+        let aliceBal = balances.first { $0.id == alice.id }!
+        let bobBal = balances.first { $0.id == bob.id }!
+        let charlieBal = balances.first { $0.id == charlie.id }!
+        // Equal split of 450 -> 150 each; Custom split of 100 -> Alice 30, Bob 70
+        // Alice paid 450, owed 180 -> net +270
+        // Bob paid 100, owed 220 -> net -120
+        // Charlie paid 0, owed 150 -> net -150
+        precondition(abs(aliceBal.net - 270) < 0.01)
+        precondition(abs(bobBal.net + 120) < 0.01)
+        precondition(abs(charlieBal.net + 150) < 0.01)
+        let transfers = book.settlements(in: "CNY", cachedPairs: fxCache)
+        precondition(transfers.count == 2)
+        precondition(abs(transfers.reduce(0) { $0 + $1.amount } - 270) < 0.01)
+
+        let encodedBook = try JSONEncoder().encode(book)
+        let decodedBook = try JSONDecoder().decode(TravelLedgerBook.self, from: encodedBook)
+        precondition(decodedBook.entries.count == 2 && decodedBook.members.count == 3)
+
         print("Vouser model checks passed")
     }
 }
