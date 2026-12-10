@@ -1624,7 +1624,7 @@ actor CommercialMapServices {
         var fareText: String? = nil
         if hasConsistentFare, let fareCurrency, fareSum > 0 {
             fareText = TravelCurrencyFormat.format(fareSum, currency: fareCurrency,
-                                                   language: isEnglish ? .english : .simplifiedChinese)
+                                                   language: isEnglish ? .english : .chinese)
         }
 
         return TransitRouteResult(points: allPoints, distance: max(0, totalDistance),
