@@ -933,7 +933,7 @@ private struct WalletCardItem: Identifiable {
 
     var referenceCode: String? {
         switch source {
-        case .document(let doc): doc.referenceCode?.nonEmptyTrimmed
+        case .document(let doc): return doc.referenceCode?.nonEmptyTrimmed
         case .stopTicket(_, _, _, _, _, _, let stopBookingCode, let ticket):
             if let explicit = ticket.walletCode { return explicit.nonEmptyTrimmed }
             return stopBookingCode?.nonEmptyTrimmed
