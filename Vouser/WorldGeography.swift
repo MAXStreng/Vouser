@@ -206,7 +206,7 @@ struct WorldCityCatalog {
         func place(matchedIndex: Int?) -> TravelPlace {
             let name = matchedIndex.map { names[$0] } ?? self.name
             let countryName = Locale.current.localizedString(forRegionCode: country)
-                ?? Locale(identifier: "en").localizedString(forRegionCode: country)
+                ?? WorldCityCatalog.enLocale.localizedString(forRegionCode: country)
                 ?? country
             let parts = [name == self.name ? "" : self.name, region, countryName]
             return TravelPlace(name: name, address: parts.filter { !$0.isEmpty }.joined(separator: ", "),
@@ -258,7 +258,11 @@ struct WorldCityCatalog {
     }
 
     private let cities: [City]
+    private let citiesByCountry: [String: [City]]
+    private let countryBoundsMap: [String: CountryBounds]
     private static let matchLocale = Locale(identifier: "en_US_POSIX")
+    private static let enLocale = Locale(identifier: "en")
+    private static let zhLocale = Locale(identifier: "zh_Hans")
 
     static let bundled: WorldCityCatalog? = {
         guard let url = Bundle.main.url(forResource: "WorldCities", withExtension: "json", subdirectory: "GeoData"),
@@ -267,7 +271,28 @@ struct WorldCityCatalog {
     }()
 
     init(data: Data) throws {
-        cities = try JSONDecoder().decode([City].self, from: data)
+        let decoded = try JSONDecoder().decode([City].self, from: data)
+        cities = decoded
+        var grouped: [String: [City]] = [:]
+        for city in decoded {
+            grouped[city.country.uppercased(), default: []].append(city)
+        }
+        var sortedGrouped: [String: [City]] = [:]
+        sortedGrouped.reserveCapacity(grouped.count)
+        var bounds: [String: CountryBounds] = [:]
+        bounds.reserveCapacity(grouped.count)
+        for (code, list) in grouped {
+            let sorted = list.sorted { lhs, rhs in
+                if lhs.population != rhs.population { return lhs.population > rhs.population }
+                return lhs.name < rhs.name
+            }
+            sortedGrouped[code] = sorted
+            if let entry = Self.computeCountryBounds(for: sorted) {
+                bounds[code] = entry
+            }
+        }
+        citiesByCountry = sortedGrouped
+        countryBoundsMap = bounds
     }
 
     func find(_ query: String, country: String) -> Matches {
@@ -278,10 +303,11 @@ struct WorldCityCatalog {
         let keys = [Self.searchKey(original), Self.searchKey(simplified)].filter { !$0.isEmpty }
         let meaningfulKeys = keys.count == 2 && keys[0] == keys[1] ? Array(keys.prefix(1)) : keys
         guard !meaningfulKeys.isEmpty else { return Matches(places: [], hasExactMatch: false, canonicalName: nil) }
-        let country = country.uppercased()
+        let country = country.trimmed.uppercased()
+        let pool = country.isEmpty ? cities : (citiesByCountry[country] ?? [])
 
         var candidates: [(city: City, index: Int, rank: Int)] = []
-        for city in cities where country.isEmpty || city.country == country {
+        for city in pool {
             let exact = city.searchKeys.firstIndex { meaningfulKeys.contains($0) }
             let fuzzy = exact ?? city.searchKeys.firstIndex { name in
                 meaningfulKeys.contains { $0.count >= 2 && name.hasPrefix($0) }
@@ -290,8 +316,8 @@ struct WorldCityCatalog {
 
             if !qualifier.isEmpty {
                 let names = [city.country, city.region,
-                             Locale(identifier: "en").localizedString(forRegionCode: city.country) ?? "",
-                             Locale(identifier: "zh_Hans").localizedString(forRegionCode: city.country) ?? "",
+                             Self.enLocale.localizedString(forRegionCode: city.country) ?? "",
+                             Self.zhLocale.localizedString(forRegionCode: city.country) ?? "",
                              Locale.current.localizedString(forRegionCode: city.country) ?? ""]
                 guard names.contains(where: { Self.searchKey($0) == qualifier }) else { continue }
             }
@@ -316,25 +342,19 @@ struct WorldCityCatalog {
 
     func topCities(in country: String, limit: Int = 6) -> [TravelPlace] {
         let code = country.trimmed.uppercased()
-        guard !code.isEmpty, limit > 0 else { return [] }
-        return cities
-            .filter { $0.country == code }
-            .sorted { lhs, rhs in
-                if lhs.population != rhs.population { return lhs.population > rhs.population }
-                return lhs.name < rhs.name
-            }
-            .prefix(limit)
-            .map { $0.preferredChinesePlace() }
+        guard !code.isEmpty, limit > 0, let sorted = citiesByCountry[code] else { return [] }
+        return sorted.prefix(limit).map { $0.preferredChinesePlace() }
     }
 
     func countryBounds(for country: String) -> CountryBounds? {
         let code = country.trimmed.uppercased()
         guard !code.isEmpty else { return nil }
-        let matched = cities
-            .filter { $0.country == code }
-            .sorted { $0.population > $1.population }
-        guard let anchor = matched.first else { return nil }
-        let cluster = Array(matched.filter {
+        return countryBoundsMap[code]
+    }
+
+    private static func computeCountryBounds(for sortedCities: [City]) -> CountryBounds? {
+        guard let anchor = sortedCities.first else { return nil }
+        let cluster = Array(sortedCities.filter {
             abs($0.latitude - anchor.latitude) <= 28 && abs($0.longitude - anchor.longitude) <= 45
         }.prefix(40))
         let points = cluster.isEmpty ? [anchor] : cluster

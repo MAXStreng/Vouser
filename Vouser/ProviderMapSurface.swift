@@ -132,6 +132,9 @@ private struct NativeAmapSurface: UIViewRepresentable {
 
     final class Coordinator {
         var camera: MapCameraStamp?
+        var pins: [MapSurfacePin] = []
+        var selected: String?
+        var route: MKPolyline?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -164,6 +167,12 @@ private struct NativeAmapSurface: UIViewRepresentable {
             view.setCamera(latitude: center.latitude, longitude: center.longitude,
                            latitudeSpan: region.span.latitudeDelta, longitudeSpan: region.span.longitudeDelta)
         }
+
+        let model = context.coordinator
+        guard model.pins != pins || model.selected != selected || model.route !== route else { return }
+        model.pins = pins
+        model.selected = selected
+        model.route = route
 
         let markers: [[String: Any]] = pins.map { pin in
             let point = convert(pin.coordinate)

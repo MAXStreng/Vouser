@@ -75,7 +75,7 @@ struct RouteStep: Identifiable, Hashable {
 }
 
 struct ItineraryRoute {
-    enum Source: Equatable { case apple, openStreetMap, amap, tomTom, google, estimatedTransit }
+    enum Source: Equatable { case apple, openStreetMap, amap, tomTom, here, estimatedTransit }
     let polyline: MKPolyline
     let expectedTravelTime: TimeInterval
     let distance: CLLocationDistance
@@ -198,23 +198,24 @@ enum ItineraryRouting {
             }
         }
 
-        if !mainland && !configuration.keys.googleMaps.isEmpty {
+        let hereKey = configuration.keys.resolvedHereTransit(useVouserConfig: configuration.sources.vouserGlobalRoute)
+        if !mainland && !hereKey.isEmpty {
             let isEnglish = TravelFormatLanguage.current.isEnglish
-            if let google = try? await CommercialMapServices.shared.googleTransitRoute(
-                from: from, to: to, key: configuration.keys.googleMaps,
+            if let here = try? await CommercialMapServices.shared.hereTransitRoute(
+                from: from, to: to, key: hereKey,
                 departureDate: departureDate, isEnglish: isEnglish
             ) {
-                let coords = google.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-                let steps = mapSegmentsToSteps(google.segments)
+                let coords = here.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                let steps = mapSegmentsToSteps(here.segments)
                 let lines = steps.compactMap(\.lineName).filter { !$0.isEmpty }
                 let summary = lines.isEmpty ? nil : lines.joined(separator: " → ")
                 return ItineraryRoute(polyline: MKPolyline(coordinates: coords, count: coords.count),
-                                      expectedTravelTime: google.duration,
-                                      distance: google.distance,
-                                      source: .google,
+                                      expectedTravelTime: here.duration,
+                                      distance: here.distance,
+                                      source: .here,
                                       steps: steps,
                                       summary: summary,
-                                      fareText: google.fareText)
+                                      fareText: here.fareText)
             }
         }
 
@@ -918,10 +919,10 @@ struct ItineraryMap: View {
                             }
                         }
                     } else if route.source == .estimatedTransit {
-                        Text("公共交通参考方案（含周边站点与换乘耗时估算；可在设置配置 Google Key 获取海外详细站表）")
+                        Text("公共交通参考方案（含周边站点与换乘耗时估算）")
                             .font(.caption2).foregroundStyle(Palette.muted)
-                    } else if route.source == .google {
-                        Text("路线由 Google 地图计算")
+                    } else if route.source == .here {
+                        Text("路线由 HERE 公交计算")
                             .font(.caption2).foregroundStyle(Palette.muted)
                     } else if route.source == .amap || route.source == .tomTom || route.source == .apple {
                         Text(route.source == .amap

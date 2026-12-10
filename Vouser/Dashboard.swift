@@ -15,7 +15,9 @@ struct Dashboard: View {
     var addStop: (TravelDay) -> Void
     var openStop: (UUID) -> Void
     @State private var selectedDay: TravelDay?
-    @State private var dayDirection: CGFloat = 1
+    @State private var daySlideOffset: CGFloat = 0
+    @State private var dayContentOpacity: Double = 1
+    @State private var daySwitchToken = 0
     @State private var dateScroll = ScrollPosition(idType: TravelDay.self)
     @State private var itineraryHeight: CGFloat = 0
     @State private var remainingScroll: CGFloat = .greatestFiniteMagnitude
@@ -82,19 +84,14 @@ struct Dashboard: View {
                     }
                     sectionHeader(current: current, today: today)
                     Section {
-                        ZStack(alignment: .top) {
-                            itinerary(for: current, nextID: next?.id, now: now)
-                                .id(current)
-                                .transition(.asymmetric(
-                                    insertion: reduceMotion ? .opacity : .offset(x: dayDirection * 24).combined(with: .opacity),
-                                    removal: reduceMotion ? .opacity : .offset(x: -dayDirection * 18).combined(with: .opacity)
-                                ))
-                        }
-                        .clipped()
-                        .frame(minHeight: minimumItineraryHeight, alignment: .top)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            itineraryHeight = height
-                        }
+                        itinerary(for: current, nextID: next?.id, now: now)
+                            .offset(x: daySlideOffset)
+                            .opacity(dayContentOpacity)
+                            .clipped()
+                            .frame(minHeight: minimumItineraryHeight, alignment: .top)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                itineraryHeight = height
+                            }
                     } header: {
                         HStack(spacing: 8) {
                             dayPicker(current: current, today: today)
@@ -372,10 +369,23 @@ struct Dashboard: View {
                     let count = trip.stops(on: day, timed: true).count + trip.stops(on: day, timed: false).count
                     Button {
                         guard day != current else { return }
-                        dayDirection = day > current ? 1 : -1
+                        let direction: CGFloat = day > current ? 1 : -1
                         minimumItineraryHeight = max(0, itineraryHeight - remainingScroll)
-                        withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .spring(duration: 0.43, bounce: 0.08)) {
+                        daySwitchToken += 1
+                        let token = daySwitchToken
+                        var instant = Transaction()
+                        instant.disablesAnimations = true
+                        withTransaction(instant) {
                             selectedDay = day
+                            daySlideOffset = reduceMotion ? 0 : direction * 20
+                            dayContentOpacity = 0.01
+                        }
+                        DispatchQueue.main.async {
+                            guard daySwitchToken == token else { return }
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .snappy(duration: 0.24, extraBounce: 0)) {
+                                daySlideOffset = 0
+                                dayContentOpacity = 1
+                            }
                         }
                     } label: {
                         VStack(spacing: 4) {

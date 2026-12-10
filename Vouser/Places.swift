@@ -899,8 +899,12 @@ struct PlaceSearchSheet: View {
     @State private var searching = false
     @State private var error: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var suggestionTask: Task<Void, Never>?
     @State private var detailTask: Task<Void, Never>?
     @State private var selectionTask: Task<Void, Never>?
+    @State private var cachedContextPlace: TravelPlace? = nil
+    @State private var cachedCountryBounds: WorldCityCatalog.CountryBounds? = nil
+    @State private var cachedOfflineSuggestions: [TravelPlace] = []
     @State private var resolvingZone = false
     @State private var unresolvedZone = false
     @State private var hasInitialized = false
@@ -961,16 +965,9 @@ struct PlaceSearchSheet: View {
         return candidates
     }
 
-    private var contextPlace: TravelPlace? {
-        let key = context.trimmed
-        guard !key.isEmpty else { return nil }
-        return WorldCityCatalog.bundled?.find(key, country: "").places.first
-    }
+    private var contextPlace: TravelPlace? { cachedContextPlace }
 
-    private var selectedCountryBounds: WorldCityCatalog.CountryBounds? {
-        guard !region.isEmpty else { return nil }
-        return WorldCityCatalog.bundled?.countryBounds(for: region)
-    }
+    private var selectedCountryBounds: WorldCityCatalog.CountryBounds? { cachedCountryBounds }
 
     private var selectedCountryRegion: MKCoordinateRegion? {
         guard let bounds = selectedCountryBounds else { return nil }
@@ -1022,11 +1019,7 @@ struct PlaceSearchSheet: View {
                  "Active (\(mapRegion.title)) · Map: \(base) · Search & Route: \(route)")
     }
 
-    private var offlineSuggestions: [TravelPlace] {
-        let keyword = query.trimmed
-        guard !keyword.isEmpty, case .text = PlaceCoordinateInput.parse(keyword) else { return [] }
-        return WorldCityCatalog.bundled?.find(keyword, country: region).places ?? []
-    }
+    private var offlineSuggestions: [TravelPlace] { cachedOfflineSuggestions }
 
     private var scopedRecents: [TravelPlace] {
         region.isEmpty ? recents : recents.filter { WorldwidePlaceSearch.matchesRegion($0, region: region) }
@@ -1092,6 +1085,7 @@ struct PlaceSearchSheet: View {
         .onChange(of: settings.sources) { _, _ in resetSearchResults() }
         .onChange(of: settings.keys) { _, _ in resetSearchResults() }
         .onChange(of: region) { _, newRegion in
+            cachedCountryBounds = newRegion.isEmpty ? nil : WorldCityCatalog.bundled?.countryBounds(for: newRegion)
             clearChoice()
             resetSearchResults()
             if let countryRegion = selectedCountryRegion {
@@ -1100,11 +1094,7 @@ struct PlaceSearchSheet: View {
                     position = .region(countryRegion)
                 }
             }
-            if allowsAppleSuggestions {
-                completer.update(query: query, region: selectedCountryRegion ?? visibleRegion, countryCode: region)
-            } else {
-                completer.cancel()
-            }
+            scheduleSuggestions(for: query)
             if !newRegion.trimmed.isEmpty {
                 if let pending = pendingQuickCategory {
                     pendingQuickCategory = nil
@@ -1130,11 +1120,7 @@ struct PlaceSearchSheet: View {
                 activeQuickCategory = nil
                 activeQuickQuery = nil
             }
-            if allowsAppleSuggestions {
-                completer.update(query: value, region: selectedCountryRegion ?? visibleRegion, countryCode: region)
-            } else {
-                completer.cancel()
-            }
+            scheduleSuggestions(for: value)
             if value.trimmed.isEmpty {
                 searchTask?.cancel()
                 candidates = []
@@ -1944,7 +1930,45 @@ struct PlaceSearchSheet: View {
         .padding(.top, 4)
     }
 
+    private func refreshStaticCatalogCaches() {
+        let trimmedContext = context.trimmed
+        let trimmedRegion = region
+        if trimmedContext.isEmpty {
+            cachedContextPlace = nil
+        } else {
+            cachedContextPlace = WorldCityCatalog.bundled?.find(trimmedContext, country: "").places.first
+        }
+        cachedCountryBounds = trimmedRegion.isEmpty ? nil : WorldCityCatalog.bundled?.countryBounds(for: trimmedRegion)
+    }
+
+    private func scheduleSuggestions(for rawQuery: String) {
+        suggestionTask?.cancel()
+        let trimmed = rawQuery.trimmed
+        guard !trimmed.isEmpty, case .text = PlaceCoordinateInput.parse(trimmed) else {
+            cachedOfflineSuggestions = []
+            completer.cancel()
+            return
+        }
+        suggestionTask = Task {
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            let currentRegion = region
+            let biasRegion = selectedCountryRegion ?? visibleRegion
+            if allowsAppleSuggestions {
+                completer.update(query: trimmed, region: biasRegion, countryCode: currentRegion)
+            } else {
+                completer.cancel()
+            }
+            let matches = await Task.detached(priority: .userInitiated) {
+                WorldCityCatalog.bundled?.find(trimmed, country: currentRegion).places ?? []
+            }.value
+            guard !Task.isCancelled else { return }
+            cachedOfflineSuggestions = matches
+        }
+    }
+
     private func configureInitialState() {
+        refreshStaticCatalogCaches()
         if let initialPlace, initialPlace.coordinate != nil {
             let candidate = PlaceCandidate.make(from: initialPlace)
             selectCandidate(candidate, mapItem: nil)
@@ -1963,6 +1987,10 @@ struct PlaceSearchSheet: View {
         candidateMetadata = [:]
         error = nil
         searching = false
+        if query.trimmed.isEmpty {
+            suggestionTask?.cancel()
+            cachedOfflineSuggestions = []
+        }
     }
 
     private func clearChoice() {
@@ -2398,6 +2426,7 @@ struct PlaceSearchSheet: View {
 
     private func cancelAllTasks() {
         searchTask?.cancel()
+        suggestionTask?.cancel()
         detailTask?.cancel()
         selectionTask?.cancel()
         completer.cancel()

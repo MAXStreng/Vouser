@@ -10,8 +10,8 @@ import UniformTypeIdentifiers
 @Model final class TravelNote {
     var text: String
     var updated: Date
-    @Attribute(.externalStorage) var richTextData: Data = Data()
-    @Attribute(.externalStorage) var imageArchive: Data = Data()
+    @Attribute(.externalStorage) var richTextData: Data?
+    @Attribute(.externalStorage) var imageArchive: Data?
 
     init(text: String, richTextData: Data = Data(), imageArchive: Data = Data()) {
         self.text = text
@@ -21,7 +21,8 @@ import UniformTypeIdentifiers
     }
 
     var images: [Data] {
-        (try? JSONDecoder().decode([Data].self, from: imageArchive)) ?? []
+        guard let imageArchive, !imageArchive.isEmpty else { return [] }
+        return (try? JSONDecoder().decode([Data].self, from: imageArchive)) ?? []
     }
 }
 
@@ -74,6 +75,55 @@ import UniformTypeIdentifiers
         self.currency = currency
         self.amount = amount
         added = .now
+    }
+}
+
+@MainActor
+enum VouserToolsStorage {
+    static let schema = Schema([TravelNote.self, WalletDocument.self, TravelExpense.self])
+
+    static func makeModelContainer() -> ModelContainer {
+        let fm = FileManager.default
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            try? fm.createDirectory(at: appSupport, withIntermediateDirectories: true)
+            let legacyURL = appSupport.appendingPathComponent("default.store")
+            let dedicatedURL = appSupport.appendingPathComponent("VouserTools.store")
+            let preferredURL = fm.fileExists(atPath: legacyURL.path) ? legacyURL : dedicatedURL
+
+            if let container = try? ModelContainer(
+                for: schema,
+                configurations: [ModelConfiguration(schema: schema, url: preferredURL)]
+            ) {
+                return container
+            }
+
+            if fm.fileExists(atPath: preferredURL.path) {
+                let stamp = Int(Date.now.timeIntervalSince1970)
+                for suffix in ["", "-wal", "-shm"] {
+                    let source = URL(fileURLWithPath: preferredURL.path + suffix)
+                    guard fm.fileExists(atPath: source.path) else { continue }
+                    let backup = appSupport.appendingPathComponent("VouserTools-backup-\(stamp).store\(suffix)")
+                    try? fm.moveItem(at: source, to: backup)
+                }
+                DeveloperLog.shared.record("存储", "SwiftData 存储迁移异常，已自动备份旧库并重建本地库")
+            }
+
+            if let container = try? ModelContainer(
+                for: schema,
+                configurations: [ModelConfiguration(schema: schema, url: dedicatedURL)]
+            ) {
+                return container
+            }
+        }
+
+        if let fallback = try? ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        ) {
+            DeveloperLog.shared.record("存储", "无法打开持久化目录，已降级为内存存储")
+            return fallback
+        }
+        fatalError("Unable to create SwiftData ModelContainer")
     }
 }
 

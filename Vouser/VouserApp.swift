@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -42,6 +43,7 @@ struct VouserApp: App {
     @State private var store = TripStore()
     @State private var themeManager = ThemeManager.shared
     @State private var languageManager = LanguageManager.shared
+    private let toolsContainer = VouserToolsStorage.makeModelContainer()
 
     var body: some Scene {
         WindowGroup {
@@ -81,6 +83,7 @@ struct VouserApp: App {
                 if phase == .active { DeveloperLog.shared.record("应用", "Vouser 进入前台") }
             }
         }
+        .modelContainer(toolsContainer)
     }
 }
 

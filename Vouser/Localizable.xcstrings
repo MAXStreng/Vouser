@@ -103,6 +103,74 @@
         }
       }
     },
+    "Apple 登录未完成": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Apple Failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登录未完成"
+          }
+        }
+      }
+    },
+    "Apple 账户": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Account"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 账户"
+          }
+        }
+      }
+    },
+    "Apple 邮箱": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Email"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 邮箱"
+          }
+        }
+      }
+    },
+    "Google Maps Routes / Directions API Key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Maps Routes / Directions API Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Maps Routes / Directions API Key"
+          }
+        }
+      }
+    },
     "Google Maps 公交路线": {
       "extractionState": "manual",
       "localizations": {
@@ -150,6 +218,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Google 地图"
+          }
+        }
+      }
+    },
+    "HERE API Key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HERE API Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HERE API Key"
+          }
+        }
+      }
+    },
+    "HERE 公交路线": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HERE Public Transit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HERE 公交路线"
+          }
+        }
+      }
+    },
+    "HERE 公交路线（可选）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HERE Public Transit (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HERE 公交路线（可选）"
           }
         }
       }
@@ -698,6 +817,23 @@
         }
       }
     },
+    "仅解除当前 Apple 账户登录状态，不会删除本地已设置的个人资料、行程或随记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signs out of your Apple Account without deleting your local profile, trips, or notes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅解除当前 Apple 账户登录状态，不会删除本地已设置的个人资料、行程或随记。"
+          }
+        }
+      }
+    },
     "今日安排": {
       "extractionState": "manual",
       "localizations": {
@@ -762,6 +898,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "仍要保存"
+          }
+        }
+      }
+    },
+    "从 Apple 账户重新同步姓名与头像": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Re-sync Name & Avatar from Apple"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 Apple 账户重新同步姓名与头像"
           }
         }
       }
@@ -932,6 +1085,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "优先按地点间的直线距离就近排列。点选一站可设置时间。"
+          }
+        }
+      }
+    },
+    "使用 Apple 账户登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Apple"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Apple 账户登录"
           }
         }
       }
@@ -1197,7 +1367,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Transit reference route (nearby stations & transfer estimated)"
+            "value": "Estimated transit plan (nearby stations & transfer times)"
           }
         },
         "zh-Hans": {
@@ -1221,6 +1391,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "公共交通参考方案（含周边站点与换乘耗时估算；可在设置配置 Google Key 获取海外详细站表）"
+          }
+        }
+      }
+    },
+    "公共交通参考方案（含周边站点与换乘耗时估算；可在设置配置 HERE Key 获取海外详细站表）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated transit plan (nearby stations & transfer times; add a HERE API Key in Settings for detailed overseas schedules)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公共交通参考方案（含周边站点与换乘耗时估算；可在设置配置 HERE Key 获取海外详细站表）"
           }
         }
       }
@@ -4013,6 +4200,40 @@
         }
       }
     },
+    "已内置默认 HERE 公交密钥，无需配置即可直接使用。如需切换为个人 HERE Platform API Key，在此输入并保存；留空保存将恢复使用默认内置密钥。密钥仅保存在本机钥匙串（Keychain）中。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A default HERE Public Transit key is built in and ready to use without setup. Enter your own HERE Platform API Key to switch, or save empty to restore the built-in default. Stored only in your device Keychain."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已内置默认 HERE 公交密钥，无需配置即可直接使用。如需切换为个人 HERE Platform API Key，在此输入并保存；留空保存将恢复使用默认内置密钥。密钥仅保存在本机钥匙串（Keychain）中。"
+          }
+        }
+      }
+    },
+    "已内置默认 HERE 公交路线密钥，海外地区开箱即可获取详细地铁/公交线路编号、换乘站点数、发车与到达时刻及参考票价；如需使用个人配额，可在此填入自定义 HERE API Key 覆盖。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A default HERE Public Transit key is built in, so overseas routes work out of the box with detailed subway/bus lines, stop counts, departure/arrival times, and estimated fares. Enter a personal key here to override."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已内置默认 HERE 公交路线密钥，海外地区开箱即可获取详细地铁/公交线路编号、换乘站点数、发车与到达时刻及参考票价；如需使用个人配额，可在此填入自定义 HERE API Key 覆盖。"
+          }
+        }
+      }
+    },
     "已回程": {
       "extractionState": "manual",
       "localizations": {
@@ -4234,6 +4455,23 @@
         }
       }
     },
+    "已通过 Apple 登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in with Apple"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过 Apple 登录"
+          }
+        }
+      }
+    },
     "币种": {
       "extractionState": "manual",
       "localizations": {
@@ -4383,6 +4621,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "开发者菜单"
+          }
+        }
+      }
+    },
+    "开启「Vouser 配置」即可直接使用内置 HERE 公交服务，无需填写密钥。此处仅用于填入您自己的 HERE API Key 以覆盖默认配置；留空保存将恢复跟随「Vouser 配置」。密钥仅保存在本机钥匙串（Keychain）中。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With \"Vouser Config\" enabled, built-in HERE Public Transit works directly without entering a key. Use this field only to override with your own HERE API Key; save empty to follow \"Vouser Config\" again. Stored only in your device Keychain."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启「Vouser 配置」即可直接使用内置 HERE 公交服务，无需填写密钥。此处仅用于填入您自己的 HERE API Key 以覆盖默认配置；留空保存将恢复跟随「Vouser 配置」。密钥仅保存在本机钥匙串（Keychain）中。"
+          }
+        }
+      }
+    },
+    "开启「Vouser 配置」时自动使用内置海外公共交通服务（密钥不对外展示）；如需使用个人配额，可点此填写自定义 HERE API Key 覆盖。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses the built-in overseas public transit service automatically when \"Vouser Config\" is enabled (key is hidden); tap here to enter a personal HERE API Key override if needed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启「Vouser 配置」时自动使用内置海外公共交通服务（密钥不对外展示）；如需使用个人配额，可点此填写自定义 HERE API Key 覆盖。"
           }
         }
       }
@@ -7838,6 +8110,23 @@
         }
       }
     },
+    "由于 iOS 系统隐私限制，第三方 App 无法直接读取 Apple ID 头像；登录后会自动同步你的姓名并生成初始字母头像，上方可随时自行修改或拍摄替换。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Due to iOS privacy limits, third-party apps cannot read Apple ID photos directly. Signing in syncs your name and creates an initial monogram avatar that you can customize or replace anytime above."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由于 iOS 系统隐私限制，第三方 App 无法直接读取 Apple ID 头像；登录后会自动同步你的姓名并生成初始字母头像，上方可随时自行修改或拍摄替换。"
+          }
+        }
+      }
+    },
     "电话": {
       "extractionState": "manual",
       "localizations": {
@@ -7868,6 +8157,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "登乘信息"
+          }
+        }
+      }
+    },
+    "登录状态": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-In Status"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录状态"
           }
         }
       }
@@ -8841,6 +9147,23 @@
         }
       }
     },
+    "自动同步你的 Apple 账户姓名与初始头像，后续仍可在个人资料中自由修改。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncs your Apple Account name and an initial avatar. You can edit them anytime in Profile."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动同步你的 Apple 账户姓名与初始头像，后续仍可在个人资料中自由修改。"
+          }
+        }
+      }
+    },
     "自定义": {
       "extractionState": "manual",
       "localizations": {
@@ -8858,6 +9181,40 @@
         }
       }
     },
+    "自定义 HERE API Key（可选）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom HERE API Key (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义 HERE API Key（可选）"
+          }
+        }
+      }
+    },
+    "自定义 HERE API Key（留空使用内置默认）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom HERE API Key (blank = built-in)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义 HERE API Key（留空使用内置默认）"
+          }
+        }
+      }
+    },
     "自定义分类标题": {
       "extractionState": "manual",
       "localizations": {
@@ -8871,6 +9228,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义分类标题"
+          }
+        }
+      }
+    },
+    "自定义密钥": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义密钥"
           }
         }
       }
@@ -9878,6 +10252,23 @@
         }
       }
     },
+    "路线由 HERE 公交计算": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Route by HERE Transit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "路线由 HERE 公交计算"
+          }
+        }
+      }
+    },
     "路线结果": {
       "extractionState": "manual",
       "localizations": {
@@ -10218,6 +10609,57 @@
         }
       }
     },
+    "退出 Apple 登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out of Apple"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 Apple 登录"
+          }
+        }
+      }
+    },
+    "退出 Apple 登录？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out of Apple?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 Apple 登录？"
+          }
+        }
+      }
+    },
+    "退出登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出登录"
+          }
+        }
+      }
+    },
     "选定起点后可预览路线。": {
       "extractionState": "manual",
       "localizations": {
@@ -10520,6 +10962,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "配置个人 Google Maps Directions API Key 后，海外地区可直接获取详细地铁/公交线路编号、换乘站点数、发车与到达时刻及参考票价。"
+          }
+        }
+      }
+    },
+    "配置个人 HERE API Key 后，海外地区可直接获取详细地铁/公交线路编号、换乘站点数、发车与到达时刻及参考票价。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With your personal HERE API Key, overseas transit routes show detailed subway/bus line numbers, stop counts, departure/arrival times, and estimated fares."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置个人 HERE API Key 后，海外地区可直接获取详细地铁/公交线路编号、换乘站点数、发车与到达时刻及参考票价。"
           }
         }
       }
@@ -10915,6 +11374,40 @@
         }
       }
     },
+    "需要已在 Google Cloud Console 启用 Routes API（推荐）或 Directions API 的密钥。密钥仅保存在本机钥匙串（Keychain）中，留空并保存可移除密钥。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requires an API key with Routes API (recommended) or Directions API enabled in Google Cloud Console. Stored only in your device Keychain; save an empty field to remove."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要已在 Google Cloud Console 启用 Routes API（推荐）或 Directions API 的密钥。密钥仅保存在本机钥匙串（Keychain）中，留空并保存可移除密钥。"
+          }
+        }
+      }
+    },
+    "需要已在 HERE Platform 申请并启用 Public Transit API v8 的 API Key。密钥仅保存在本机钥匙串（Keychain）中，留空并保存可移除密钥。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requires an API key from HERE Platform with Public Transit API v8 enabled. Stored only in your device Keychain; save an empty field to remove."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要已在 HERE Platform 申请并启用 Public Transit API v8 的 API Key。密钥仅保存在本机钥匙串（Keychain）中，留空并保存可移除密钥。"
+          }
+        }
+      }
+    },
     "需要相机权限": {
       "extractionState": "manual",
       "localizations": {
@@ -11234,6 +11727,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认付款人"
+          }
+        }
+      }
+    },
+    "默认内置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built-in"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认内置"
           }
         }
       }
