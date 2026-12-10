@@ -1230,6 +1230,152 @@ actor CommercialMapServices {
         return nil
     }
 
+    struct TransitSegment: Sendable, Hashable {
+        enum Kind: Sendable, Hashable { case walk, subway, bus, rail }
+        let kind: Kind
+        let title: String
+        let detail: String?
+        let lineName: String?
+        let distance: Double
+        let duration: Double
+    }
+
+    struct TransitRouteResult: Sendable {
+        let points: [MainlandMapCoordinates.Point]
+        let distance: Double
+        let duration: Double
+        let segments: [TransitSegment]
+    }
+
+    func transitRoute(from: TravelPlace, to: TravelPlace, keys: MapServiceKeys) async throws -> TransitRouteResult? {
+        guard !keys.amapWeb.isEmpty, let fromCoords = from.coordinates, let toCoords = to.coordinates else { return nil }
+        let a = MainlandMapCoordinates.toGCJ(MainlandMapCoordinates.Point(latitude: fromCoords.latitude, longitude: fromCoords.longitude))
+        let b = MainlandMapCoordinates.toGCJ(MainlandMapCoordinates.Point(latitude: toCoords.latitude, longitude: toCoords.longitude))
+
+        async let city1Task = amapCityCode(for: a, key: keys.amapWeb)
+        async let city2Task = amapCityCode(for: b, key: keys.amapWeb)
+        let (city1, city2) = await (city1Task, city2Task)
+        guard let c1 = city1, !c1.isEmpty else { return nil }
+        let c2 = (city2?.isEmpty == false ? city2 : nil) ?? c1
+
+        let params = [
+            URLQueryItem(name: "key", value: keys.amapWeb),
+            URLQueryItem(name: "origin", value: a.amapText),
+            URLQueryItem(name: "destination", value: b.amapText),
+            URLQueryItem(name: "city1", value: c1),
+            URLQueryItem(name: "city2", value: c2),
+            URLQueryItem(name: "AlternativeRoute", value: "1"),
+            URLQueryItem(name: "show_fields", value: "cost,polyline")
+        ]
+        let response: AMapTransitRoute = try await request(host: "restapi.amap.com",
+                                                           path: "/v5/direction/transit/integrated",
+                                                           items: params)
+        guard response.status == "1", let transit = response.route?.transits?.first else { return nil }
+
+        var allPoints: [MainlandMapCoordinates.Point] = []
+        var segments: [TransitSegment] = []
+        var fallbackDistance = 0.0
+        var fallbackDuration = 0.0
+
+        for seg in transit.segments ?? [] {
+            if let walk = seg.walking {
+                let walkDist = Double(walk.distance?.value ?? "") ?? 0
+                let walkDur = Double(walk.cost?.duration?.value ?? walk.duration?.value ?? "") ?? (walkDist / 1.18)
+                if walkDist > 10 || walkDur > 20 {
+                    fallbackDistance += walkDist
+                    fallbackDuration += walkDur
+                    for step in walk.steps ?? [] {
+                        allPoints.append(contentsOf: Self.decodeAMapPolyline(step.polyline?.raw ?? "", toWGS: true))
+                    }
+                    let mins = max(1, Int((walkDur / 60).rounded()))
+                    let title = L("步行约 \(mins) 分钟（\(Int(walkDist.rounded())) 米）",
+                                  "Walk ~\(mins) min (\(Int(walkDist.rounded())) m)")
+                    segments.append(TransitSegment(kind: .walk, title: title, detail: nil, lineName: nil,
+                                                   distance: walkDist, duration: walkDur))
+                }
+            }
+
+            if let bus = seg.bus?.buslines?.first {
+                let rawName = bus.name?.value.trimmed ?? ""
+                let cleanLine = rawName.components(separatedBy: "(").first?.trimmed ?? rawName
+                let typeText = bus.type?.value ?? ""
+                let isSubway = typeText.contains("地铁") || typeText.contains("轻轨") || typeText.contains("轨交")
+                    || rawName.contains("地铁") || rawName.contains("线")
+                let dep = bus.departure_stop?.name?.value.trimmed ?? ""
+                let arr = bus.arrival_stop?.name?.value.trimmed ?? ""
+                let dist = Double(bus.distance?.value ?? "") ?? 0
+                let dur = Double(bus.cost?.duration?.value ?? bus.duration?.value ?? "") ?? max(180, dist / 7.5)
+                fallbackDistance += dist
+                fallbackDuration += dur
+                allPoints.append(contentsOf: Self.decodeAMapPolyline(bus.polyline?.raw ?? "", toWGS: true))
+
+                let viaCount = Int(bus.via_num?.value ?? "") ?? 0
+                let mins = max(1, Int((dur / 60).rounded()))
+                let stopSpan = (!dep.isEmpty && !arr.isEmpty) ? "\(dep) → \(arr)" : ""
+                let title: String
+                if !cleanLine.isEmpty && !stopSpan.isEmpty {
+                    title = "\(cleanLine) · \(stopSpan)"
+                } else if !cleanLine.isEmpty {
+                    title = cleanLine
+                } else {
+                    title = stopSpan.isEmpty ? L("乘坐公共交通", "Take Public Transit") : stopSpan
+                }
+                let stopDetail = viaCount > 0
+                    ? L("乘坐 \(viaCount + 1) 站 · 约 \(mins) 分钟", "\(viaCount + 1) stops · ~\(mins) min")
+                    : L("约 \(mins) 分钟", "~\(mins) min")
+                segments.append(TransitSegment(kind: isSubway ? .subway : .bus,
+                                               title: title, detail: stopDetail,
+                                               lineName: cleanLine.isEmpty ? nil : cleanLine,
+                                               distance: dist, duration: dur))
+            }
+
+            if let rail = seg.railway {
+                let name = rail.name?.value.trimmed ?? L("铁路列车", "Rail")
+                let dep = rail.departure_stop?.name?.value.trimmed ?? ""
+                let arr = rail.arrival_stop?.name?.value.trimmed ?? ""
+                let dist = Double(rail.distance?.value ?? "") ?? 0
+                let dur = Double(rail.time?.value ?? "") ?? max(300, dist / 22.0)
+                fallbackDistance += dist
+                fallbackDuration += dur
+                let mins = max(1, Int((dur / 60).rounded()))
+                let title = (!dep.isEmpty && !arr.isEmpty) ? "\(name) · \(dep) → \(arr)" : name
+                segments.append(TransitSegment(kind: .rail, title: title,
+                                               detail: L("约 \(mins) 分钟", "~\(mins) min"),
+                                               lineName: name, distance: dist, duration: dur))
+            }
+        }
+
+        let totalDist = Double(transit.distance?.value ?? "") ?? fallbackDistance
+        let totalDur = Double(transit.cost?.duration?.value ?? "") ?? fallbackDuration
+        guard totalDur.isFinite, totalDur > 0 else { return nil }
+        if allPoints.count < 2 {
+            allPoints = [
+                MainlandMapCoordinates.Point(latitude: fromCoords.latitude, longitude: fromCoords.longitude),
+                MainlandMapCoordinates.Point(latitude: toCoords.latitude, longitude: toCoords.longitude)
+            ]
+        }
+        return TransitRouteResult(points: allPoints, distance: max(0, totalDist), duration: totalDur, segments: segments)
+    }
+
+    private func amapCityCode(for gcjPoint: MainlandMapCoordinates.Point, key: String) async -> String? {
+        let params = [
+            URLQueryItem(name: "key", value: key),
+            URLQueryItem(name: "location", value: gcjPoint.amapText)
+        ]
+        guard let regeo: AMapRegeo = try? await request(host: "restapi.amap.com", path: "/v3/geocode/regeo", items: params),
+              regeo.status == "1" else { return nil }
+        if let city = regeo.regeocode?.addressComponent?.citycode?.value.trimmed, !city.isEmpty { return city }
+        if let ad = regeo.regeocode?.addressComponent?.adcode?.value.trimmed, !ad.isEmpty { return ad }
+        return nil
+    }
+
+    private static func decodeAMapPolyline(_ raw: String, toWGS: Bool) -> [MainlandMapCoordinates.Point] {
+        raw.split(separator: ";").compactMap { token in
+            guard let point = MainlandMapCoordinates.Point(amapText: String(token)) else { return nil }
+            return toWGS ? MainlandMapCoordinates.toWGS(point) : point
+        }
+    }
+
     func route(from: TravelPlace, to: TravelPlace, walking: Bool, provider: GeographicMapProvider,
                keys: MapServiceKeys) async throws -> RoadRoute? {
         guard let from = from.coordinates, let to = to.coordinates else { return nil }
@@ -1337,6 +1483,82 @@ actor CommercialMapServices {
         }
         struct Cost: Decodable { let duration: String? }
         struct Step: Decodable { let polyline: String? }
+    }
+
+    private struct AMapRegeo: Decodable {
+        let status: String
+        let regeocode: Regeocode?
+
+        struct Regeocode: Decodable { let addressComponent: Component? }
+        struct Component: Decodable {
+            let citycode: AMapText?
+            let adcode: AMapText?
+        }
+    }
+
+    private struct AMapPolyline: Decodable {
+        let raw: String
+
+        init(from decoder: Decoder) throws {
+            if let container = try? decoder.container(keyedBy: CodingKeys.self),
+               let inner = try? container.decode(AMapText.self, forKey: .polyline) {
+                raw = inner.value
+            } else if let single = try? decoder.singleValueContainer(),
+                      let str = try? single.decode(String.self) {
+                raw = str
+            } else {
+                raw = ""
+            }
+        }
+
+        enum CodingKeys: String, CodingKey { case polyline }
+    }
+
+    private struct AMapTransitRoute: Decodable {
+        let status: String
+        let route: RouteBody?
+
+        struct RouteBody: Decodable { let transits: [Transit]? }
+        struct Transit: Decodable {
+            let distance: AMapText?
+            let cost: Cost?
+            let segments: [Segment]?
+        }
+        struct Cost: Decodable { let duration: AMapText? }
+        struct Segment: Decodable {
+            let walking: Walking?
+            let bus: BusGroup?
+            let railway: Railway?
+        }
+        struct Walking: Decodable {
+            let distance: AMapText?
+            let cost: Cost?
+            let duration: AMapText?
+            let steps: [WalkStep]?
+        }
+        struct WalkStep: Decodable {
+            let polyline: AMapPolyline?
+        }
+        struct BusGroup: Decodable { let buslines: [BusLine]? }
+        struct BusLine: Decodable {
+            let name: AMapText?
+            let type: AMapText?
+            let distance: AMapText?
+            let via_num: AMapText?
+            let cost: Cost?
+            let duration: AMapText?
+            let polyline: AMapPolyline?
+            let departure_stop: StopPoint?
+            let arrival_stop: StopPoint?
+        }
+        struct StopPoint: Decodable { let name: AMapText? }
+        struct Railway: Decodable {
+            let name: AMapText?
+            let distance: AMapText?
+            let time: AMapText?
+            let departure_stop: StopPoint?
+            let arrival_stop: StopPoint?
+        }
     }
 
     private struct TomTomSearch: Decodable {

@@ -1386,8 +1386,17 @@ struct TravelLedgerBook: Codable, Identifiable, Hashable {
     var entries: [LedgerEntry] = []
     var isPinned: Bool = false
     var pinnedAt: Date? = nil
+    var archivedAt: Date? = nil
+    var listPosition: Int? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
+
+    enum ListGroup: Hashable {
+        case active, archived
+    }
+
+    var isArchived: Bool { archivedAt != nil }
+    var listGroup: ListGroup { isArchived ? .archived : .active }
 
     static let availableIcons: [String] = [
         "book.closed.fill", "creditcard.fill", "banknote.fill", "airplane",
@@ -1486,5 +1495,23 @@ struct TravelLedgerBook: Codable, Identifiable, Hashable {
         return result
     }
 }
+
+struct TripPhotoItem: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var tripID: UUID
+    var fileName: String
+    var capturedAt: Date = Date()
+    var latitude: Double? = nil
+    var longitude: Double? = nil
+    var placeName: String? = nil
+    var matchedStopID: UUID? = nil
+    var caption: String = ""
+    var addedAt: Date = Date()
+
+    var hasLocation: Bool {
+        latitude != nil && longitude != nil
+    }
+}
+
 
 

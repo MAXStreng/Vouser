@@ -241,6 +241,16 @@ extension View {
     func tabPageTitle(_ title: String) -> some View {
         navigationTitle(LocalizedStringKey(title))
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    BrandMark()
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+    }
+
+    func tabSlideTransition(activeTab: VouserTab, ownTab: VouserTab, reduceMotion: Bool) -> some View {
+        modifier(TabSlideModifier(activeTab: activeTab, ownTab: ownTab, reduceMotion: reduceMotion))
     }
 
     func travelPanel(radius: CGFloat = 23) -> some View {
@@ -305,14 +315,33 @@ struct TravelBackground: View {
 }
 
 struct BrandMark: View {
+    @AppStorage("selectedAppIcon") private var selectedAppIcon = ""
+
+    private var iconAssetName: String {
+        let active = selectedAppIcon.isEmpty
+            ? (UIApplication.shared.alternateIconName ?? "")
+            : selectedAppIcon
+        switch active {
+        case "VouserNight": return "IconPreviewNight"
+        case "VouserGraphite": return "IconPreviewGraphite"
+        default: return "IconPreviewDefault"
+        }
+    }
+
     var body: some View {
-        Image("VouserBrand")
-            .renderingMode(.original)
-            .resizable()
-            .scaledToFit()
-            .frame(width: 38, height: 38)
-            .clipShape(.rect(cornerRadius: 11))
-            .accessibilityHidden(true)
+        HStack(spacing: 8) {
+            Image(iconAssetName)
+                .renderingMode(.original)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 30, height: 30)
+                .clipShape(.rect(cornerRadius: 8.5, style: .continuous))
+            Text(verbatim: "Vouser")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(Palette.ink)
+                .fixedSize()
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -457,6 +486,7 @@ struct TripCover: View {
     var showsTripInfo = false
     var isCurrent = false
     var routeTitle: String?
+    var routeIcon: String = "map"
     var openRoute: (() -> Void)?
 
     private static let photos: NSCache<NSData, UIImage> = {
@@ -509,7 +539,7 @@ struct TripCover: View {
                                     .foregroundStyle(hasPhoto ? .white : Palette.ink)
                             }
                             Spacer()
-                            Button(routeTitle, systemImage: "map", action: openRoute)
+                            Button(routeTitle, systemImage: routeIcon, action: openRoute)
                                 .font(.caption.weight(.semibold)).buttonStyle(.glass)
                         }
                     }
@@ -805,5 +835,47 @@ struct HorizontalCardPan: UIGestureRecognizerRepresentable {
             guard let scroll = other.view as? UIScrollView else { return false }
             return other === scroll.panGestureRecognizer
         }
+    }
+}
+
+private struct TabSlideModifier: ViewModifier {
+    let activeTab: VouserTab
+    let ownTab: VouserTab
+    let reduceMotion: Bool
+
+    @State private var offsetX: CGFloat = 0
+    @State private var opacity: Double = 1
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: offsetX)
+            .opacity(opacity)
+            .onChange(of: activeTab) { oldTab, newTab in
+                guard newTab == ownTab, oldTab != newTab else { return }
+                var tx = Transaction(animation: nil)
+                tx.disablesAnimations = true
+                if reduceMotion {
+                    withTransaction(tx) {
+                        offsetX = 0
+                        opacity = 0.08
+                    }
+                    withAnimation(.easeOut(duration: 0.20)) {
+                        opacity = 1
+                    }
+                } else {
+                    let cases = VouserTab.allCases
+                    let oldIdx = cases.firstIndex(of: oldTab) ?? 0
+                    let newIdx = cases.firstIndex(of: newTab) ?? 0
+                    let dir: CGFloat = newIdx >= oldIdx ? 1 : -1
+                    withTransaction(tx) {
+                        offsetX = dir * 42
+                        opacity = 0.08
+                    }
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                        offsetX = 0
+                        opacity = 1
+                    }
+                }
+            }
     }
 }

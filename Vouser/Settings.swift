@@ -1,4 +1,5 @@
 import ActivityKit
+import AVFoundation
 import Combine
 import CoreBluetooth
 import CoreLocation
@@ -414,6 +415,7 @@ final class MapLocationAccess: NSObject, ObservableObject, CLLocationManagerDele
     @Published private(set) var locating = false
     @Published var message: String?
     private var awaitingPermission = false
+    private var pendingAlwaysUpgrade = false
 
     override init() {
         let manager = CLLocationManager()
@@ -431,8 +433,10 @@ final class MapLocationAccess: NSObject, ObservableObject, CLLocationManagerDele
     func authorizeAlways() {
         switch manager.authorizationStatus {
         case .notDetermined:
-            manager.requestAlwaysAuthorization()
+            pendingAlwaysUpgrade = true
+            manager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse where !alwaysUpgradeRequested:
+            pendingAlwaysUpgrade = false
             alwaysUpgradeRequested = true
             manager.requestAlwaysAuthorization()
         default:
@@ -459,8 +463,19 @@ final class MapLocationAccess: NSObject, ObservableObject, CLLocationManagerDele
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         status = manager.authorizationStatus
-        if status == .authorizedAlways {
+        if status == .authorizedWhenInUse && pendingAlwaysUpgrade && !alwaysUpgradeRequested {
+            pendingAlwaysUpgrade = false
+            alwaysUpgradeRequested = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let self, self.manager.authorizationStatus == .authorizedWhenInUse else { return }
+                self.manager.requestAlwaysAuthorization()
+            }
+        } else if status == .authorizedAlways {
+            pendingAlwaysUpgrade = false
             alwaysUpgradeRequested = false
+        } else if status == .denied || status == .restricted {
+            pendingAlwaysUpgrade = false
         }
         guard awaitingPermission, status != .notDetermined else { return }
         awaitingPermission = false
@@ -620,8 +635,8 @@ private enum MapPrivacyProvider: String, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .amap:
-            L("在中国大陆地区提供底图渲染、地点检索与路线规划服务。使用前需要你的明确隐私授权，你可随时在本页或「隐私与权限」首页管理开关。",
-              "Provides base maps, place search, and routing in Mainland China. Explicit privacy consent is required before use and can be toggled here or in Privacy & Permissions.")
+            L("在中国大陆地区提供底图渲染、地点检索与路线规划服务。使用前需要你的明确隐私授权，你可随时在本页管理开关。",
+              "Provides base maps, place search, and routing in Mainland China. Explicit privacy consent is required before use and can be toggled here anytime.")
         case .apple:
             L("提供 Apple 地图 POI 检索、地点详单、Look Around 环视与标准路线计算，遵循 Apple 平台隐私与端侧位置最小化原则。",
               "Provides Apple Maps POI search, place details, Look Around, and standard routing in accordance with Apple platform privacy principles.")
@@ -675,7 +690,7 @@ private struct MapProviderPrivacyDetailPage: View {
 }
 
 private enum SystemAccessItem: String, Identifiable {
-    case notifications, location, calendar, liveActivity, network, bluetooth, photosAndFiles
+    case notifications, location, calendar, liveActivity, camera, network, bluetooth, photosAndFiles
 
     var id: Self { self }
 
@@ -685,6 +700,7 @@ private enum SystemAccessItem: String, Identifiable {
         case .location: L("定位权限", "Location")
         case .calendar: L("日历权限", "Calendar")
         case .liveActivity: L("实时活动 / 灵动岛权限", "Live Activities / Dynamic Island")
+        case .camera: L("相机权限", "Camera")
         case .network: L("当前网络", "Network")
         case .bluetooth: L("蓝牙", "Bluetooth")
         case .photosAndFiles: L("相册与文件", "Photos & Files")
@@ -697,6 +713,7 @@ private enum SystemAccessItem: String, Identifiable {
         case .location: "location.fill"
         case .calendar: "calendar.badge.plus"
         case .liveActivity: "timer"
+        case .camera: "camera.fill"
         case .network: "wifi"
         case .bluetooth: "dot.radiowaves.left.and.right"
         case .photosAndFiles: "photo.on.rectangle.angled"
@@ -709,6 +726,7 @@ private enum SystemAccessItem: String, Identifiable {
         case .location: Palette.success
         case .calendar: Palette.accent
         case .liveActivity: Palette.violet
+        case .camera: Palette.violet
         case .network: Palette.aqua
         case .bluetooth: Palette.aqua
         case .photosAndFiles: Palette.accent
@@ -729,6 +747,9 @@ private enum SystemAccessItem: String, Identifiable {
         case .liveActivity:
             L("用于在临近航班、车次或活动开始时，于灵动岛与锁屏界面展示实时倒计时、进度条与预约凭证信息。",
               "Displays live countdowns, progress bars, and booking info on the Lock Screen and Dynamic Island before stops begin.")
+        case .camera:
+            L("用于在随记、票券与证件夹、行程票券、旅行封面、账本封面与个人头像中现场拍摄照片。仅在你主动点击拍照时调用系统原生相机，照片仅保存于本地设备。",
+              "Used when you choose to take a photo directly in Notes, Wallet, Stop Tickets, Trip Covers, Ledger Covers, or Avatar. Captured photos stay local on your device.")
         case .network:
             L("用于发起地图底图加载、地点搜索、路线规划与参考汇率查询。无网络时仍可离线查看本地保存的行程、清单、随记与票券卡包。",
               "Loads maps, place search, routing, and live exchange quotes. Saved trips, checklists, notes, and wallet cards remain available offline.")
@@ -750,6 +771,7 @@ private struct SystemPermissionsAndConnectionsPage: View {
     @State private var notifications = L("正在读取", "Checking")
     @State private var calendarStatus: EKAuthorizationStatus = TripCalendarWriter.status
     @State private var bluetoothStatus: CBManagerAuthorization = CBManager.authorization
+    @State private var cameraStatus: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var activityEnabled = false
     @State private var network = L("正在检测", "Checking")
 
@@ -776,6 +798,11 @@ private struct SystemPermissionsAndConnectionsPage: View {
                     SystemPermissionDetailPage(item: .liveActivity)
                 } label: {
                     LabeledContent("实时活动 / 灵动岛权限", value: activityEnabled ? L("已允许", "Allowed") : L("已关闭", "Off"))
+                }
+                NavigationLink {
+                    SystemPermissionDetailPage(item: .camera)
+                } label: {
+                    LabeledContent("相机权限", value: cameraLabel)
                 }
             }
 
@@ -863,10 +890,21 @@ private struct SystemPermissionsAndConnectionsPage: View {
         }
     }
 
+    private var cameraLabel: String {
+        switch cameraStatus {
+        case .authorized: L("已允许", "Allowed")
+        case .notDetermined: L("待申请", "Not Requested")
+        case .denied: L("已关闭", "Off")
+        case .restricted: L("受系统限制", "Restricted")
+        @unknown default: L("未知", "Unknown")
+        }
+    }
+
     @MainActor private func refresh() async {
         activityEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
         calendarStatus = TripCalendarWriter.status
         bluetoothStatus = CBManager.authorization
+        cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         switch settings.authorizationStatus {
         case .notDetermined: notifications = L("待申请", "Not Requested")
@@ -893,6 +931,7 @@ private struct SystemPermissionDetailPage: View {
     @State private var notificationSoundEnabled = false
     @State private var calendarStatus: EKAuthorizationStatus = TripCalendarWriter.status
     @State private var bluetoothStatus: CBManagerAuthorization = CBManager.authorization
+    @State private var cameraStatus: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var activityEnabled = false
     @State private var networkLabel = L("正在检测", "Checking")
     @State private var isNetworkOffline = false
@@ -1031,6 +1070,19 @@ private struct SystemPermissionDetailPage: View {
             primaryButton(L("前往系统设置管理实时活动", "Open Live Activity Settings")) {
                 openSystemSettings()
             }
+        case .camera:
+            if cameraStatus == .notDetermined {
+                primaryButton(L("申请相机权限", "Request Camera Access")) {
+                    Task {
+                        _ = await AVCaptureDevice.requestAccess(for: .video)
+                        await refresh()
+                    }
+                }
+            } else {
+                primaryButton(L("前往系统设置管理相机权限", "Open Camera Settings")) {
+                    openSystemSettings()
+                }
+            }
         case .bluetooth:
             if bluetoothStatus == .notDetermined {
                 primaryButton(L("申请蓝牙权限", "Request Bluetooth Access")) {
@@ -1093,6 +1145,14 @@ private struct SystemPermissionDetailPage: View {
             }
         case .liveActivity:
             return activityEnabled ? L("已允许", "Allowed") : L("已关闭", "Off")
+        case .camera:
+            switch cameraStatus {
+            case .authorized: return L("已允许", "Allowed")
+            case .notDetermined: return L("待申请", "Not Requested")
+            case .denied: return L("已关闭", "Off")
+            case .restricted: return L("受系统限制", "Restricted")
+            @unknown default: return L("未知", "Unknown")
+            }
         case .network:
             return networkLabel
         case .bluetooth:
@@ -1118,6 +1178,8 @@ private struct SystemPermissionDetailPage: View {
             return calendarStatus == .fullAccess ? Palette.success : Palette.amber
         case .liveActivity:
             return activityEnabled ? Palette.success : Palette.amber
+        case .camera:
+            return cameraStatus == .authorized ? Palette.success : Palette.amber
         case .network:
             return isNetworkOffline ? Palette.amber : Palette.success
         case .bluetooth:
@@ -1136,6 +1198,7 @@ private struct SystemPermissionDetailPage: View {
         activityEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
         calendarStatus = TripCalendarWriter.status
         bluetoothStatus = CBManager.authorization
+        cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         notificationStatus = settings.authorizationStatus
         notificationSoundEnabled = settings.soundSetting == .enabled
@@ -1187,8 +1250,8 @@ private enum VouserLegalDocument {
                 clauses: [
                     L("1. 本地优先存储：您的旅行计划、每日行程、行前/途中清单、个人随记、费用账目及票券证件夹文件（含图片与 PDF）均优先加密或沙盒存储于您的本机设备（Application Support / SwiftData 容器），Vouser 不会私自向任何自建服务器上传您的个人行程或证件原件。",
                       "1. Local-First Storage: Your trips, daily stops, checklists, notes, travel ledgers, and wallet cards (images & PDFs) are stored locally in your device sandbox (Application Support / SwiftData). Vouser never uploads your trips or documents to private servers."),
-                    L("2. 系统权限用途说明：\n• 位置权限（始终允许）：用于在地图选点与周边探索时定位当前坐标、计算与目的地距离及在行程进行期间提供持续定位与路线辅助。\n• 日历权限（完全访问）：用于将已排期的旅行节点同步写入您的 iOS 系统日历，并通过专属日程标识查找更新已有日程以避免重复创建。\n• 通知与实时活动（灵动岛）：用于在行程出发前及指定时间按目的地当地时区发送本地提醒，并在锁屏与灵动岛展示行程倒计时。\n• 蓝牙权限：用于支持旅途周边设备连接与近场定位辅助功能。\n• 相册与文件访问：仅在您主动选取图片或 PDF 导入封面、票券、证件夹或随记时读取所选单个项目，不扫描其余相册与文件。",
-                      "2. System Permissions:\n• Location (Always): Shows your location on the map, measures distances, and supports continuous route exploration.\n• Calendar (Full Access): Syncs scheduled stops to iOS Calendar and updates matching events without duplicates.\n• Notifications & Live Activities: Sends local reminders in destination wall-clock time and displays Lock Screen / Dynamic Island countdowns.\n• Bluetooth: Supports nearby travel accessory connectivity and proximity features.\n• Photos & Files: Reads only individual items you explicitly choose via PhotosPicker / DocumentPicker."),
+                    L("2. 系统权限用途说明：\n• 位置权限（始终允许）：用于在地图选点与周边探索时定位当前坐标、计算与目的地距离及在行程进行期间提供持续定位与路线辅助。\n• 日历权限（完全访问）：用于将已排期的旅行节点同步写入您的 iOS 系统日历，并通过专属日程标识查找更新已有日程以避免重复创建。\n• 通知与实时活动（灵动岛）：用于在行程出发前及指定时间按目的地当地时区发送本地提醒，并在锁屏与灵动岛展示行程倒计时。\n• 蓝牙权限：用于支持旅途周边设备连接与近场定位辅助功能。\n• 相机权限：仅在您主动点击现场拍摄时调用原生相机，用于随记、票券证件夹、行程票券、封面与头像拍摄。\n• 相册与文件访问：仅在您主动选取图片或 PDF 导入封面、票券、证件夹或随记时读取所选单个项目，不扫描其余相册与文件。",
+                      "2. System Permissions:\n• Location (Always): Shows your location on the map, measures distances, and supports continuous route exploration.\n• Calendar (Full Access): Syncs scheduled stops to iOS Calendar and updates matching events without duplicates.\n• Notifications & Live Activities: Sends local reminders in destination wall-clock time and displays Lock Screen / Dynamic Island countdowns.\n• Bluetooth: Supports nearby travel accessory connectivity and proximity features.\n• Camera: Activated only when you choose to take a photo in Notes, Wallet, Tickets, Covers, or Avatar; photos stay local.\n• Photos & Files: Reads only individual items you explicitly choose via PhotosPicker / DocumentPicker."),
                     L("3. 第三方地图与数据服务：根据您选用的地图数据源，搜索关键词、地图视口范围或起终点坐标可能经由 Apple Maps（MapKit）、高德开放平台（Amap，需您明确开启授权）、TomTom 或 OpenStreetMap / Photon / OSRM 服务完成解析；汇率查询会通过公开汇率接口刷新参考汇率。若您在开发者或高级设置中填入个人 API 密钥，密钥仅安全保存在本机 Keychain 钥匙串中。",
                       "3. Third-Party Map & Quote Services: Depending on your selected map provider, search terms, regions, or coordinates may be queried via Apple Maps (MapKit), Amap (with explicit consent), TomTom, or OpenStreetMap / Photon / OSRM; exchange quotes refresh via public endpoints. Any personal API keys stay in iOS Keychain."),
                     L("4. 诊断日志与隐私清理：应用内置的诊断日志仅记录模块名、操作状态与脱敏错误码，绝不记录行程地点、订单号、备忘文本或密钥。您可随时前往 iOS「系统设置」或 Vouser「设置 → 隐私与权限」撤回权限或关闭高德底图授权，亦可通过移除行程、卡片或卸载应用清除本机保存的数据。",
@@ -1305,7 +1368,6 @@ private struct PrivacySettingsPage: View {
         let _ = LanguageManager.shared.current
         Form {
             Section("地图") {
-                AmapPrivacyRows()
                 ForEach(MapPrivacyProvider.allCases) { provider in
                     NavigationLink {
                         MapProviderPrivacyDetailPage(provider: provider)
@@ -2025,11 +2087,13 @@ struct VouserOnboardingView: View {
                 .foregroundStyle(Palette.ink)
                 .multilineTextAlignment(.center)
 
-            Text(mainSubtitle)
-                .font(.subheadline)
-                .foregroundStyle(Palette.muted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            if !mainSubtitle.isEmpty {
+                Text(mainSubtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 8)
         .opacity(heroEntered ? 1 : 0.01)
@@ -2042,10 +2106,12 @@ struct VouserOnboardingView: View {
                 .offset(y: heroEntered ? 0 : 16)
                 .animation(reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.86).delay(0.12), value: heroEntered)
         } else {
-            featureHighlightsCard
-                .opacity(heroEntered ? 1 : 0.01)
-                .offset(y: heroEntered ? 0 : 14)
-                .animation(reduceMotion ? nil : .spring(response: 0.50, dampingFraction: 0.86).delay(0.10), value: heroEntered)
+            if step != .welcome {
+                featureHighlightsCard
+                    .opacity(heroEntered ? 1 : 0.01)
+                    .offset(y: heroEntered ? 0 : 14)
+                    .animation(reduceMotion ? nil : .spring(response: 0.50, dampingFraction: 0.86).delay(0.10), value: heroEntered)
+            }
 
             if let gateCard = permissionCardIfNeeded(gate: gate) {
                 gateCard
@@ -2083,8 +2149,7 @@ struct VouserOnboardingView: View {
     private var mainSubtitle: String {
         switch step {
         case .welcome:
-            L("集多时区行程规划、系统日历同步、实时倒计时与票券卡包于一身；开始使用前，请阅读并同意《Vouser 隐私与政策 & 使用条款与声明》及高德底图服务授权。",
-              "All-in-one cross-timezone planner, Calendar sync, Live Activities, and pass wallet. Please review and accept Vouser Privacy & Terms and Amap Map Consent before starting.")
+            ""
         case .itinerary:
             L("分步向导轻松建旅，左右切换「下一站」卡片、拖拽待安排到空档；开启「日历完全访问」可将日程写入系统日历。",
               "Build trips step by step, swipe Next Stop cards, and drag stops onto timeline slots. Enable Full Calendar Access to sync events.")
@@ -2111,11 +2176,7 @@ struct VouserOnboardingView: View {
 
     private var featureHighlightsCard: some View {
         let items: [(icon: String, color: Color, title: String, detail: String)] = switch step {
-        case .welcome: [
-            ("suitcase.rolling.fill", Palette.accent, L("多趟旅行与历史归档", "Multi-Trip & History"), L("支持置顶排序、左滑「已回程」归档以及长按底栏快捷切换旅行", "Pin or reorder trips, swipe to archive, and long-press the Itinerary tab to switch")),
-            ("globe.asia.australia.fill", Palette.aqua, L("真实跨时区规划", "True Multi-Timezone"), L("每一站独立绑定当地时区，跨越国际日期线也能准确衔接", "Every stop carries its own local time zone, even across the Date Line")),
-            ("paintpalette.fill", Palette.violet, L("6 套动态主题色", "6 Adaptive Themes"), L("全界面随主题色调与深浅色自适应，搭配流畅液态玻璃质感", "Full Liquid Glass design adapting smoothly to 6 themes and Dark Mode"))
-        ]
+        case .welcome: []
         case .itinerary: [
             ("arrow.left.arrow.right.circle.fill", Palette.aqua, L("下一站滑动与交通切换", "Next Stop & Transit Modes"), L("左右滑遍今日各站，一键切换步行、公交或驾车真实耗时预估", "Swipe through today's stops and toggle walk, transit, or drive ETA")),
             ("hand.draw.fill", Palette.accent, L("整卡拖拽智能排期", "Drag-and-Drop Timeline"), L("待安排卡片拖入空档自动落位，已排期站点上下拖拽保序对调", "Drop unscheduled cards onto open slots or drag timed stops to swap")),
@@ -2177,7 +2238,7 @@ struct VouserOnboardingView: View {
             return AnyView(
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Label("隐私条款与地图服务授权（必选）", systemImage: "doc.text.fill")
+                        Label("隐私条款与地图服务授权", systemImage: "doc.text.fill")
                             .font(.caption.weight(.bold))
                             .foregroundStyle((gate.termsAccepted && gate.amapConsentGranted) ? Palette.success : Palette.amber)
                         Spacer()
@@ -2573,13 +2634,7 @@ struct VouserOnboardingView: View {
         if !canProceedCurrentStep {
             switch step {
             case .welcome:
-                if !gate.termsAccepted && !gate.amapConsentGranted {
-                    return L("请先同意隐私条款与高德底图", "Accept Terms & Amap Consent First")
-                } else if !gate.termsAccepted {
-                    return L("请先同意 Vouser 隐私与条款", "Accept Vouser Privacy & Terms")
-                } else {
-                    return L("请先同意高德底图服务", "Accept Amap Map Consent")
-                }
+                return L("请同意所有隐私条款与政策", "Please Agree to All Privacy Terms & Policies")
             case .itinerary:
                 return permissions.calendarStatus == .notDetermined
                     ? L("开启系统日历完全访问", "Grant Full Calendar Access")

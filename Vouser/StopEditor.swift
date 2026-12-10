@@ -24,6 +24,8 @@ struct StopEditor: View {
     @State private var issue: EditorIssue?
     @State private var memoEntries: [StopMemoEntry]
     @State private var previewTicket: Ticket?
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
 
     private struct EditorIssue: Identifiable {
         var id: String { message }
@@ -96,6 +98,9 @@ struct StopEditor: View {
                 Task { await importTickets(selection) }
             }
             .sheet(item: $previewTicket) { TicketPreview(ticket: $0) }
+            .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+                appendCapturedTicket(image)
+            }
             .alert(item: $issue) { alert in
                 if alert.allowSave {
                     Alert(title: Text("检查行程"),
@@ -320,6 +325,14 @@ struct StopEditor: View {
                     PhotosPicker(selection: $photos, maxSelectionCount: 8, matching: .images) {
                         Label("从照片添加票券", systemImage: "photo.badge.plus")
                     }
+                    Button {
+                        CameraPermission.requestAndPresent(
+                            onReady: { showingCamera = true },
+                            onIssue: { cameraIssue = $0 }
+                        )
+                    } label: {
+                        Label("现场拍摄票券", systemImage: "camera")
+                    }
                 }
             } header: {
                 Text("票券")
@@ -538,6 +551,16 @@ struct StopEditor: View {
             issue = EditorIssue(message: L("有 \(failures) 张照片无法读取，请重新选择。",
                                            "\(failures) photo(s) couldn't be read. Please choose again."))
         }
+    }
+
+    private func appendCapturedTicket(_ image: UIImage) {
+        guard let saved = ImportedPhoto.optimizedData(image, maximumSize: 2400, preserveDetail: true) else {
+            issue = EditorIssue(message: L("无法读取拍摄的照片，请重试。", "Couldn't process the captured photo. Please try again."))
+            return
+        }
+        var number = draft.tickets.count + 1
+        while draft.tickets.contains(where: { $0.title == "票券 \(number)" || $0.title == "Ticket \(number)" }) { number += 1 }
+        draft.tickets.append(Ticket(title: L("票券 \(number)", "Ticket \(number)"), image: saved))
     }
 }
 

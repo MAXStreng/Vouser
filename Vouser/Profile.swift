@@ -4,6 +4,8 @@ import SwiftData
 import UIKit
 
 struct ProfilePage: View {
+    var activeTab: VouserTab = .profile
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("profileName") private var name = ""
     @AppStorage("profileBio") private var bio = ""
     @AppStorage("profileAvatar") private var avatar = Data()
@@ -43,6 +45,7 @@ struct ProfilePage: View {
                     .frame(minHeight: viewport.size.height, alignment: .top)
                 }
             }
+            .tabSlideTransition(activeTab: activeTab, ownTab: .profile, reduceMotion: reduceMotion)
             .background { TravelBackground() }
             .tabPageTitle(VouserTab.profile.title)
         }
@@ -118,6 +121,8 @@ private struct ProfileEditor: View {
     @State private var avatar: Data
     @State private var selection: PhotosPickerItem?
     @State private var photoFailed = false
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
     var save: (String, String, Data) -> Void
 
     init(name: String, bio: String, avatar: Data, save: @escaping (String, String, Data) -> Void) {
@@ -135,6 +140,15 @@ private struct ProfileEditor: View {
                     VStack(alignment: .leading, spacing: 10) {
                         PhotosPicker(selection: $selection, matching: .images) {
                             Label(selection == nil ? L("选择头像", "Choose Photo") : L("正在读取照片", "Loading Photo..."), systemImage: "photo")
+                        }
+                        .disabled(selection != nil)
+                        Button {
+                            CameraPermission.requestAndPresent(
+                                onReady: { showingCamera = true },
+                                onIssue: { cameraIssue = $0 }
+                            )
+                        } label: {
+                            Label(L("现场拍摄头像", "Take Photo"), systemImage: "camera")
                         }
                         .disabled(selection != nil)
                         if !avatar.isEmpty {
@@ -179,6 +193,13 @@ private struct ProfileEditor: View {
         }
         .alert("无法读取这张照片", isPresented: $photoFailed) {
             Button("好", role: .cancel) {}
+        }
+        .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+            if let thumbnail = ImportedPhoto.optimizedData(image, maximumSize: 240, preserveDetail: false) {
+                avatar = thumbnail
+            } else {
+                photoFailed = true
+            }
         }
     }
 }

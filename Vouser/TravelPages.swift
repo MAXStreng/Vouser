@@ -161,7 +161,9 @@ struct TripsPage: View {
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewportSize = $0 }
         .onChange(of: history.isEmpty) { _, isEmpty in
-            if isEmpty { historyExpanded = false }
+            if isEmpty {
+                withAnimation(motion) { historyExpanded = false }
+            }
         }
         .sheet(item: $viewingHistory) { trip in
             ArchivedTripPage(trip: trip)
@@ -374,9 +376,9 @@ struct TripsPage: View {
                     animatePlacement(trip, exitsAbove: trip.pinnedAt == nil) { togglePin(trip) }
                 }
                 .tint(Palette.accent)
+                Button("分享", systemImage: "square.and.arrow.up") { showSharePlaceholder = true }
+                    .tint(Palette.aqua)
             }
-            Button("分享", systemImage: "square.and.arrow.up") { showSharePlaceholder = true }
-                .tint(Palette.aqua)
         }
     }
 
@@ -501,7 +503,7 @@ struct TripsPage: View {
             try? await Task.sleep(for: .milliseconds(230))
             let removed = withAnimation(.smooth(duration: 0.39)) { delete(trip) }
             if removed { try? await Task.sleep(for: .milliseconds(390)) }
-            withAnimation(.easeOut(duration: 0.22)) {
+            withoutListAnimation {
                 shrinkingTrip = nil
                 hiddenTrip = nil
             }

@@ -1,6 +1,10 @@
+import CoreLocation
+import ImageIO
+import Observation
+import Photos
+import PhotosUI
 import SwiftUI
 import UIKit
-import Observation
 import UniformTypeIdentifiers
 
 struct Dashboard: View {
@@ -21,6 +25,7 @@ struct Dashboard: View {
     @State private var dropTargetStopID: UUID?
     @State private var hideCompleted = false
     @State private var activeSheet: DashboardSheet?
+    @State private var showingAlbum = false
 
     private struct QuickScheduleTarget: Identifiable {
         let id: UUID
@@ -42,7 +47,6 @@ struct Dashboard: View {
     }
 
     private enum DashboardSheet: Identifiable {
-        case route(TravelDay)
         case ideas(TravelDay, recommended: Bool)
         case quickSchedule(QuickScheduleTarget)
         case tickets(TicketCollection)
@@ -50,7 +54,6 @@ struct Dashboard: View {
 
         var id: String {
             switch self {
-            case .route(let day): "route-\(day)"
             case .ideas(let day, let recommended): "ideas-\(day)-\(recommended)"
             case .quickSchedule(let target): "schedule-\(target.id)"
             case .tickets(let collection): "tickets-\(collection.id)"
@@ -71,8 +74,9 @@ struct Dashboard: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     TripCover(trip: trip, progress: trip.progress(at: now),
-                              routeTitle: current == today ? L("今日路线", "Today's Route") : L("当日路线", "Day Route"),
-                              openRoute: { activeSheet = .route(current) })
+                              routeTitle: L("旅行相册", "Trip Album"),
+                              routeIcon: "photo.on.rectangle.angled",
+                              openRoute: { showingAlbum = true })
                     if current == today, let next, !todayStops.isEmpty {
                         nextCardPager(stops: todayStops, next: next, now: now)
                     }
@@ -117,10 +121,11 @@ struct Dashboard: View {
             }
             .scrollIndicators(.hidden)
         }
+        .navigationDestination(isPresented: $showingAlbum) {
+            TripAlbumPage(trip: trip)
+        }
         .sheet(item: $activeSheet) { item in
             switch item {
-            case .route(let day):
-                DailyRouteSheet(trip: trip, day: day)
             case .ideas(let day, let recommended):
                 DayIdeasSheet(trip: trip, day: day, recommended: recommended)
             case .quickSchedule(let target):
@@ -1576,6 +1581,1246 @@ private struct DayIdeasSheet: View {
                 Spacer()
                 Image(systemName: "plus")
             }
+        }
+    }
+}
+
+// MARK: - 旅行相册 · Trip Album
+
+@MainActor
+@Observable
+final class TripAlbumStore {
+    static let shared = TripAlbumStore()
+
+    private(set) var photos: [TripPhotoItem] = []
+    var storageError: String?
+
+    private let indexURL: URL
+    private let photosDirectory: URL
+    @ObservationIgnored private let thumbnails: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 60 * 1024 * 1024
+        return cache
+    }()
+
+    private init() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL.temporaryDirectory
+        let root = base.appending(path: "Vouser", directoryHint: .isDirectory)
+        indexURL = root.appending(path: "albums.json")
+        photosDirectory = root.appending(path: "AlbumPhotos", directoryHint: .isDirectory)
+        load()
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: indexURL),
+              let decoded = try? JSONDecoder().decode([TripPhotoItem].self, from: data) else {
+            return
+        }
+        photos = decoded.sorted { $0.capturedAt > $1.capturedAt }
+    }
+
+    private func persist() {
+        photos.sort { $0.capturedAt > $1.capturedAt }
+        do {
+            try FileManager.default.createDirectory(at: indexURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(photos)
+            try data.write(to: indexURL, options: .atomic)
+        } catch {
+            storageError = L("未能保存旅行相册记录。", "Couldn't save trip album index.")
+            DeveloperLog.shared.failure("相册", "保存相册索引失败", error)
+        }
+    }
+
+    func fileURL(for item: TripPhotoItem) -> URL {
+        photosDirectory.appending(path: item.fileName)
+    }
+
+    func photos(for tripID: UUID) -> [TripPhotoItem] {
+        photos.filter { $0.tripID == tripID }
+    }
+
+    func groups(for trip: Trip) -> [TripAlbumGroup] {
+        let tripPhotos = photos(for: trip.id)
+        guard !tripPhotos.isEmpty else { return [] }
+
+        var byStop: [UUID: [TripPhotoItem]] = [:]
+        var byPlace: [String: [TripPhotoItem]] = [:]
+        var unlocated: [TripPhotoItem] = []
+
+        for photo in tripPhotos {
+            if let stopID = photo.matchedStopID,
+               trip.stops.contains(where: { $0.id == stopID }) {
+                byStop[stopID, default: []].append(photo)
+            } else if let place = photo.placeName?.trimmed, !place.isEmpty {
+                byPlace[place, default: []].append(photo)
+            } else {
+                unlocated.append(photo)
+            }
+        }
+
+        var result: [TripAlbumGroup] = []
+        let orderedStops = trip.stops.sorted { lhs, rhs in
+            if lhs.day != rhs.day { return lhs.day < rhs.day }
+            return (lhs.start ?? .distantFuture) < (rhs.start ?? .distantFuture)
+        }
+        for stop in orderedStops {
+            guard let items = byStop[stop.id], !items.isEmpty else { continue }
+            let cleanTitle = stop.title.trimmed.isEmpty ? stop.place : stop.title
+            let cleanPlace = stop.place.trimmed
+            let subtitle: String? = (!cleanPlace.isEmpty && cleanPlace != cleanTitle) ? cleanPlace : nil
+            result.append(TripAlbumGroup(
+                id: "stop-\(stop.id.uuidString)",
+                title: cleanTitle,
+                subtitle: subtitle,
+                icon: stop.displayIcon,
+                tint: Palette.kind(stop.kind),
+                stopID: stop.id,
+                customPlaceName: nil,
+                photos: items
+            ))
+        }
+
+        let sortedPlaces = byPlace.keys.sorted { lhs, rhs in
+            let lCount = byPlace[lhs]?.count ?? 0
+            let rCount = byPlace[rhs]?.count ?? 0
+            if lCount != rCount { return lCount > rCount }
+            return lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }
+        for place in sortedPlaces {
+            guard let items = byPlace[place], !items.isEmpty else { continue }
+            result.append(TripAlbumGroup(
+                id: "place-\(place)",
+                title: place,
+                subtitle: L("位置识别相册", "Location Album"),
+                icon: "mappin.and.ellipse",
+                tint: Palette.aqua,
+                stopID: nil,
+                customPlaceName: place,
+                photos: items
+            ))
+        }
+
+        if !unlocated.isEmpty {
+            result.append(TripAlbumGroup(
+                id: "other",
+                title: L("未识别地点", "Other Moments"),
+                subtitle: L("无位置信息的照片", "Photos without location"),
+                icon: "photo.stack",
+                tint: Palette.muted,
+                stopID: nil,
+                customPlaceName: nil,
+                photos: unlocated
+            ))
+        }
+        return result
+    }
+
+    func thumbnail(for item: TripPhotoItem, maxPixel: Int = 420) -> UIImage? {
+        let key = "\(item.id.uuidString)-\(maxPixel)" as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        let url = fileURL(for: item)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(maxPixel, 120)
+              ] as CFDictionary) else {
+            return UIImage(contentsOfFile: url.path)
+        }
+        let image = UIImage(cgImage: cgImage)
+        let cost = Int(image.size.width * image.size.height * 4)
+        thumbnails.setObject(image, forKey: key, cost: cost)
+        return image
+    }
+
+    func fullImage(for item: TripPhotoItem) -> UIImage? {
+        UIImage(contentsOfFile: fileURL(for: item).path)
+    }
+
+    @discardableResult
+    func addPhoto(rawData: Data,
+                  trip: Trip,
+                  fallbackCoordinate: CLLocationCoordinate2D? = nil,
+                  explicitStop: Stop? = nil,
+                  explicitPlaceName: String? = nil) async -> TripPhotoItem? {
+        let meta = Self.extractMetadata(from: rawData)
+        guard let encoded = ImportedPhoto.optimizedData(rawData, maximumSize: 2048, preserveDetail: false) else {
+            return nil
+        }
+        let coord = meta.coordinate ?? fallbackCoordinate
+        return await saveEncoded(
+            encoded,
+            capturedAt: meta.date ?? .now,
+            coordinate: coord,
+            trip: trip,
+            explicitStop: explicitStop,
+            explicitPlaceName: explicitPlaceName
+        )
+    }
+
+    @discardableResult
+    func addCapturedPhoto(_ image: UIImage,
+                          trip: Trip,
+                          coordinate: CLLocationCoordinate2D? = nil,
+                          explicitStop: Stop? = nil,
+                          explicitPlaceName: String? = nil) async -> TripPhotoItem? {
+        guard let encoded = ImportedPhoto.optimizedData(image, maximumSize: 2048, preserveDetail: false) else {
+            return nil
+        }
+        return await saveEncoded(
+            encoded,
+            capturedAt: .now,
+            coordinate: coordinate,
+            trip: trip,
+            explicitStop: explicitStop,
+            explicitPlaceName: explicitPlaceName
+        )
+    }
+
+    private func saveEncoded(_ data: Data,
+                             capturedAt: Date,
+                             coordinate: CLLocationCoordinate2D?,
+                             trip: Trip,
+                             explicitStop: Stop?,
+                             explicitPlaceName: String?) async -> TripPhotoItem? {
+        var matchedStopID: UUID? = explicitStop?.id
+        var placeName: String? = explicitPlaceName?.trimmed.isEmpty == false ? explicitPlaceName?.trimmed : nil
+
+        if matchedStopID == nil, placeName == nil, let coordinate {
+            if let nearest = Self.nearestStop(to: coordinate, in: trip.stops) {
+                matchedStopID = nearest.id
+                placeName = nearest.title.trimmed.isEmpty ? nearest.place : nearest.title
+            } else if let reused = existingPlaceName(near: coordinate, in: trip.id) {
+                placeName = reused
+            } else {
+                placeName = await Self.reverseGeocode(coordinate)
+            }
+        } else if let explicitStop, placeName == nil {
+            placeName = explicitStop.title.trimmed.isEmpty ? explicitStop.place : explicitStop.title
+        }
+
+        let itemID = UUID()
+        let fileName = "\(itemID.uuidString).jpg"
+        do {
+            try FileManager.default.createDirectory(at: photosDirectory, withIntermediateDirectories: true)
+            try data.write(to: photosDirectory.appending(path: fileName), options: .atomic)
+        } catch {
+            storageError = L("无法将照片保存到本机存储。", "Couldn't write photo to local storage.")
+            DeveloperLog.shared.failure("相册", "写入相册图片失败", error)
+            return nil
+        }
+
+        let item = TripPhotoItem(
+            id: itemID,
+            tripID: trip.id,
+            fileName: fileName,
+            capturedAt: capturedAt,
+            latitude: coordinate?.latitude,
+            longitude: coordinate?.longitude,
+            placeName: placeName,
+            matchedStopID: matchedStopID
+        )
+        photos.insert(item, at: 0)
+        persist()
+        return item
+    }
+
+    func reassign(_ ids: Set<UUID>, toStop stop: Stop?, customPlace: String?) {
+        guard !ids.isEmpty else { return }
+        var changed = false
+        for index in photos.indices where ids.contains(photos[index].id) {
+            if let stop {
+                photos[index].matchedStopID = stop.id
+                photos[index].placeName = stop.title.trimmed.isEmpty ? stop.place : stop.title
+            } else if let custom = customPlace?.trimmed, !custom.isEmpty {
+                photos[index].matchedStopID = nil
+                photos[index].placeName = custom
+            } else {
+                photos[index].matchedStopID = nil
+                photos[index].placeName = nil
+            }
+            changed = true
+        }
+        if changed { persist() }
+    }
+
+    func delete(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for item in photos where ids.contains(item.id) {
+            try? FileManager.default.removeItem(at: fileURL(for: item))
+        }
+        photos.removeAll { ids.contains($0.id) }
+        persist()
+    }
+
+    func exportToSystemPhotos(_ items: [TripPhotoItem]) async -> (saved: Int, failed: Int, denied: Bool) {
+        guard !items.isEmpty else { return (0, 0, false) }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            return (0, items.count, true)
+        }
+        let urls = items.map { fileURL(for: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !urls.isEmpty else { return (0, items.count, false) }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                for url in urls {
+                    PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
+                }
+            }
+            return (urls.count, items.count - urls.count, false)
+        } catch {
+            DeveloperLog.shared.failure("相册", "导出到系统相册失败", error)
+            return (0, items.count, false)
+        }
+    }
+
+    private func existingPlaceName(near coordinate: CLLocationCoordinate2D, in tripID: UUID) -> String? {
+        let target = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        for item in photos where item.tripID == tripID && item.matchedStopID == nil {
+            guard let lat = item.latitude, let lon = item.longitude,
+                  let place = item.placeName?.trimmed, !place.isEmpty else { continue }
+            if CLLocation(latitude: lat, longitude: lon).distance(from: target) <= 220 {
+                return place
+            }
+        }
+        return nil
+    }
+
+    private static func nearestStop(to coordinate: CLLocationCoordinate2D, in stops: [Stop]) -> Stop? {
+        let target = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        var best: Stop?
+        var bestDistance: CLLocationDistance = 1_500
+        for stop in stops {
+            let point = stop.mappedPlace?.coordinates ?? stop.journey?.origin.coordinates
+            guard let point else { continue }
+            let distance = CLLocation(latitude: point.latitude, longitude: point.longitude).distance(from: target)
+            if distance <= bestDistance {
+                bestDistance = distance
+                best = stop
+            }
+        }
+        return best
+    }
+
+    private static func reverseGeocode(_ coordinate: CLLocationCoordinate2D) async -> String? {
+        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
+        let candidates = [
+            placemark.areasOfInterest?.first,
+            placemark.name,
+            placemark.thoroughfare,
+            placemark.subLocality,
+            placemark.locality,
+            placemark.administrativeArea
+        ]
+        for candidate in candidates {
+            if let trimmed = candidate?.trimmed, !trimmed.isEmpty { return trimmed }
+        }
+        return nil
+    }
+
+    private static func extractMetadata(from data: Data) -> (date: Date?, coordinate: CLLocationCoordinate2D?) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+            return (nil, nil)
+        }
+        var date: Date?
+        if let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
+           let rawDate = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            date = formatter.date(from: rawDate)
+        }
+        var coordinate: CLLocationCoordinate2D?
+        if let gps = properties[kCGImagePropertyGPSDictionary] as? [CFString: Any],
+           let latValue = gps[kCGImagePropertyGPSLatitude] as? Double,
+           let lonValue = gps[kCGImagePropertyGPSLongitude] as? Double {
+            let latRef = (gps[kCGImagePropertyGPSLatitudeRef] as? String) ?? "N"
+            let lonRef = (gps[kCGImagePropertyGPSLongitudeRef] as? String) ?? "E"
+            let lat = latRef == "S" ? -abs(latValue) : latValue
+            let lon = lonRef == "W" ? -abs(lonValue) : lonValue
+            if CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: lat, longitude: lon)) {
+                coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+            }
+        }
+        return (date, coordinate)
+    }
+}
+
+struct TripAlbumGroup: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let subtitle: String?
+    let icon: String
+    let tint: Color
+    let stopID: UUID?
+    let customPlaceName: String?
+    let photos: [TripPhotoItem]
+}
+
+private enum TripAlbumViewMode: String, CaseIterable, Identifiable {
+    case albums, timeline
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .albums: L("地点相册集", "By Place")
+        case .timeline: L("全部照片", "All Photos")
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .albums: "rectangle.stack"
+        case .timeline: "square.grid.3x3"
+        }
+    }
+}
+
+private struct TripAlbumPage: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let trip: Trip
+
+    @State private var albumStore = TripAlbumStore.shared
+    @StateObject private var locationAccess = MapLocationAccess()
+    @State private var viewMode: TripAlbumViewMode = .albums
+    @State private var pickedItems: [PhotosPickerItem] = []
+    @State private var importing = false
+    @State private var exporting = false
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<UUID> = []
+    @State private var selectedGroupID: String?
+    @State private var previewSelection: TripPhotoItem?
+    @State private var confirmingDelete = false
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
+    @State private var statusMessage: String?
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.32) }
+
+    var body: some View {
+        let _ = LanguageManager.shared.current
+        let tripPhotos = albumStore.photos(for: trip.id)
+        let groups = albumStore.groups(for: trip)
+
+        Group {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    summaryBanner(photoCount: tripPhotos.count, groupCount: groups.count, allPhotos: tripPhotos)
+
+                    if !tripPhotos.isEmpty {
+                        modeBar(allPhotos: tripPhotos)
+                    }
+
+                    if tripPhotos.isEmpty {
+                        emptyAlbumState
+                    } else if viewMode == .albums {
+                        albumsGrid(groups)
+                    } else {
+                        photosGrid(tripPhotos)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, isSelecting ? 96 : 28)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .alert("删除所选照片？", isPresented: $confirmingDelete) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) {
+                    withAnimation(motion) {
+                        albumStore.delete(selectedIDs)
+                        selectedIDs.removeAll()
+                        isSelecting = false
+                    }
+                }
+            } message: {
+                Text(L("将从本地旅行相册移除选中的 \(selectedIDs.count) 张照片。",
+                       "This removes \(selectedIDs.count) selected photo(s) from this trip album."))
+            }
+        }
+        .background { TravelBackground() }
+        .navigationTitle(LocalizedStringKey(L("旅行相册", "Trip Album")))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if !tripPhotos.isEmpty {
+                    Button(LocalizedStringKey(isSelecting ? "完成" : "选择")) {
+                        withAnimation(motion) {
+                            isSelecting.toggle()
+                            selectedIDs.removeAll()
+                        }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                batchActionBar(allPhotos: tripPhotos)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .navigationDestination(item: $selectedGroupID) { groupID in
+            if let group = groups.first(where: { $0.id == groupID }) {
+                TripAlbumGroupDetailPage(trip: trip, initialGroup: group)
+            }
+        }
+        .sheet(item: $previewSelection) { item in
+            let scope = tripPhotos
+            TripPhotoDetailSheet(trip: trip, photos: scope, initialPhoto: item)
+        }
+        .onChange(of: pickedItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task { await importPicked(items) }
+        }
+        .onAppear {
+            locationAccess.locate()
+        }
+        .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+            Task { await handleCaptured(image) }
+        }
+        .alert("旅行相册", isPresented: Binding(
+            get: { statusMessage != nil || albumStore.storageError != nil },
+            set: { if !$0 { statusMessage = nil; albumStore.storageError = nil } }
+        )) {
+            Button("好", role: .cancel) {
+                statusMessage = nil
+                albumStore.storageError = nil
+            }
+        } message: {
+            Text(statusMessage ?? albumStore.storageError ?? "")
+        }
+    }
+
+    private func summaryBanner(photoCount: Int, groupCount: Int, allPhotos: [TripPhotoItem]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(trip.title.trimmed.isEmpty ? L("你的旅行", "Your Trip") : trip.title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(Palette.ink)
+                    Text(photoCount == 0
+                         ? L("导入或拍摄照片，按行程地点自动整理相册", "Import or shoot photos to auto-organize by trip stops")
+                         : L("共 \(photoCount) 张照片 · \(groupCount) 个地点相册集", "\(photoCount) photos · \(groupCount) place albums"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Palette.muted)
+                }
+                Spacer(minLength: 8)
+                if importing || exporting {
+                    ProgressView()
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    locationAccess.locate()
+                    CameraPermission.requestAndPresent(
+                        onReady: { showingCamera = true },
+                        onIssue: { cameraIssue = $0 }
+                    )
+                } label: {
+                    Label("拍摄", systemImage: "camera")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.accent)
+                .glassEffect(.regular.tint(Palette.accent.opacity(isDark ? 0.34 : 0.16)).interactive(), in: .capsule)
+
+                PhotosPicker(selection: $pickedItems, maxSelectionCount: 30, matching: .images) {
+                    Label("导入照片", systemImage: "photo.badge.plus")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.ink)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .disabled(importing)
+
+                if !allPhotos.isEmpty {
+                    let urls = allPhotos.map { albumStore.fileURL(for: $0) }
+                    ShareLink(items: urls) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 42, height: 38)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.ink)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("分享旅行相册")
+                }
+            }
+        }
+        .padding(16)
+        .travelPanel(radius: 24)
+    }
+
+    private func modeBar(allPhotos: [TripPhotoItem]) -> some View {
+        HStack(spacing: 10) {
+            GlassEffectContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach(TripAlbumViewMode.allCases) { mode in
+                        let active = viewMode == mode
+                        Button {
+                            withAnimation(motion) { viewMode = mode }
+                        } label: {
+                            Label(mode.title, systemImage: mode.icon)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(active ? Palette.accent : Palette.ink)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .contentShape(.capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(
+                            active
+                                ? .regular.tint(Palette.accent.opacity(isDark ? 0.42 : 0.22)).interactive()
+                                : .regular.interactive(),
+                            in: .capsule
+                        )
+                    }
+                }
+            }
+            Spacer()
+            if viewMode == .timeline {
+                Button {
+                    Task { await exportPhotos(allPhotos) }
+                } label: {
+                    Label("导出全部", systemImage: "square.and.arrow.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .disabled(exporting)
+            }
+        }
+    }
+
+    private func albumsGrid(_ groups: [TripAlbumGroup]) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            ForEach(groups) { group in
+                Button {
+                    selectedGroupID = group.id
+                } label: {
+                    albumCard(group)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func albumCard(_ group: TripAlbumGroup) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .bottomLeading) {
+                if let lead = group.photos.first {
+                    TripAlbumThumb(item: lead, maxPixel: 520)
+                        .frame(height: 136)
+                        .frame(maxWidth: .infinity)
+                        .clipped()
+                } else {
+                    group.tint.opacity(0.18)
+                        .frame(height: 136)
+                }
+
+                LinearGradient(colors: [.clear, Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+
+                HStack(spacing: 6) {
+                    Image(systemName: group.icon)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(group.tint.opacity(0.85), in: .circle)
+                    Spacer()
+                    Text("\(group.photos.count)")
+                        .font(.caption.monospacedDigit().weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: .capsule)
+                }
+                .padding(10)
+            }
+            .frame(height: 136)
+            .clipShape(.rect(cornerRadius: 16))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(group.title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Text(group.subtitle ?? L("\(group.photos.count) 张照片", "\(group.photos.count) photos"))
+                    .font(.caption)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 4)
+        }
+        .padding(8)
+        .travelPanel(radius: 22)
+    }
+
+    private func photosGrid(_ items: [TripPhotoItem]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+            ForEach(items) { item in
+                let selected = selectedIDs.contains(item.id)
+                Button {
+                    if isSelecting {
+                        if selected { selectedIDs.remove(item.id) } else { _ = selectedIDs.insert(item.id) }
+                    } else {
+                        previewSelection = item
+                    }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        TripAlbumThumb(item: item, maxPixel: 360)
+                            .aspectRatio(1, contentMode: .fill)
+                            .clipShape(.rect(cornerRadius: 12))
+                        if isSelecting {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(selected ? Palette.accent : .white)
+                                .shadow(radius: 2)
+                                .padding(6)
+                        } else if let place = item.placeName, !place.isEmpty {
+                            Image(systemName: "mappin.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.92))
+                                .shadow(radius: 2)
+                                .padding(6)
+                        }
+                    }
+                    .overlay {
+                        if isSelecting && selected {
+                            RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.accent, lineWidth: 2.5)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func batchActionBar(allPhotos: [TripPhotoItem]) -> some View {
+        let chosen = allPhotos.filter { selectedIDs.contains($0.id) }
+        let urls = chosen.map { albumStore.fileURL(for: $0) }
+        return HStack(spacing: 10) {
+            Text(L("已选 \(chosen.count) 张", "\(chosen.count) selected"))
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Palette.ink)
+            Spacer(minLength: 4)
+
+            Menu {
+                ForEach(trip.stops) { stop in
+                    Button(stop.title.trimmed.isEmpty ? stop.place : stop.title) {
+                        albumStore.reassign(selectedIDs, toStop: stop, customPlace: nil)
+                    }
+                }
+                Divider()
+                Button("移至未识别地点") {
+                    albumStore.reassign(selectedIDs, toStop: nil, customPlace: nil)
+                }
+            } label: {
+                Image(systemName: "folder")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 34, height: 34)
+            }
+            .disabled(chosen.isEmpty)
+            .accessibilityLabel("归类地点")
+
+            Button {
+                Task { await exportPhotos(chosen) }
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 34, height: 34)
+            }
+            .disabled(chosen.isEmpty || exporting)
+            .accessibilityLabel("导出到系统相册")
+
+            if !urls.isEmpty {
+                ShareLink(items: urls) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel("分享所选照片")
+            }
+
+            Button(role: .destructive) {
+                confirmingDelete = true
+            } label: {
+                Image(systemName: "trash")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 34, height: 34)
+            }
+            .disabled(chosen.isEmpty)
+            .accessibilityLabel("删除所选照片")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+    }
+
+    private var emptyAlbumState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 38, weight: .medium))
+                .foregroundStyle(Palette.accent)
+                .frame(width: 72, height: 72)
+                .background(Palette.accent.opacity(isDark ? 0.22 : 0.12), in: .rect(cornerRadius: 22))
+            VStack(spacing: 6) {
+                Text("还没有旅行照片")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Palette.ink)
+                Text("支持批量导入相册照片或现场拍摄，系统会根据照片 GPS 位置自动匹配对应行程地点并分类归档。")
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .travelPanel(radius: 24)
+    }
+
+    @MainActor
+    private func importPicked(_ items: [PhotosPickerItem]) async {
+        importing = true
+        defer { importing = false; pickedItems = [] }
+        var added = 0
+        for item in items {
+            if let data = try? await item.loadTransferable(type: Data.self),
+               await albumStore.addPhoto(rawData: data, trip: trip) != nil {
+                added += 1
+            }
+        }
+        if added > 0 {
+            statusMessage = L("已导入 \(added) 张照片，并按地点完成自动分类。",
+                              "Imported \(added) photo(s) and organized by location.")
+        } else {
+            statusMessage = L("未能读取所选照片，请重试。", "Couldn't read the selected photos.")
+        }
+    }
+
+    @MainActor
+    private func handleCaptured(_ image: UIImage) async {
+        importing = true
+        defer { importing = false }
+        let coord = locationAccess.fix?.coordinate
+        _ = await albumStore.addCapturedPhoto(image, trip: trip, coordinate: coord)
+    }
+
+    @MainActor
+    private func exportPhotos(_ items: [TripPhotoItem]) async {
+        exporting = true
+        defer { exporting = false }
+        let result = await albumStore.exportToSystemPhotos(items)
+        if result.denied {
+            statusMessage = L("请在系统设置开启「添加照片」权限以导出到系统相册。",
+                              "Allow Photos Add permission in Settings to export photos.")
+        } else if result.saved > 0 {
+            statusMessage = L("已保存 \(result.saved) 张照片到系统相册。",
+                              "Saved \(result.saved) photo(s) to Photos.")
+        } else {
+            statusMessage = L("未能导出照片，请重试。", "Couldn't export photos. Please try again.")
+        }
+    }
+}
+
+private struct TripAlbumGroupDetailPage: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let trip: Trip
+    let initialGroup: TripAlbumGroup
+
+    @State private var albumStore = TripAlbumStore.shared
+    @StateObject private var locationAccess = MapLocationAccess()
+    @State private var pickedItems: [PhotosPickerItem] = []
+    @State private var importing = false
+    @State private var exporting = false
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<UUID> = []
+    @State private var previewSelection: TripPhotoItem?
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
+    @State private var confirmingDelete = false
+    @State private var statusMessage: String?
+
+    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.30) }
+
+    private var currentGroup: TripAlbumGroup? {
+        albumStore.groups(for: trip).first { $0.id == initialGroup.id }
+    }
+
+    private var targetStop: Stop? {
+        guard let stopID = initialGroup.stopID else { return nil }
+        return trip.stops.first { $0.id == stopID }
+    }
+
+    var body: some View {
+        let _ = LanguageManager.shared.current
+        let photos = currentGroup?.photos ?? []
+        let urls = photos.map { albumStore.fileURL(for: $0) }
+
+        Group {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        Button {
+                            CameraPermission.requestAndPresent(
+                                onReady: { showingCamera = true },
+                                onIssue: { cameraIssue = $0 }
+                            )
+                        } label: {
+                            Label("拍照加入", systemImage: "camera")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                        }
+                        .buttonStyle(.glass)
+
+                        PhotosPicker(selection: $pickedItems, maxSelectionCount: 30, matching: .images) {
+                            Label("导入到此集", systemImage: "photo.badge.plus")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                        }
+                        .buttonStyle(.glass)
+                        .disabled(importing)
+                    }
+
+                    if photos.isEmpty {
+                        EmptyTravelState(icon: "photo", title: "该相册集已清空",
+                                         message: "可以从上方拍照或导入新照片到此地点。")
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                            ForEach(photos) { item in
+                                let selected = selectedIDs.contains(item.id)
+                                Button {
+                                    if isSelecting {
+                                        if selected { selectedIDs.remove(item.id) } else { _ = selectedIDs.insert(item.id) }
+                                    } else {
+                                        previewSelection = item
+                                    }
+                                } label: {
+                                    ZStack(alignment: .topTrailing) {
+                                        TripAlbumThumb(item: item, maxPixel: 360)
+                                            .aspectRatio(1, contentMode: .fill)
+                                            .clipShape(.rect(cornerRadius: 12))
+                                        if isSelecting {
+                                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                                .font(.title3.weight(.semibold))
+                                                .foregroundStyle(selected ? Palette.accent : .white)
+                                                .shadow(radius: 2)
+                                                .padding(6)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .alert("删除所选照片？", isPresented: $confirmingDelete) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) {
+                    albumStore.delete(selectedIDs)
+                    selectedIDs.removeAll()
+                    isSelecting = false
+                }
+            }
+        }
+        .background { TravelBackground() }
+        .navigationTitle(initialGroup.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !photos.isEmpty {
+                    if !isSelecting {
+                        ShareLink(items: urls) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        Button {
+                            Task { await exportList(photos) }
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+                        .disabled(exporting)
+                    } else {
+                        Button(role: .destructive) {
+                            confirmingDelete = true
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .disabled(selectedIDs.isEmpty)
+                    }
+                    Button(LocalizedStringKey(isSelecting ? "完成" : "选择")) {
+                        withAnimation(motion) {
+                            isSelecting.toggle()
+                            selectedIDs.removeAll()
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(item: $previewSelection) { item in
+            TripPhotoDetailSheet(trip: trip, photos: photos, initialPhoto: item)
+        }
+        .onChange(of: pickedItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task { await importIntoGroup(items) }
+        }
+        .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+            Task {
+                _ = await albumStore.addCapturedPhoto(
+                    image,
+                    trip: trip,
+                    coordinate: locationAccess.fix?.coordinate,
+                    explicitStop: targetStop,
+                    explicitPlaceName: initialGroup.customPlaceName
+                )
+            }
+        }
+        .alert("旅行相册", isPresented: Binding(
+            get: { statusMessage != nil },
+            set: { if !$0 { statusMessage = nil } }
+        )) {
+            Button("好", role: .cancel) { statusMessage = nil }
+        } message: {
+            Text(statusMessage ?? "")
+        }
+    }
+
+    @MainActor
+    private func importIntoGroup(_ items: [PhotosPickerItem]) async {
+        importing = true
+        defer { importing = false; pickedItems = [] }
+        for item in items {
+            if let data = try? await item.loadTransferable(type: Data.self) {
+                _ = await albumStore.addPhoto(
+                    rawData: data,
+                    trip: trip,
+                    explicitStop: targetStop,
+                    explicitPlaceName: initialGroup.customPlaceName
+                )
+            }
+        }
+    }
+
+    @MainActor
+    private func exportList(_ items: [TripPhotoItem]) async {
+        exporting = true
+        defer { exporting = false }
+        let res = await albumStore.exportToSystemPhotos(items)
+        if res.denied {
+            statusMessage = L("请在系统设置开启「添加照片」权限以导出到系统相册。",
+                              "Allow Photos Add permission in Settings to export photos.")
+        } else if res.saved > 0 {
+            statusMessage = L("已保存 \(res.saved) 张照片到系统相册。", "Saved \(res.saved) photo(s) to Photos.")
+        }
+    }
+}
+
+private struct TripAlbumThumb: View {
+    let item: TripPhotoItem
+    var maxPixel: Int = 360
+    @State private var albumStore = TripAlbumStore.shared
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Palette.muted.opacity(0.12)
+            }
+        }
+        .task(id: item.id) {
+            image = albumStore.thumbnail(for: item, maxPixel: maxPixel)
+        }
+    }
+}
+
+private struct TripPhotoDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let trip: Trip
+    let photos: [TripPhotoItem]
+
+    @State private var albumStore = TripAlbumStore.shared
+    @State private var selectionID: UUID
+    @State private var confirmingDelete = false
+    @State private var statusMessage: String?
+
+    init(trip: Trip, photos: [TripPhotoItem], initialPhoto: TripPhotoItem) {
+        self.trip = trip
+        self.photos = photos
+        _selectionID = State(initialValue: initialPhoto.id)
+    }
+
+    private var activePhoto: TripPhotoItem? {
+        albumStore.photos.first(where: { $0.id == selectionID })
+            ?? photos.first(where: { $0.id == selectionID })
+    }
+
+    var body: some View {
+        let _ = LanguageManager.shared.current
+        NavigationStack {
+            VStack(spacing: 0) {
+                TabView(selection: $selectionID) {
+                    ForEach(photos) { item in
+                        TripAlbumFullPhoto(item: item)
+                            .tag(item.id)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .automatic : .never))
+
+                if let active = activePhoto {
+                    HStack(spacing: 10) {
+                        Label(active.capturedAt.travelText("M月d日 HH:mm", in: .current), systemImage: "clock")
+                        if let place = active.placeName, !place.isEmpty {
+                            Label(place, systemImage: "mappin.and.ellipse")
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+            }
+            .alert("删除这张照片？", isPresented: $confirmingDelete) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) {
+                    if let active = activePhoto {
+                        albumStore.delete([active.id])
+                    }
+                    dismiss()
+                }
+            }
+            .background { TravelBackground() }
+            .navigationTitle(Text(verbatim: indexLabel))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                if let active = activePhoto {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Menu {
+                            ForEach(trip.stops) { stop in
+                                Button(stop.title.trimmed.isEmpty ? stop.place : stop.title) {
+                                    albumStore.reassign([active.id], toStop: stop, customPlace: nil)
+                                }
+                            }
+                            Divider()
+                            Button("移至未识别地点") {
+                                albumStore.reassign([active.id], toStop: nil, customPlace: nil)
+                            }
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .accessibilityLabel("归类地点")
+
+                        Button {
+                            Task {
+                                let res = await albumStore.exportToSystemPhotos([active])
+                                if res.denied {
+                                    statusMessage = L("请在系统设置开启「添加照片」权限以导出。", "Enable Photos Add access in Settings.")
+                                } else if res.saved > 0 {
+                                    statusMessage = L("已保存到系统相册。", "Saved to Photos.")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+
+                        ShareLink(items: [albumStore.fileURL(for: active)]) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+
+                        Button(role: .destructive) { confirmingDelete = true } label: {
+                            Image(systemName: "trash")
+                        }
+                    }
+                }
+            }
+            .alert("旅行相册", isPresented: Binding(
+                get: { statusMessage != nil },
+                set: { if !$0 { statusMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { statusMessage = nil }
+            } message: {
+                Text(statusMessage ?? "")
+            }
+        }
+    }
+
+    private var indexLabel: String {
+        guard let idx = photos.firstIndex(where: { $0.id == selectionID }) else { return "" }
+        return "\(idx + 1) / \(photos.count)"
+    }
+}
+
+private struct TripAlbumFullPhoto: View {
+    let item: TripPhotoItem
+    @State private var albumStore = TripAlbumStore.shared
+    @State private var image: UIImage?
+    @State private var zoom: CGFloat = 1
+    @GestureState private var magnification: CGFloat = 1
+
+    var body: some View {
+        GeometryReader { proxy in
+            let scale = min(max(zoom * magnification, 1), 4)
+            ScrollView(scale > 1.01 ? [.horizontal, .vertical] : []) {
+                Group {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(width: max(proxy.size.width - 24, 1) * scale,
+                       height: max(proxy.size.height - 24, 1) * scale)
+                .padding(12)
+                .contentShape(.rect)
+                .onTapGesture(count: 2) {
+                    withAnimation(.smooth(duration: 0.25)) { zoom = zoom > 1 ? 1 : 2 }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .simultaneousGesture(MagnifyGesture()
+                .updating($magnification) { value, state, _ in state = value.magnification }
+                .onEnded { value in zoom = min(max(zoom * value.magnification, 1), 4) })
+        }
+        .task(id: item.id) {
+            image = albumStore.fullImage(for: item)
         }
     }
 }

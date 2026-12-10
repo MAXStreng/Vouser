@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import MapKit
 import Observation
@@ -2470,6 +2471,160 @@ enum ImportedPhoto {
         let photo = UIImage(cgImage: image)
         return preserveDetail ? photo.pngData() : photo.jpegData(compressionQuality: 0.83)
     }
+
+    static func optimizedData(_ image: UIImage, maximumSize: Int, preserveDetail: Bool) -> Data? {
+        if let raw = image.jpegData(compressionQuality: 0.95),
+           let normalized = optimizedData(raw, maximumSize: maximumSize, preserveDetail: preserveDetail) {
+            return normalized
+        }
+        let maxDimension = CGFloat(max(maximumSize, 1))
+        let originalSize = image.size
+        guard originalSize.width > 0, originalSize.height > 0 else { return nil }
+        let scale = min(1, maxDimension / max(originalSize.width, originalSize.height))
+        let targetSize = CGSize(width: floor(originalSize.width * scale), height: floor(originalSize.height * scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let rendered = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return preserveDetail ? rendered.pngData() : rendered.jpegData(compressionQuality: 0.83)
+    }
+}
+
+enum CameraPermission {
+    enum Issue: Identifiable {
+        case unavailable
+        case denied
+
+        var id: Self { self }
+    }
+
+    @MainActor
+    static func ensureAuthorized() async -> Issue? {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            return .unavailable
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            return nil
+        case .notDetermined:
+            let granted = await AVCaptureDevice.requestAccess(for: .video)
+            return granted ? nil : .denied
+        case .denied, .restricted:
+            return .denied
+        @unknown default:
+            return .denied
+        }
+    }
+
+    @MainActor
+    static func requestAndPresent(onReady: @escaping () -> Void, onIssue: @escaping (Issue) -> Void) {
+        Task { @MainActor in
+            if let issue = await ensureAuthorized() {
+                onIssue(issue)
+            } else {
+                onReady()
+            }
+        }
+    }
+}
+
+struct NativeCameraSheet: UIViewControllerRepresentable {
+    var onCapture: (UIImage) -> Void
+    var onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        picker.showsCameraControls = true
+        picker.allowsEditing = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        var parent: NativeCameraSheet
+
+        init(parent: NativeCameraSheet) {
+            self.parent = parent
+        }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = (info[.editedImage] ?? info[.originalImage]) as? UIImage {
+                parent.onCapture(image)
+            } else {
+                parent.onCancel()
+            }
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.onCancel()
+        }
+    }
+}
+
+private struct NativeCameraModifier: ViewModifier {
+    @Environment(\.openURL) private var openURL
+    @Binding var isPresented: Bool
+    @Binding var issue: CameraPermission.Issue?
+    var onCapture: (UIImage) -> Void
+
+    func body(content: Content) -> some View {
+        let _ = LanguageManager.shared.current
+        content
+            .fullScreenCover(isPresented: $isPresented) {
+                NativeCameraSheet(
+                    onCapture: { image in
+                        isPresented = false
+                        onCapture(image)
+                    },
+                    onCancel: {
+                        isPresented = false
+                    }
+                )
+                .ignoresSafeArea()
+                .background(Color.black.ignoresSafeArea())
+            }
+            .alert(item: $issue) { activeIssue in
+                switch activeIssue {
+                case .unavailable:
+                    return Alert(
+                        title: Text("当前设备不支持相机"),
+                        message: Text("此设备未检测到可用相机，请改为从相册选择照片。"),
+                        dismissButton: .default(Text("好"))
+                    )
+                case .denied:
+                    return Alert(
+                        title: Text("需要相机权限"),
+                        message: Text("请在系统设置中开启 Vouser 的相机权限，以便现场拍摄照片。"),
+                        primaryButton: .default(Text("前往系统设置")) {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                openURL(url)
+                            }
+                        },
+                        secondaryButton: .cancel(Text("取消"))
+                    )
+                }
+            }
+    }
+}
+
+extension View {
+    func nativeCameraCapture(isPresented: Binding<Bool>,
+                             issue: Binding<CameraPermission.Issue?>,
+                             onCapture: @escaping (UIImage) -> Void) -> some View {
+        modifier(NativeCameraModifier(isPresented: isPresented, issue: issue, onCapture: onCapture))
+    }
 }
 
 struct CoverEditor: View {
@@ -2477,6 +2632,8 @@ struct CoverEditor: View {
     @State private var picked: PhotosPickerItem?
     @State private var importing = false
     @State private var error = false
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2497,11 +2654,26 @@ struct CoverEditor: View {
                     .disabled(importing)
                 }
             }
-            PhotosPicker(selection: $picked, matching: .images) {
-                Label(LocalizedStringKey(importing ? "正在读取照片" : "从相册选封面"), systemImage: "photo")
-                    .font(.subheadline.weight(.semibold))
+            HStack(spacing: 10) {
+                PhotosPicker(selection: $picked, matching: .images) {
+                    Label(LocalizedStringKey(importing ? "正在读取照片" : "从相册选封面"), systemImage: "photo")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+                .disabled(importing)
+
+                Button {
+                    CameraPermission.requestAndPresent(
+                        onReady: { showingCamera = true },
+                        onIssue: { cameraIssue = $0 }
+                    )
+                } label: {
+                    Label("现场拍摄封面", systemImage: "camera")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+                .disabled(importing)
             }
-            .disabled(importing)
             if error { Text("照片读取失败，请重新选择。").font(.caption).foregroundStyle(Palette.amber) }
         }
         .onChange(of: picked) { _, photo in
@@ -2518,6 +2690,16 @@ struct CoverEditor: View {
                 trip.coverImage = image
                 trip.cover = nil
                 trip.coverTheme = nil
+            }
+        }
+        .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+            error = false
+            if let compressed = ImportedPhoto.optimizedData(image, maximumSize: 1600, preserveDetail: false) {
+                trip.coverImage = compressed
+                trip.cover = nil
+                trip.coverTheme = nil
+            } else {
+                error = true
             }
         }
     }

@@ -1,3 +1,4 @@
+import ImageIO
 import PhotosUI
 import PDFKit
 import Observation
@@ -206,6 +207,50 @@ private extension View {
     }
 }
 
+// MARK: - 随记 · Travel Notes
+
+extension TravelNote {
+    fileprivate var contentLines: [String] {
+        text.components(separatedBy: .newlines)
+            .map { line in RichListPrefix.strip(line).trimmingCharacters(in: .whitespaces) }
+            .filter { line in !line.isEmpty && !RichListPrefix.isDivider(line) }
+    }
+
+    var displayTitle: String {
+        if let first = contentLines.first { return first }
+        return images.isEmpty ? L("无标题随记", "Untitled Note") : L("图片随记", "Photo Note")
+    }
+
+    var displayExcerpt: String {
+        contentLines.dropFirst().prefix(4)
+            .map { line in line.replacingOccurrences(of: "\t", with: "  ") }
+            .joined(separator: " · ")
+    }
+
+    var checklistProgress: (completed: Int, total: Int) {
+        var completed = 0
+        var total = 0
+        for line in text.components(separatedBy: .newlines) {
+            if line.hasPrefix(RichListPrefix.checked) {
+                completed += 1
+                total += 1
+            } else if line.hasPrefix(RichListPrefix.unchecked) {
+                total += 1
+            }
+        }
+        return (completed, total)
+    }
+
+    var characterCount: Int {
+        text.reduce(0) { count, character in character.isWhitespace ? count : count + 1 }
+    }
+}
+
+private struct NotePhotoSelection: Identifiable {
+    let index: Int
+    var id: Int { index }
+}
+
 private struct NotesPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -213,72 +258,85 @@ private struct NotesPage: View {
     @State private var query = ""
     @State private var adding = false
     @State private var editing: TravelNote?
+    @State private var pendingDelete: TravelNote?
     @State private var error: String?
 
     var body: some View {
-        let visible = notes.filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }
-        List {
-            searchField
-                .listRowInsets(EdgeInsets(top: 8, leading: 18, bottom: 12, trailing: 18))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .moveDisabled(true)
-
-            Text("随记")
-                .font(.largeTitle.bold())
-                .foregroundStyle(Palette.ink)
-                .accessibilityAddTraits(.isHeader)
-                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-
-            ForEach(visible) { note in
-                Button { editing = note } label: {
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(noteTitle(note))
-                                .font(.headline)
-                                .foregroundStyle(Palette.ink)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text(note.updated, format: .dateTime.month().day().hour().minute())
-                                .font(.caption)
-                                .foregroundStyle(Palette.muted)
+        let _ = LanguageManager.shared.current
+        let visible = notes.filter { note in query.isEmpty || note.text.localizedCaseInsensitiveContains(query) }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                searchField
+                header
+                if notes.isEmpty {
+                    emptyState
+                } else if visible.isEmpty {
+                    EmptyTravelState(icon: "magnifyingglass", title: "没有匹配的随记",
+                                     message: "试试搜索其他关键词。")
+                } else {
+                    ForEach(visible) { note in
+                        Button { editing = note } label: {
+                            NoteCard(note: note)
                         }
-                        if !note.text.trimmed.isEmpty {
-                            Text(note.text)
-                                .font(.subheadline)
-                                .foregroundStyle(Palette.ink)
-                                .lineLimit(3)
-                                .multilineTextAlignment(.leading)
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { editing = note } label: {
+                                Label("编辑", systemImage: "pencil")
+                            }
+                            Button { UIPasteboard.general.string = note.text } label: {
+                                Label("复制文本", systemImage: "doc.on.doc")
+                            }
+                            .disabled(note.text.isEmpty)
+                            Button(role: .destructive) { pendingDelete = note } label: {
+                                Label("删除", systemImage: "trash")
+                            }
                         }
-                        if !note.images.isEmpty {
-                            NoteImageStrip(images: Array(note.images.prefix(4)))
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .buttonStyle(.plain)
-                .swipeActions {
-                    Button("删除", role: .destructive) {
-                        context.delete(note)
-                        do { try context.commitToolChange() } catch { self.error = L("未能删除随记。", "Couldn't delete note.") }
                     }
                 }
             }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
         }
-        .overlay {
-            if notes.isEmpty {
-                ContentUnavailableView("还没有随记", systemImage: "square.and.pencil", description: Text("点右上角加号，记下旅途中想留住的一刻。"))
-            } else if visible.isEmpty { ContentUnavailableView.search(text: query) }
-        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollIndicators(.hidden)
+        .background { TravelBackground() }
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: visible.map(\.id))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("写随记", systemImage: "plus") { adding = true } }
         .sheet(isPresented: $adding) { NoteEditor(note: nil) }
         .sheet(item: $editing) { NoteEditor(note: $0) }
+        .alert("删除这篇随记？", isPresented: Binding(get: { pendingDelete != nil },
+                                                set: { if !$0 { pendingDelete = nil } })) {
+            Button("取消", role: .cancel) { pendingDelete = nil }
+            Button("删除", role: .destructive) {
+                if let note = pendingDelete { delete(note) }
+                pendingDelete = nil
+            }
+        } message: {
+            Text("删除后文字与图片将无法恢复。")
+        }
         .toolError($error)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("随记")
+                .font(.largeTitle.bold())
+                .foregroundStyle(Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            if !notes.isEmpty {
+                Text(L("共 \(notes.count) 篇 · 长按卡片可复制或删除",
+                       "\(notes.count) notes · Long-press a card to copy or delete"))
+                    .font(.caption)
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.bottom, 2)
     }
 
     private var searchField: some View {
@@ -302,22 +360,270 @@ private struct NotesPage: View {
         .glassEffect(.regular, in: .capsule)
     }
 
-    private func noteTitle(_ note: TravelNote) -> String {
-        guard let first = note.text.split(whereSeparator: \.isNewline).first else { return L("图片随记", "Photo Note") }
-        let title = String(first).trimmed
-        return title.isEmpty ? L("图片随记", "Photo Note") : title
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "square.and.pencil")
+                .font(.system(size: 34, weight: .medium))
+                .foregroundStyle(Palette.violet)
+                .frame(width: 68, height: 68)
+                .background(Palette.violet.opacity(0.13), in: .rect(cornerRadius: 21))
+                .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Text("还没有随记")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Palette.ink)
+                Text("记下旅途中想留住的一刻：支持待办清单、表格、高亮与现场拍照。")
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.center)
+            }
+            Button { adding = true } label: {
+                Label("写第一篇随记", systemImage: "plus")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Palette.buttonFill)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity)
+        .travelPanel(radius: 24)
+        .padding(.top, 8)
+    }
+
+    private func delete(_ note: TravelNote) {
+        context.delete(note)
+        do { try context.commitToolChange() } catch { self.error = L("未能删除随记。", "Couldn't delete note.") }
+    }
+}
+
+private struct NoteCard: View {
+    let note: TravelNote
+
+    var body: some View {
+        let images = note.images
+        let progress = note.checklistProgress
+        let excerpt = note.displayExcerpt
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(note.displayTitle)
+                    .font(.headline)
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(note.updated.travelText("M月d日 HH:mm", in: .current))
+                    .font(.caption)
+                    .foregroundStyle(Palette.muted)
+            }
+            if !excerpt.isEmpty {
+                Text(excerpt)
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            if !images.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(images.prefix(4).enumerated()), id: \.offset) { index, data in
+                        NoteThumbnail(data: data, side: 62, cornerRadius: 12)
+                            .overlay {
+                                if index == 3 && images.count > 4 {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.black.opacity(0.42))
+                                    Text(verbatim: "+\(images.count - 4)")
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                    }
+                }
+                .accessibilityLabel(L("\(images.count) 张随记图片", "\(images.count) note photos"))
+            }
+            if progress.total > 0 || !images.isEmpty {
+                HStack(spacing: 8) {
+                    if progress.total > 0 {
+                        badge(icon: "checklist.checked", text: "\(progress.completed)/\(progress.total)",
+                              tint: progress.completed == progress.total ? Palette.success : Palette.accent)
+                    }
+                    if !images.isEmpty {
+                        badge(icon: "photo.on.rectangle", text: "\(images.count)", tint: Palette.violet)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect(cornerRadius: 20))
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+    }
+
+    private func badge(icon: String, text: String, tint: Color) -> some View {
+        Label(text, systemImage: icon)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.12), in: .capsule)
+    }
+}
+
+private struct NoteThumbnail: View {
+    let data: Data
+    var side: CGFloat
+    var cornerRadius: CGFloat = 14
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Palette.muted.opacity(0.12)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(.rect(cornerRadius: cornerRadius))
+        .task(id: Self.fingerprint(data)) {
+            image = Self.thumbnail(data, maxPixel: Int(side * 3))
+        }
+    }
+
+    static func fingerprint(_ data: Data) -> Int {
+        var hasher = Hasher()
+        hasher.combine(data.count)
+        if !data.isEmpty {
+            let step = max(1, data.count / 32)
+            var offset = 0
+            while offset < data.count {
+                hasher.combine(data[data.startIndex + offset])
+                offset += step
+            }
+        }
+        return hasher.finalize()
+    }
+
+    static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(maxPixel, 64)
+              ] as CFDictionary) else { return UIImage(data: data) }
+        return UIImage(cgImage: image)
+    }
+}
+
+private struct NotePhotoPreview: View {
+    @Environment(\.dismiss) private var dismiss
+    let images: [Data]
+    var onDelete: ((Int) -> Void)?
+    @State private var selection: Int
+    @State private var confirmingDelete = false
+
+    private var pageTitle: String {
+        images.isEmpty ? "" : "\(selection + 1) / \(images.count)"
+    }
+
+    init(images: [Data], initialIndex: Int, onDelete: ((Int) -> Void)? = nil) {
+        self.images = images
+        self.onDelete = onDelete
+        _selection = State(initialValue: min(max(0, initialIndex), max(0, images.count - 1)))
+    }
+
+    var body: some View {
+        let _ = LanguageManager.shared.current
+        NavigationStack {
+            TabView(selection: $selection) {
+                ForEach(Array(images.enumerated()), id: \.offset) { index, data in
+                    NoteZoomablePhoto(data: data)
+                        .tag(index)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: images.count > 1 ? .automatic : .never))
+            .background(Palette.background.ignoresSafeArea())
+            .navigationTitle(Text(verbatim: pageTitle))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                if onDelete != nil && !images.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(role: .destructive) { confirmingDelete = true } label: {
+                            Image(systemName: "trash")
+                        }
+                        .accessibilityLabel(L("删除这张图片", "Delete This Photo"))
+                    }
+                }
+            }
+            .alert("删除这张图片？", isPresented: $confirmingDelete) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) {
+                    onDelete?(selection)
+                    dismiss()
+                }
+            }
+        }
+    }
+}
+
+private struct NoteZoomablePhoto: View {
+    let data: Data
+    @State private var image: UIImage?
+    @State private var zoom: CGFloat = 1
+    @GestureState private var magnification: CGFloat = 1
+
+    var body: some View {
+        GeometryReader { proxy in
+            let scale = min(max(zoom * magnification, 1), 4)
+            ScrollView(scale > 1.01 ? [.horizontal, .vertical] : []) {
+                Group {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(width: max(proxy.size.width - 24, 1) * scale,
+                       height: max(proxy.size.height - 24, 1) * scale)
+                .padding(12)
+                .contentShape(.rect)
+                .onTapGesture(count: 2) {
+                    withAnimation(.smooth(duration: 0.25)) { zoom = zoom > 1 ? 1 : 2 }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .simultaneousGesture(MagnifyGesture()
+                .updating($magnification) { value, state, _ in state = value.magnification }
+                .onEnded { value in zoom = min(max(zoom * value.magnification, 1), 4) })
+        }
+        .task { image = UIImage(data: data) }
+        .accessibilityLabel(L("随记图片", "Note Photo"))
     }
 }
 
 private struct NoteEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let note: TravelNote?
     @State private var editor: RichTextModel
     @State private var images: [Data]
     @State private var pickedImages: [PhotosPickerItem] = []
     @State private var importing = false
+    @State private var imagesChanged = false
+    @State private var showFormatPanel = false
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
+    @State private var preview: NotePhotoSelection?
     @State private var error: String?
+    private let openedAt = Date.now
+
+    private static let photoLimit = 16
 
     init(note: TravelNote?) {
         self.note = note
@@ -326,116 +632,465 @@ private struct NoteEditor: View {
         _images = State(initialValue: note?.images ?? [])
     }
 
+    private var canAddPhoto: Bool { images.count < Self.photoLimit }
+
     var body: some View {
+        let _ = LanguageManager.shared.current
         NavigationStack {
-            VStack(spacing: 0) {
-                RichTextEditor(model: editor)
-                    .accessibilityLabel("随记正文")
-                if importing {
-                    ProgressView("正在读取图片")
-                        .font(.caption)
-                        .padding(.vertical, 8)
-                }
-                if !images.isEmpty {
-                    attachmentStrip
+            ZStack(alignment: .topLeading) {
+                RichTextEditor(model: editor, autoFocus: note == nil)
+                    .accessibilityLabel(L("随记正文", "Note Body"))
+                if editor.isEmpty {
+                    placeholder
                 }
             }
-                .background(Palette.background.opacity(0.86))
-                .navigationTitle(LocalizedStringKey(note == nil ? "写随记" : "编辑随记"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("保存") {
-                            let attributed = editor.currentAttributedText()
-                            let text = attributed.string.trimmed
-                            let rich = RichTextCodec.encode(attributed)
-                            let archive = (try? JSONEncoder().encode(images)) ?? Data()
-                            if let note {
-                                note.text = text
-                                note.richTextData = rich
-                                note.imageArchive = archive
-                                note.updated = .now
-                            } else {
-                                context.insert(TravelNote(text: text, richTextData: rich, imageArchive: archive))
+            .safeAreaInset(edge: .top, spacing: 0) { metadataBar }
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
+            .background { TravelBackground() }
+            .navigationTitle(LocalizedStringKey(note == nil ? "写随记" : "编辑随记"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { save() }
+                        .disabled((editor.isEmpty && images.isEmpty) || importing)
+                }
+            }
+            .toolError($error)
+            .onChange(of: pickedImages) { _, items in
+                guard !items.isEmpty else { return }
+                Task { await importImages(items) }
+            }
+            .sheet(item: $preview) { selection in
+                NotePhotoPreview(images: images, initialIndex: selection.index) { index in
+                    removeImage(at: index)
+                }
+            }
+            .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+                appendCaptured(image)
+            }
+        }
+        .interactiveDismissDisabled(editor.hasEdits || imagesChanged)
+    }
+
+    // MARK: Header & placeholder
+
+    private var metadataBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                metaPill(icon: "clock", text: (note?.updated ?? openedAt).travelText("M月d日 HH:mm", in: .current))
+                metaPill(icon: "character.cursor.ibeam",
+                         text: L("\(editor.characterCount) 字", "\(editor.characterCount) chars"))
+                if editor.checklistTotal > 0 {
+                    metaPill(icon: "checklist.checked",
+                             text: "\(editor.checklistCompleted)/\(editor.checklistTotal)",
+                             tint: editor.checklistCompleted == editor.checklistTotal ? Palette.success : Palette.accent)
+                }
+                if !images.isEmpty {
+                    metaPill(icon: "photo.on.rectangle", text: "\(images.count)", tint: Palette.violet)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func metaPill(icon: String, text: String, tint: Color = Palette.muted) -> some View {
+        Label(text, systemImage: icon)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .glassEffect(.regular, in: .capsule)
+    }
+
+    private var placeholder: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("记下此刻的旅途见闻…")
+                .font(.system(size: 17, weight: .semibold))
+            Text("可插入待办清单、表格、照片，或点 Aa 调整文字样式。")
+                .font(.subheadline)
+        }
+        .foregroundStyle(Palette.muted.opacity(0.7))
+        .padding(.top, 12)
+        .padding(.horizontal, 21)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: Bottom dock
+
+    private var bottomDock: some View {
+        VStack(spacing: 8) {
+            if importing {
+                ProgressView(L("正在读取图片", "Loading photos..."))
+                    .font(.caption)
+            }
+            if !images.isEmpty {
+                attachmentStrip
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            if showFormatPanel {
+                formatPanel
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            primaryBar
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: showFormatPanel)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: images.count)
+    }
+
+    private var primaryBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                Button {
+                    showFormatPanel.toggle()
+                } label: {
+                    Text(verbatim: "Aa")
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .frame(width: 36, height: 36)
+                        .foregroundStyle(showFormatPanel ? Color.white : Palette.ink)
+                        .background {
+                            if showFormatPanel {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Palette.accent)
                             }
-                            do { try context.commitToolChange(); dismiss() }
-                            catch { self.error = L("未能保存随记，请重试。", "Couldn't save note. Please try again.") }
                         }
-                        .disabled(editor.plainText.trimmed.isEmpty && images.isEmpty)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("文本格式", "Text Format"))
+                .accessibilityAddTraits(showFormatPanel ? .isSelected : [])
+
+                toolButton("checklist", title: L("待办清单", "Checklist"),
+                           active: editor.activeListKind == .checklist) { editor.toggleList(.checklist) }
+                listMenu
+                toolButton("camera", title: L("现场拍摄", "Take Photo"), enabled: canAddPhoto && !importing) {
+                    requestCamera()
+                }
+                PhotosPicker(selection: $pickedImages,
+                             maxSelectionCount: max(1, Self.photoLimit - images.count),
+                             matching: .images) {
+                    toolGlyph("photo.on.rectangle.angled", active: false, enabled: canAddPhoto && !importing)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canAddPhoto || importing)
+                .accessibilityLabel(L("从相册添加", "Add from Library"))
+                insertMenu
+
+                Rectangle()
+                    .fill(Palette.edge)
+                    .frame(width: 1, height: 22)
+                    .padding(.horizontal, 3)
+
+                toolButton("arrow.uturn.backward", title: L("撤销", "Undo"), enabled: editor.canUndo) { editor.undo() }
+                toolButton("arrow.uturn.forward", title: L("重做", "Redo"), enabled: editor.canRedo) { editor.redo() }
+                if editor.isEditing {
+                    toolButton("keyboard.chevron.compact.down", title: L("收起键盘", "Hide Keyboard")) {
+                        editor.dismissKeyboard()
                     }
                 }
-                .toolError($error)
-                .safeAreaInset(edge: .bottom) { formattingBar }
-                .onChange(of: pickedImages) { _, items in
-                    guard !items.isEmpty else { return }
-                    Task { await importImages(items) }
-                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
         }
-        .interactiveDismissDisabled(editor.plainText != (note?.text ?? "") || images != (note?.images ?? []))
+        .scrollIndicators(.hidden)
+        .glassEffect(.regular, in: .capsule)
     }
+
+    private var listMenu: some View {
+        Menu {
+            Button { editor.toggleList(.bullet) } label: { Label("项目符号列表", systemImage: "list.bullet") }
+            Button { editor.toggleList(.numbered) } label: { Label("编号列表", systemImage: "list.number") }
+            Button { editor.toggleList(.checklist) } label: { Label("待办清单", systemImage: "checklist") }
+            Divider()
+            Button { editor.applyBlockStyle(.quote) } label: { Label("引用块", systemImage: "text.quote") }
+            Button { editor.applyBlockStyle(.body) } label: { Label("恢复正文", systemImage: "text.alignleft") }
+        } label: {
+            toolGlyph(editor.activeListKind == .numbered ? "list.number" : "list.bullet",
+                      active: editor.activeListKind == .bullet || editor.activeListKind == .numbered)
+        }
+        .accessibilityLabel(L("列表与引用", "Lists & Quote"))
+    }
+
+    private var insertMenu: some View {
+        Menu {
+            Section(L("插入表格", "Insert Table")) {
+                ForEach(RichTablePreset.allCases) { preset in
+                    Button { editor.insertTable(preset) } label: {
+                        Label(preset.label, systemImage: "tablecells")
+                    }
+                }
+            }
+            Button { editor.insertDivider() } label: { Label("插入分割线", systemImage: "minus") }
+            Button { editor.insertTimestamp() } label: { Label("插入当前时间", systemImage: "clock") }
+        } label: {
+            toolGlyph("plus.square.on.square", active: false)
+        }
+        .accessibilityLabel(L("插入", "Insert"))
+    }
+
+    private func toolGlyph(_ icon: String, active: Bool, enabled: Bool = true) -> some View {
+        Image(systemName: icon)
+            .font(.system(size: 16, weight: .semibold))
+            .frame(width: 33, height: 36)
+            .foregroundStyle(active ? Color.white : (enabled ? Palette.ink : Palette.muted.opacity(0.45)))
+            .background {
+                if active {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Palette.accent)
+                }
+            }
+            .contentShape(.rect)
+    }
+
+    private func toolButton(_ icon: String, title: String, active: Bool = false, enabled: Bool = true,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            toolGlyph(icon, active: active, enabled: enabled)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    // MARK: Format panel
+
+    private var formatPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("文本格式")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Palette.ink)
+                Spacer()
+                Button { showFormatPanel = false } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(Palette.muted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("关闭", "Close"))
+            }
+
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(RichBlockStyle.allCases) { style in
+                        let active = editor.activeBlockStyle == style
+                        Button { editor.applyBlockStyle(style) } label: {
+                            Text(style.label)
+                                .font(style.previewFont)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .foregroundStyle(active ? Color.white : Palette.ink)
+                                .background(active ? Palette.accent : Palette.muted.opacity(0.12), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+
+            HStack(spacing: 10) {
+                segmentGroup {
+                    formatToggle("bold", title: L("粗体", "Bold"), active: editor.isBold) { editor.toggleBold() }
+                    formatToggle("italic", title: L("斜体", "Italic"), active: editor.isItalic) { editor.toggleItalic() }
+                    formatToggle("underline", title: L("下划线", "Underline"), active: editor.isUnderline) { editor.toggleUnderline() }
+                    formatToggle("strikethrough", title: L("删除线", "Strikethrough"), active: editor.isStrikethrough) {
+                        editor.toggleStrikethrough()
+                    }
+                }
+                Spacer(minLength: 0)
+                segmentGroup {
+                    ForEach(RichAlignment.allCases) { alignment in
+                        formatToggle(alignment.icon, title: alignment.label,
+                                     active: editor.activeAlignment == alignment) { editor.applyAlignment(alignment) }
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                ForEach(RichHighlight.allCases) { highlight in
+                    highlightSwatch(highlight)
+                }
+                Spacer(minLength: 4)
+                segmentGroup {
+                    formatToggle("list.bullet", title: L("项目符号列表", "Bulleted List"),
+                                 active: editor.activeListKind == .bullet) { editor.toggleList(.bullet) }
+                    formatToggle("list.number", title: L("编号列表", "Numbered List"),
+                                 active: editor.activeListKind == .numbered) { editor.toggleList(.numbered) }
+                    formatToggle("checklist", title: L("待办清单", "Checklist"),
+                                 active: editor.activeListKind == .checklist) { editor.toggleList(.checklist) }
+                }
+            }
+        }
+        .padding(14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+    }
+
+    private func segmentGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 2) { content() }
+            .padding(3)
+            .background(Palette.muted.opacity(0.12), in: .rect(cornerRadius: 12, style: .continuous))
+    }
+
+    private func formatToggle(_ icon: String, title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 32, height: 30)
+                .foregroundStyle(active ? Color.white : Palette.ink)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.accent)
+                    }
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func highlightSwatch(_ highlight: RichHighlight) -> some View {
+        let active = editor.activeHighlight == highlight
+        return Button { editor.applyHighlight(highlight) } label: {
+            ZStack {
+                if highlight == .none {
+                    Circle().strokeBorder(Palette.muted.opacity(0.6), lineWidth: 1.5)
+                    Image(systemName: "nosign")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                } else {
+                    Circle().fill(highlight.swatch.opacity(0.55))
+                }
+                if active {
+                    Circle()
+                        .strokeBorder(Palette.ink, lineWidth: 2)
+                        .padding(-3)
+                }
+            }
+            .frame(width: 24, height: 24)
+            .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(highlight.label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    // MARK: Attachments
 
     private var attachmentStrip: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
                 ForEach(Array(images.enumerated()), id: \.offset) { index, data in
-                    if let image = UIImage(data: data) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 104, height: 82)
-                            .clipShape(.rect(cornerRadius: 13))
-                            .overlay(alignment: .topTrailing) {
-                                Button("移除图片", systemImage: "xmark") { images.remove(at: index) }
-                                    .labelStyle(.iconOnly)
-                                    .font(.caption.bold())
-                                    .foregroundStyle(Palette.background)
-                                    .frame(width: 25, height: 25)
-                                    .background(.black.opacity(0.62), in: .circle)
-                                    .padding(5)
-                            }
+                    Button { preview = NotePhotoSelection(index: index) } label: {
+                        NoteThumbnail(data: data, side: 68, cornerRadius: 14)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("查看第 \(index + 1) 张图片", "View photo \(index + 1)"))
+                    .overlay(alignment: .topTrailing) {
+                        Button { removeImage(at: index) } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Palette.ink)
+                                .frame(width: 22, height: 22)
+                                .glassEffect(.regular, in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(4)
+                        .accessibilityLabel(L("移除图片", "Remove Photo"))
                     }
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-        }
-        .scrollIndicators(.hidden)
-        .background(.ultraThinMaterial)
-    }
-
-    private var formattingBar: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                formatButton("加粗", icon: "bold") { editor.toggleBold() }
-                formatButton("斜体", icon: "italic") { editor.toggleItalic() }
-                formatButton("下划线", icon: "underline") { editor.toggleUnderline() }
-                formatButton("标题", icon: "textformat.size") { editor.toggleHeading() }
-                formatButton("复选框", icon: "checklist") { editor.insertChecklist() }
-                formatButton("表格", icon: "tablecells") { editor.insertTable() }
-                PhotosPicker(selection: $pickedImages, maxSelectionCount: 8, matching: .images) {
-                    Image(systemName: "photo.badge.plus")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 38, height: 34)
+                if canAddPhoto {
+                    Button { requestCamera() } label: {
+                        addTile("camera", title: L("拍照", "Camera"))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(importing)
+                    PhotosPicker(selection: $pickedImages,
+                                 maxSelectionCount: max(1, Self.photoLimit - images.count),
+                                 matching: .images) {
+                        addTile("photo", title: L("相册", "Library"))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(importing)
                 }
-                .buttonStyle(.glass)
-                .accessibilityLabel("添加图片")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(10)
         }
         .scrollIndicators(.hidden)
-        .background(.ultraThinMaterial)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
-    private func formatButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func addTile(_ icon: String, title: String) -> some View {
+        VStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .frame(width: 38, height: 34)
+                .font(.system(size: 17, weight: .semibold))
+            Text(title)
+                .font(.caption2.weight(.semibold))
         }
-        .buttonStyle(.glass)
-        .accessibilityLabel(title)
+        .foregroundStyle(Palette.accent)
+        .frame(width: 68, height: 68)
+        .background(Palette.accent.opacity(0.10), in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Palette.accent.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        }
+    }
+
+    // MARK: Actions
+
+    private func requestCamera() {
+        guard canAddPhoto else {
+            error = L("每篇随记最多添加 16 张图片。", "Up to 16 photos per note.")
+            return
+        }
+        editor.dismissKeyboard()
+        CameraPermission.requestAndPresent(
+            onReady: { showingCamera = true },
+            onIssue: { cameraIssue = $0 }
+        )
+    }
+
+    private func appendCaptured(_ image: UIImage) {
+        guard canAddPhoto else {
+            error = L("每篇随记最多添加 16 张图片。", "Up to 16 photos per note.")
+            return
+        }
+        guard let saved = ImportedPhoto.optimizedData(image, maximumSize: 1800, preserveDetail: false) else {
+            error = L("无法读取拍摄的照片，请重试。", "Couldn't process the captured photo. Please try again.")
+            return
+        }
+        images.append(saved)
+        imagesChanged = true
+    }
+
+    private func removeImage(at index: Int) {
+        guard images.indices.contains(index) else { return }
+        images.remove(at: index)
+        imagesChanged = true
+    }
+
+    private func save() {
+        let attributed = editor.currentAttributedText()
+        let text = attributed.string.trimmed
+        let rich = RichTextCodec.encode(attributed)
+        let archive = (try? JSONEncoder().encode(images)) ?? Data()
+        if let note {
+            note.text = text
+            note.richTextData = rich
+            note.imageArchive = archive
+            note.updated = .now
+        } else {
+            context.insert(TravelNote(text: text, richTextData: rich, imageArchive: archive))
+        }
+        do { try context.commitToolChange(); dismiss() }
+        catch { self.error = L("未能保存随记，请重试。", "Couldn't save note. Please try again.") }
     }
 
     @MainActor
@@ -445,9 +1100,9 @@ private struct NoteEditor: View {
             importing = false
             pickedImages = []
         }
-        let remaining = max(0, 8 - images.count)
+        let remaining = max(0, Self.photoLimit - images.count)
         guard remaining > 0 else {
-            error = L("每篇随记最多添加 8 张图片。", "Up to 8 photos per note.")
+            error = L("每篇随记最多添加 16 张图片。", "Up to 16 photos per note.")
             return
         }
         var failures = 0
@@ -459,37 +1114,354 @@ private struct NoteEditor: View {
                     continue
                 }
                 images.append(saved)
+                imagesChanged = true
             } catch {
                 failures += 1
             }
         }
         if items.count > remaining || failures > 0 {
-            error = L("部分图片无法加入，请确认每篇随记不超过 8 张。", "Some photos couldn't be added (limit 8 per note).")
+            error = L("部分图片无法加入，请确认每篇随记不超过 16 张。", "Some photos couldn't be added (limit 16 per note).")
         }
     }
 }
 
-private struct NoteImageStrip: View {
-    let images: [Data]
+// MARK: - Rich text vocabulary
 
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(images.enumerated()), id: \.offset) { _, data in
-                if let image = UIImage(data: data) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 48, height: 38)
-                        .clipShape(.rect(cornerRadius: 8))
-                }
+private enum RichListKind: String, CaseIterable, Identifiable {
+    case none, checklist, bullet, numbered
+
+    var id: String { rawValue }
+}
+
+private enum RichListPrefix {
+    static let uncheckedGlyph = "☐"
+    static let checkedGlyph = "☑"
+    static let unchecked = "☐ "
+    static let checked = "☑ "
+    static let bullet = "• "
+    static let hangingIndent: CGFloat = 22
+
+    static func numberedLength(of line: String) -> Int? {
+        var digits = 0
+        for character in line {
+            guard character.isASCII, character.isNumber else { break }
+            digits += 1
+        }
+        guard digits > 0, digits <= 4 else { return nil }
+        return line.dropFirst(digits).hasPrefix(". ") ? digits + 2 : nil
+    }
+
+    static func number(of line: String) -> Int? {
+        guard let length = numberedLength(of: line) else { return nil }
+        return Int(line.prefix(length - 2))
+    }
+
+    static func kind(of line: String) -> RichListKind {
+        if line.hasPrefix(unchecked) || line.hasPrefix(checked) { return .checklist }
+        if line.hasPrefix(bullet) { return .bullet }
+        if numberedLength(of: line) != nil { return .numbered }
+        return .none
+    }
+
+    /// Prefix length in UTF-16 units (every marker glyph is a single BMP scalar).
+    static func prefixLength(of line: String) -> Int {
+        switch kind(of: line) {
+        case .checklist, .bullet: return 2
+        case .numbered: return numberedLength(of: line) ?? 0
+        case .none: return 0
+        }
+    }
+
+    static func strip(_ line: String) -> String {
+        let length = prefixLength(of: line)
+        guard length > 0 else { return line }
+        return (line as NSString).substring(from: length)
+    }
+
+    static func isDivider(_ line: String) -> Bool {
+        let remainder = line.filter { character in character != "─" && character != "\t" && character != " " }
+        return remainder.isEmpty && line.contains("─")
+    }
+}
+
+private enum RichBlockStyle: String, CaseIterable, Identifiable {
+    case title, heading, subheading, body, quote, code
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .title: L("大标题", "Title")
+        case .heading: L("标题", "Heading")
+        case .subheading: L("副标题", "Subheading")
+        case .body: L("正文", "Body")
+        case .quote: L("引用", "Quote")
+        case .code: L("等宽", "Mono")
+        }
+    }
+
+    var font: UIFont {
+        switch self {
+        case .title: UIFont.systemFont(ofSize: 26, weight: .bold)
+        case .heading: UIFont.systemFont(ofSize: 21, weight: .semibold)
+        case .subheading: UIFont.systemFont(ofSize: 18, weight: .semibold)
+        case .body: UIFont.systemFont(ofSize: 16.5, weight: .regular)
+        case .quote: UIFont.italicSystemFont(ofSize: 16)
+        case .code: UIFont.monospacedSystemFont(ofSize: 14.5, weight: .regular)
+        }
+    }
+
+    var previewFont: Font {
+        switch self {
+        case .title: .system(size: 17, weight: .bold)
+        case .heading: .system(size: 15.5, weight: .semibold)
+        case .subheading: .system(size: 14.5, weight: .semibold)
+        case .body: .system(size: 14, weight: .regular)
+        case .quote: .system(size: 14).italic()
+        case .code: .system(size: 13.5, design: .monospaced)
+        }
+    }
+
+    var foreground: UIColor {
+        self == .quote ? UIColor(Palette.muted) : UIColor(Palette.ink)
+    }
+
+    var blockTint: UIColor? {
+        switch self {
+        case .quote: UIColor(Palette.accent).withAlphaComponent(0.08)
+        case .code: UIColor(Palette.muted).withAlphaComponent(0.12)
+        default: nil
+        }
+    }
+
+    func paragraphStyle(list: Bool = false) -> NSMutableParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        switch self {
+        case .title:
+            style.lineSpacing = 4
+            style.paragraphSpacing = 8
+        case .heading:
+            style.lineSpacing = 4
+            style.paragraphSpacing = 6
+        case .subheading:
+            style.lineSpacing = 4
+            style.paragraphSpacing = 5
+        case .body, .quote:
+            style.lineSpacing = 5
+            style.paragraphSpacing = 5
+        case .code:
+            style.lineSpacing = 3
+            style.paragraphSpacing = 3
+        }
+        let indent: CGFloat = self == .quote ? 16 : 0
+        style.firstLineHeadIndent = indent
+        style.headIndent = indent + (list ? RichListPrefix.hangingIndent : 0)
+        return style
+    }
+
+    func attributes(list: Bool = false) -> [NSAttributedString.Key: Any] {
+        var result: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: foreground,
+            .paragraphStyle: paragraphStyle(list: list)
+        ]
+        if let tint = blockTint { result[.backgroundColor] = tint }
+        return result
+    }
+
+    static func detect(font: UIFont, paragraph: NSParagraphStyle?) -> RichBlockStyle {
+        let traits = font.fontDescriptor.symbolicTraits
+        if traits.contains(.traitMonoSpace) || font.fontName.lowercased().contains("mono") { return .code }
+        if traits.contains(.traitItalic), (paragraph?.firstLineHeadIndent ?? 0) >= 12 { return .quote }
+        let size = font.pointSize
+        if size >= 24 { return .title }
+        if size >= 19.5 { return .heading }
+        if size >= 17.5 && traits.contains(.traitBold) { return .subheading }
+        return .body
+    }
+}
+
+private enum RichHighlight: String, CaseIterable, Identifiable {
+    case none, accent, amber, aqua, success, violet
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: L("无高亮", "No Highlight")
+        case .accent: L("主题色高亮", "Accent Highlight")
+        case .amber: L("琥珀高亮", "Amber Highlight")
+        case .aqua: L("湖蓝高亮", "Aqua Highlight")
+        case .success: L("薄荷高亮", "Mint Highlight")
+        case .violet: L("紫罗兰高亮", "Violet Highlight")
+        }
+    }
+
+    var swatch: Color {
+        switch self {
+        case .none: Palette.muted
+        case .accent: Palette.accent
+        case .amber: Palette.amber
+        case .aqua: Palette.aqua
+        case .success: Palette.success
+        case .violet: Palette.violet
+        }
+    }
+
+    var uiColor: UIColor? {
+        self == .none ? nil : UIColor(swatch).withAlphaComponent(0.30)
+    }
+
+    static func matching(_ color: UIColor?) -> RichHighlight {
+        guard let color else { return .none }
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha >= 0.2 else { return .none }
+        var best = RichHighlight.none
+        var bestDistance: CGFloat = 0.12
+        for option in allCases {
+            guard let candidate = option.uiColor else { continue }
+            var cRed: CGFloat = 0, cGreen: CGFloat = 0, cBlue: CGFloat = 0, cAlpha: CGFloat = 0
+            guard candidate.getRed(&cRed, green: &cGreen, blue: &cBlue, alpha: &cAlpha) else { continue }
+            let distance = abs(red - cRed) + abs(green - cGreen) + abs(blue - cBlue)
+            if distance < bestDistance {
+                best = option
+                bestDistance = distance
             }
         }
-        .accessibilityLabel(L("\(images.count) 张随记图片", "\(images.count) note photos"))
+        return best
     }
 }
+
+private enum RichAlignment: Int, CaseIterable, Identifiable {
+    case left, center, right
+
+    var id: Int { rawValue }
+
+    init(_ alignment: NSTextAlignment) {
+        switch alignment {
+        case .center: self = .center
+        case .right: self = .right
+        default: self = .left
+        }
+    }
+
+    var textAlignment: NSTextAlignment {
+        switch self {
+        case .left: .natural
+        case .center: .center
+        case .right: .right
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .left: "text.alignleft"
+        case .center: "text.aligncenter"
+        case .right: "text.alignright"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .left: L("左对齐", "Align Left")
+        case .center: L("居中", "Align Center")
+        case .right: L("右对齐", "Align Right")
+        }
+    }
+}
+
+private enum RichTablePreset: String, CaseIterable, Identifiable {
+    case twoByThree, threeByThree, threeByFour
+
+    var id: String { rawValue }
+
+    var columns: Int {
+        switch self {
+        case .twoByThree: 2
+        case .threeByThree, .threeByFour: 3
+        }
+    }
+
+    var rows: Int {
+        switch self {
+        case .twoByThree, .threeByThree: 3
+        case .threeByFour: 4
+        }
+    }
+
+    var label: String {
+        L("\(columns) 列 × \(rows) 行", "\(columns) cols × \(rows) rows")
+    }
+}
+
+private enum RichTextStyler {
+    /// Line range without its trailing newline.
+    static func contentRange(of lineRange: NSRange, in source: NSString) -> NSRange {
+        var length = lineRange.length
+        if length > 0, NSMaxRange(lineRange) <= source.length,
+           source.character(at: NSMaxRange(lineRange) - 1) == 10 {
+            length -= 1
+        }
+        return NSRange(location: lineRange.location, length: length)
+    }
+
+    static func prefixAttributed(_ prefix: String, kind: RichListKind,
+                                 base: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        var clean = base
+        clean.removeValue(forKey: .strikethroughStyle)
+        let result = NSMutableAttributedString(string: prefix, attributes: clean)
+        let markerLength = (prefix as NSString).length - 1
+        if markerLength > 0 {
+            let checked = kind == .checklist && prefix.hasPrefix(RichListPrefix.checked)
+            result.addAttribute(.foregroundColor, value: UIColor(checked ? Palette.success : Palette.accent),
+                                range: NSRange(location: 0, length: markerLength))
+        }
+        return result
+    }
+
+    static func applyListAppearance(to text: NSMutableAttributedString, lineRange: NSRange) {
+        let source = text.string as NSString
+        guard lineRange.length > 0, NSMaxRange(lineRange) <= source.length else { return }
+        let content = contentRange(of: lineRange, in: source)
+        guard content.length > 0 else { return }
+        let line = source.substring(with: content)
+        let kind = RichListPrefix.kind(of: line)
+        let prefixLength = RichListPrefix.prefixLength(of: line)
+        guard kind != .none, prefixLength > 1, prefixLength <= content.length else { return }
+        let checked = line.hasPrefix(RichListPrefix.checked)
+        text.removeAttribute(.strikethroughStyle, range: NSRange(location: content.location, length: prefixLength))
+        text.addAttribute(.foregroundColor, value: UIColor(checked ? Palette.success : Palette.accent),
+                          range: NSRange(location: content.location, length: prefixLength - 1))
+        guard kind == .checklist else { return }
+        let bodyLength = content.length - prefixLength
+        guard bodyLength > 0 else { return }
+        let body = NSRange(location: content.location + prefixLength, length: bodyLength)
+        if checked {
+            text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: body)
+            text.addAttribute(.foregroundColor, value: UIColor(Palette.muted), range: body)
+        } else {
+            text.removeAttribute(.strikethroughStyle, range: body)
+            text.addAttribute(.foregroundColor, value: UIColor(Palette.ink), range: body)
+        }
+    }
+
+    static func applyListAppearanceToAllLines(_ text: NSMutableAttributedString) {
+        let source = text.string as NSString
+        var location = 0
+        while location < source.length {
+            let line = source.lineRange(for: NSRange(location: location, length: 0))
+            applyListAppearance(to: text, lineRange: line)
+            guard NSMaxRange(line) > location else { break }
+            location = NSMaxRange(line)
+        }
+    }
+}
+
+// MARK: - Rich text editor (UIKit bridge)
 
 private struct RichTextEditor: UIViewRepresentable {
     let model: RichTextModel
+    var autoFocus = false
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -497,242 +1469,823 @@ private struct RichTextEditor: UIViewRepresentable {
         let textView = UITextView()
         textView.delegate = context.coordinator
         textView.backgroundColor = .clear
-        textView.textColor = UIColor(Palette.ink)
         textView.tintColor = UIColor(Palette.accent)
-        textView.font = UIFont.preferredFont(forTextStyle: .body)
-        textView.adjustsFontForContentSizeCategory = true
-        textView.textContainerInset = UIEdgeInsets(top: 16, left: 13, bottom: 20, right: 13)
+        textView.textContainerInset = UIEdgeInsets(top: 12, left: 16, bottom: 28, right: 16)
+        textView.alwaysBounceVertical = true
         textView.keyboardDismissMode = .interactive
         textView.allowsEditingTextAttributes = true
-        textView.typingAttributes = RichTextModel.baseAttributes
+        textView.typingAttributes = RichBlockStyle.body.attributes()
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        textView.addGestureRecognizer(tap)
         model.attach(to: textView)
+        if autoFocus && model.isEmpty {
+            Task { @MainActor [weak textView] in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                textView?.becomeFirstResponder()
+            }
+        }
         return textView
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
         context.coordinator.model = model
+        textView.tintColor = UIColor(Palette.accent)
         if model.textView !== textView {
             model.attach(to: textView)
         }
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var model: RichTextModel
 
         init(model: RichTextModel) {
             self.model = model
         }
 
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard text == "\n", range.length == 0, textView.markedTextRange == nil else { return true }
+            return model.handleReturn(in: textView, at: range.location)
+        }
+
         func textViewDidChange(_ textView: UITextView) {
-            model.plainText = textView.text
+            model.hasEdits = true
+            model.syncState(from: textView)
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard textView.markedTextRange == nil else { return }
+            model.syncState(from: textView)
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            model.isEditing = true
+            model.syncState(from: textView)
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            model.isEditing = false
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        /// Tapping directly on a ☐ / ☑ glyph toggles the checklist item.
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let textView = recognizer.view as? UITextView else { return }
+            let point = recognizer.location(in: textView)
+            let source = textView.textStorage.string as NSString
+            guard source.length > 0, let position = textView.closestPosition(to: point) else { return }
+            let offset = min(max(0, textView.offset(from: textView.beginningOfDocument, to: position)), source.length)
+            let lineRange = source.lineRange(for: NSRange(location: offset, length: 0))
+            guard lineRange.length >= 2, NSMaxRange(lineRange) <= source.length else { return }
+            let marker = source.substring(with: NSRange(location: lineRange.location, length: 2))
+            guard marker == RichListPrefix.unchecked || marker == RichListPrefix.checked else { return }
+            guard let start = textView.position(from: textView.beginningOfDocument, offset: lineRange.location),
+                  let end = textView.position(from: start, offset: 1),
+                  let glyphRange = textView.textRange(from: start, to: end) else { return }
+            let glyphRect = textView.firstRect(for: glyphRange).insetBy(dx: -12, dy: -8)
+            guard glyphRect.contains(point) else { return }
+            model.toggleCheckbox(lineRange: lineRange)
         }
     }
 }
 
+// MARK: - Rich text model
+
 @MainActor
 @Observable
 private final class RichTextModel {
-    nonisolated static let baseAttributes: [NSAttributedString.Key: Any] = [
-        .font: UIFont.preferredFont(forTextStyle: .body),
-        .foregroundColor: UIColor.label
-    ]
-
     @ObservationIgnored weak var textView: UITextView?
     @ObservationIgnored private var initialText: NSAttributedString
+
     var plainText: String
+    var isBold = false
+    var isItalic = false
+    var isUnderline = false
+    var isStrikethrough = false
+    var activeBlockStyle: RichBlockStyle = .body
+    var activeListKind: RichListKind = .none
+    var activeHighlight: RichHighlight = .none
+    var activeAlignment: RichAlignment = .left
+    var canUndo = false
+    var canRedo = false
+    var isEditing = false
+    var hasEdits = false
+    var characterCount = 0
+    var checklistCompleted = 0
+    var checklistTotal = 0
+
+    var isEmpty: Bool { plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     init(data: Data, fallback: String) {
         let document = RichTextCodec.decode(data, fallback: fallback)
         initialText = document
         plainText = document.string
+        let counts = Self.counts(for: document.string)
+        characterCount = counts.characters
+        checklistCompleted = counts.completed
+        checklistTotal = counts.total
     }
 
     func attach(to textView: UITextView) {
         self.textView = textView
-        if textView.attributedText.length == 0 && !initialText.string.isEmpty {
+        if textView.textStorage.length == 0 && initialText.length > 0 {
             textView.attributedText = initialText
         }
-        textView.typingAttributes = Self.baseAttributes
-        plainText = textView.text
+        if textView.textStorage.length == 0 {
+            textView.typingAttributes = RichBlockStyle.body.attributes()
+        }
+        syncState(from: textView)
     }
 
     func currentAttributedText() -> NSAttributedString {
-        textView?.attributedText ?? initialText
+        guard let textView else { return initialText }
+        return NSAttributedString(attributedString: textView.textStorage)
     }
 
-    func toggleBold() {
-        toggleFontTrait(.traitBold)
+    // MARK: State
+
+    func syncState(from textView: UITextView) {
+        let text = textView.textStorage.string
+        plainText = text
+        let counts = Self.counts(for: text)
+        characterCount = counts.characters
+        checklistCompleted = counts.completed
+        checklistTotal = counts.total
+        canUndo = textView.undoManager?.canUndo ?? false
+        canRedo = textView.undoManager?.canRedo ?? false
+
+        let attributes = currentAttributes(in: textView)
+        let font = attributes[.font] as? UIFont ?? RichBlockStyle.body.font
+        let traits = font.fontDescriptor.symbolicTraits
+        let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle
+        isBold = traits.contains(.traitBold)
+        isItalic = traits.contains(.traitItalic)
+        isUnderline = ((attributes[.underlineStyle] as? Int) ?? 0) != 0
+        isStrikethrough = ((attributes[.strikethroughStyle] as? Int) ?? 0) != 0
+        activeHighlight = RichHighlight.matching(attributes[.backgroundColor] as? UIColor)
+        activeAlignment = RichAlignment(paragraph?.alignment ?? .natural)
+        activeBlockStyle = RichBlockStyle.detect(font: font, paragraph: paragraph)
+
+        let source = text as NSString
+        let location = min(textView.selectedRange.location, source.length)
+        let lineRange = source.lineRange(for: NSRange(location: location, length: 0))
+        let line = source.substring(with: RichTextStyler.contentRange(of: lineRange, in: source))
+        activeListKind = RichListPrefix.kind(of: line)
     }
 
-    func toggleItalic() {
-        toggleFontTrait(.traitItalic)
-    }
-
-    func toggleUnderline() {
-        guard let textView else { return }
-        let range = textView.selectedRange
-        if range.length == 0 {
-            let current = textView.typingAttributes[.underlineStyle] as? Int ?? 0
-            textView.typingAttributes[.underlineStyle] = current == 0 ? NSUnderlineStyle.single.rawValue : 0
-            return
-        }
-        let current = textView.textStorage.attribute(.underlineStyle, at: range.location,
-                                                     effectiveRange: nil) as? Int ?? 0
-        textView.textStorage.addAttribute(.underlineStyle,
-                                          value: current == 0 ? NSUnderlineStyle.single.rawValue : 0,
-                                          range: range)
-        textView.selectedRange = range
-        plainText = textView.text
-    }
-
-    func toggleHeading() {
-        guard let textView else { return }
-        let range = paragraphRange(in: textView)
-        guard range.length > 0 else { return }
-        let font = textView.textStorage.attribute(.font, at: range.location,
-                                                   effectiveRange: nil) as? UIFont
-            ?? UIFont.preferredFont(forTextStyle: .body)
-        let isHeading = font.pointSize >= 24
-        let updated = isHeading
-            ? UIFont.systemFont(ofSize: 17, weight: .regular)
-            : UIFont.systemFont(ofSize: 28, weight: .semibold)
-        textView.textStorage.addAttribute(.font, value: updated, range: range)
-        textView.selectedRange = range
-        plainText = textView.text
-    }
-
-    func insertChecklist() {
-        guard let textView else { return }
-        let attributed = NSMutableAttributedString(attributedString: textView.attributedText)
-        let string = attributed.string as NSString
-        let range = paragraphRange(in: textView)
-        let lines = lineRanges(in: string, range: range)
-        let allChecked = !lines.isEmpty && lines.allSatisfy {
-            string.substring(with: $0).hasPrefix("☐ ")
-        }
-        for line in lines.reversed() {
-            if allChecked {
-                let prefix = NSRange(location: line.location, length: 2)
-                if NSMaxRange(prefix) <= attributed.length { attributed.deleteCharacters(in: prefix) }
-            } else {
-                let font = attributed.length > 0
-                    ? (attributed.attribute(.font, at: min(line.location, attributed.length - 1),
-                                            effectiveRange: nil) as? UIFont
-                        ?? UIFont.preferredFont(forTextStyle: .body))
-                    : UIFont.preferredFont(forTextStyle: .body)
-                attributed.insert(NSAttributedString(string: "☐ ", attributes: [.font: font]),
-                                  at: line.location)
+    private static func counts(for text: String) -> (characters: Int, completed: Int, total: Int) {
+        var characters = 0
+        for character in text where !character.isWhitespace { characters += 1 }
+        var completed = 0
+        var total = 0
+        for line in text.components(separatedBy: .newlines) {
+            if line.hasPrefix(RichListPrefix.checked) {
+                completed += 1
+                total += 1
+                characters -= 1
+            } else if line.hasPrefix(RichListPrefix.unchecked) {
+                total += 1
+                characters -= 1
             }
         }
-        textView.attributedText = attributed
-        textView.selectedRange = NSRange(location: min(attributed.length, range.location + (allChecked ? 0 : 2)),
-                                         length: 0)
-        plainText = textView.text
+        return (max(0, characters), completed, total)
     }
 
-    func insertTable() {
-        guard let textView else { return }
+    private func currentAttributes(in textView: UITextView) -> [NSAttributedString.Key: Any] {
         let range = textView.selectedRange
-        let template = NSMutableAttributedString()
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        template.append(NSAttributedString(string: "标题\t说明\n", attributes: [
-            .paragraphStyle: paragraph,
-            .font: UIFont.monospacedSystemFont(ofSize: 15, weight: .semibold),
-            .foregroundColor: UIColor(Palette.accent),
-            .backgroundColor: UIColor(Palette.accent).withAlphaComponent(0.10)
-        ]))
-        template.append(NSAttributedString(string: "────────\t────────\n", attributes: [
-            .paragraphStyle: paragraph,
-            .font: UIFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-            .foregroundColor: UIColor(Palette.muted)
-        ]))
-        template.append(NSAttributedString(string: "内容\t内容\n", attributes: [
-            .paragraphStyle: paragraph,
-            .font: UIFont.monospacedSystemFont(ofSize: 15, weight: .regular),
-            .foregroundColor: UIColor(Palette.ink)
-        ]))
-        let attributed = NSMutableAttributedString(attributedString: textView.attributedText)
-        if range.length > 0 {
-            attributed.replaceCharacters(in: range, with: template)
-        } else {
-            attributed.insert(template, at: min(range.location, attributed.length))
+        let storage = textView.textStorage
+        if range.length > 0, range.location < storage.length {
+            return storage.attributes(at: range.location, effectiveRange: nil)
         }
-        textView.attributedText = attributed
-        textView.selectedRange = NSRange(location: min(attributed.length, range.location + template.length),
-                                         length: 0)
-        plainText = textView.text
+        return textView.typingAttributes
     }
 
-    private func toggleFontTrait(_ trait: UIFontDescriptor.SymbolicTraits) {
+    // MARK: Inline styles
+
+    func toggleBold() { toggleTrait(.traitBold) }
+
+    func toggleItalic() { toggleTrait(.traitItalic) }
+
+    func toggleUnderline() { toggleLineAttribute(.underlineStyle) }
+
+    func toggleStrikethrough() { toggleLineAttribute(.strikethroughStyle) }
+
+    private func toggleTrait(_ trait: UIFontDescriptor.SymbolicTraits) {
         guard let textView else { return }
-        let range = textView.selectedRange
+        let range = clamped(textView.selectedRange, length: textView.textStorage.length)
         if range.length == 0 {
-            let font = textView.typingAttributes[.font] as? UIFont ?? UIFont.preferredFont(forTextStyle: .body)
-            textView.typingAttributes[.font] = toggled(font, trait: trait)
+            let font = textView.typingAttributes[.font] as? UIFont ?? RichBlockStyle.body.font
+            let enable = !font.fontDescriptor.symbolicTraits.contains(trait)
+            textView.typingAttributes[.font] = Self.font(font, setting: trait, enabled: enable)
+            finish(textView)
             return
         }
-        textView.textStorage.beginEditing()
-        textView.textStorage.enumerateAttribute(.font, in: range) { value, subrange, _ in
-            let font = value as? UIFont ?? UIFont.preferredFont(forTextStyle: .body)
-            textView.textStorage.addAttribute(.font, value: toggled(font, trait: trait), range: subrange)
+        let first = textView.textStorage.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont
+            ?? RichBlockStyle.body.font
+        let enable = !first.fontDescriptor.symbolicTraits.contains(trait)
+        performEdit(textView) { storage in
+            storage.enumerateAttribute(.font, in: range) { value, subrange, _ in
+                let font = value as? UIFont ?? RichBlockStyle.body.font
+                storage.addAttribute(.font, value: Self.font(font, setting: trait, enabled: enable), range: subrange)
+            }
         }
-        textView.textStorage.endEditing()
         textView.selectedRange = range
-        plainText = textView.text
+        finish(textView)
     }
 
-    private func toggled(_ font: UIFont, trait: UIFontDescriptor.SymbolicTraits) -> UIFont {
+    private func toggleLineAttribute(_ key: NSAttributedString.Key) {
+        guard let textView else { return }
+        let range = clamped(textView.selectedRange, length: textView.textStorage.length)
+        if range.length == 0 {
+            let current = (textView.typingAttributes[key] as? Int) ?? 0
+            textView.typingAttributes[key] = current == 0 ? NSUnderlineStyle.single.rawValue : nil
+            finish(textView)
+            return
+        }
+        let current = (textView.textStorage.attribute(key, at: range.location, effectiveRange: nil) as? Int) ?? 0
+        performEdit(textView) { storage in
+            if current == 0 {
+                storage.addAttribute(key, value: NSUnderlineStyle.single.rawValue, range: range)
+            } else {
+                storage.removeAttribute(key, range: range)
+            }
+        }
+        textView.selectedRange = range
+        finish(textView)
+    }
+
+    func applyHighlight(_ highlight: RichHighlight) {
+        guard let textView else { return }
+        let range = clamped(textView.selectedRange, length: textView.textStorage.length)
+        if range.length == 0 {
+            textView.typingAttributes[.backgroundColor] = highlight.uiColor
+            finish(textView)
+            return
+        }
+        performEdit(textView) { storage in
+            if let color = highlight.uiColor {
+                storage.addAttribute(.backgroundColor, value: color, range: range)
+            } else {
+                storage.removeAttribute(.backgroundColor, range: range)
+            }
+        }
+        textView.selectedRange = range
+        finish(textView)
+    }
+
+    // MARK: Paragraph styles
+
+    func applyAlignment(_ alignment: RichAlignment) {
+        guard let textView else { return }
+        let selection = textView.selectedRange
+        let ranges = paragraphRanges(in: textView)
+        performEdit(textView) { storage in
+            for range in ranges where range.length > 0 {
+                let existing = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
+                let style = (existing?.mutableCopy() as? NSMutableParagraphStyle) ?? RichBlockStyle.body.paragraphStyle()
+                style.alignment = alignment.textAlignment
+                storage.addAttribute(.paragraphStyle, value: style, range: range)
+            }
+        }
+        textView.selectedRange = clamped(selection, length: textView.textStorage.length)
+        let typingExisting = textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+        let typingStyle = (typingExisting?.mutableCopy() as? NSMutableParagraphStyle) ?? RichBlockStyle.body.paragraphStyle()
+        typingStyle.alignment = alignment.textAlignment
+        textView.typingAttributes[.paragraphStyle] = typingStyle
+        finish(textView)
+    }
+
+    func applyBlockStyle(_ style: RichBlockStyle) {
+        guard let textView else { return }
+        let selection = textView.selectedRange
+        let ranges = paragraphRanges(in: textView)
+        let source = textView.textStorage.string as NSString
+        let lines = ranges.map { range in source.substring(with: range) }
+        var cursorLineIsList = false
+        performEdit(textView) { storage in
+            for (index, range) in ranges.enumerated() where range.length > 0 {
+                let isList = RichListPrefix.kind(of: lines[index]) != .none
+                if isList { cursorLineIsList = true }
+                let existing = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
+                storage.enumerateAttribute(.backgroundColor, in: range) { value, subrange, _ in
+                    if let color = value as? UIColor, color.cgColor.alpha < 0.2 {
+                        storage.removeAttribute(.backgroundColor, range: subrange)
+                    }
+                }
+                let attributes = style.attributes(list: isList)
+                if let existing, let paragraph = attributes[.paragraphStyle] as? NSMutableParagraphStyle {
+                    paragraph.alignment = existing.alignment
+                }
+                storage.addAttributes(attributes, range: range)
+                RichTextStyler.applyListAppearance(to: storage, lineRange: range)
+            }
+        }
+        textView.selectedRange = clamped(selection, length: textView.textStorage.length)
+        textView.typingAttributes = style.attributes(list: cursorLineIsList || activeListKind != .none)
+        finish(textView)
+    }
+
+    func toggleList(_ kind: RichListKind) {
+        guard let textView, kind != .none else { return }
+        let source = textView.textStorage.string as NSString
+        let selection = clamped(textView.selectedRange, length: source.length)
+        let ranges = paragraphRanges(in: textView)
+        guard let firstRange = ranges.first else { return }
+        let lines = ranges.map { range in source.substring(with: range) }
+        let removing = lines.allSatisfy { line in RichListPrefix.kind(of: line) == kind }
+
+        var startNumber = 1
+        if !removing, kind == .numbered, firstRange.location > 0 {
+            let previous = source.lineRange(for: NSRange(location: firstRange.location - 1, length: 0))
+            if let number = RichListPrefix.number(of: source.substring(with: previous)) { startNumber = number + 1 }
+        }
+        var newPrefixes: [String] = []
+        for index in ranges.indices {
+            switch kind {
+            case .checklist: newPrefixes.append(RichListPrefix.unchecked)
+            case .bullet: newPrefixes.append(RichListPrefix.bullet)
+            case .numbered: newPrefixes.append("\(startNumber + index). ")
+            case .none: newPrefixes.append("")
+            }
+        }
+
+        var deltas = Array(repeating: 0, count: ranges.count)
+        let fallbackAttributes = textView.typingAttributes
+        performEdit(textView) { storage in
+            for index in ranges.indices.reversed() {
+                let range = ranges[index]
+                let line = lines[index]
+                let oldPrefix = RichListPrefix.prefixLength(of: line)
+                let wasChecklist = RichListPrefix.kind(of: line) == .checklist
+                let contentStart = range.location + oldPrefix
+                var base: [NSAttributedString.Key: Any]
+                if contentStart < NSMaxRange(range), contentStart < storage.length {
+                    base = storage.attributes(at: contentStart, effectiveRange: nil)
+                } else if range.length > 0, range.location < storage.length {
+                    base = storage.attributes(at: range.location, effectiveRange: nil)
+                } else {
+                    base = fallbackAttributes
+                }
+                base.removeValue(forKey: .strikethroughStyle)
+                let baseFont = base[.font] as? UIFont ?? RichBlockStyle.body.font
+                base[.foregroundColor] = RichBlockStyle.detect(font: baseFont,
+                                                               paragraph: base[.paragraphStyle] as? NSParagraphStyle).foreground
+
+                if oldPrefix > 0 {
+                    storage.deleteCharacters(in: NSRange(location: range.location, length: oldPrefix))
+                }
+                var inserted = 0
+                if !removing {
+                    let prefix = RichTextStyler.prefixAttributed(newPrefixes[index], kind: kind, base: base)
+                    storage.insert(prefix, at: range.location)
+                    inserted = prefix.length
+                }
+                deltas[index] = inserted - oldPrefix
+                let newLength = range.length + deltas[index]
+                guard newLength > 0 else { continue }
+                let lineRange = NSRange(location: range.location, length: newLength)
+                let existing = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
+                let paragraph = (existing?.mutableCopy() as? NSMutableParagraphStyle) ?? RichBlockStyle.body.paragraphStyle()
+                paragraph.headIndent = paragraph.firstLineHeadIndent + (removing ? 0 : RichListPrefix.hangingIndent)
+                storage.addAttribute(.paragraphStyle, value: paragraph, range: lineRange)
+                if removing {
+                    let content = RichTextStyler.contentRange(of: lineRange, in: storage.string as NSString)
+                    if wasChecklist, content.length > 0 {
+                        storage.removeAttribute(.strikethroughStyle, range: content)
+                        if let color = base[.foregroundColor] {
+                            storage.addAttribute(.foregroundColor, value: color, range: content)
+                        }
+                    }
+                } else {
+                    RichTextStyler.applyListAppearance(to: storage, lineRange: lineRange)
+                }
+            }
+        }
+
+        let length = textView.textStorage.length
+        if selection.length == 0 {
+            let firstPrefixLength = removing ? 0 : (newPrefixes.first.map { ($0 as NSString).length } ?? 0)
+            let location = max(firstRange.location + firstPrefixLength, selection.location + (deltas.first ?? 0))
+            textView.selectedRange = NSRange(location: min(location, length), length: 0)
+        } else {
+            let total = deltas.reduce(0, +)
+            let end = (ranges.last.map { NSMaxRange($0) } ?? firstRange.location) + total
+            textView.selectedRange = clamped(NSRange(location: firstRange.location,
+                                                     length: max(0, end - firstRange.location)), length: length)
+        }
+        var typing = textView.typingAttributes
+        typing.removeValue(forKey: .strikethroughStyle)
+        let typingFont = typing[.font] as? UIFont ?? RichBlockStyle.body.font
+        typing[.foregroundColor] = RichBlockStyle.detect(font: typingFont,
+                                                         paragraph: typing[.paragraphStyle] as? NSParagraphStyle).foreground
+        textView.typingAttributes = typing
+        finish(textView)
+    }
+
+    func toggleCheckbox(lineRange: NSRange) {
+        guard let textView else { return }
+        let storage = textView.textStorage
+        guard lineRange.length >= 2, NSMaxRange(lineRange) <= storage.length else { return }
+        let marker = (storage.string as NSString).substring(with: NSRange(location: lineRange.location, length: 2))
+        let nowChecked: Bool
+        if marker == RichListPrefix.unchecked {
+            nowChecked = true
+        } else if marker == RichListPrefix.checked {
+            nowChecked = false
+        } else {
+            return
+        }
+        let selection = textView.selectedRange
+        performEdit(textView) { storage in
+            let attributes = storage.attributes(at: lineRange.location, effectiveRange: nil)
+            let glyph = nowChecked ? RichListPrefix.checkedGlyph : RichListPrefix.uncheckedGlyph
+            storage.replaceCharacters(in: NSRange(location: lineRange.location, length: 1),
+                                      with: NSAttributedString(string: glyph, attributes: attributes))
+            RichTextStyler.applyListAppearance(to: storage, lineRange: lineRange)
+        }
+        textView.selectedRange = clamped(selection, length: storage.length)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        finish(textView)
+    }
+
+    // MARK: Return key behaviour
+
+    /// Continues checklists / bullets / numbers on Return, exits a list on an empty item,
+    /// and drops back to body text after a heading. Returns false when the edit was handled here.
+    func handleReturn(in textView: UITextView, at location: Int) -> Bool {
+        let storage = textView.textStorage
+        let source = storage.string as NSString
+        let safeLocation = min(location, source.length)
+        let lineRange = source.lineRange(for: NSRange(location: safeLocation, length: 0))
+        let content = RichTextStyler.contentRange(of: lineRange, in: source)
+        let line = source.substring(with: content)
+        let kind = RichListPrefix.kind(of: line)
+        let prefixLength = RichListPrefix.prefixLength(of: line)
+
+        if kind != .none, safeLocation >= lineRange.location + prefixLength {
+            let itemText = (line as NSString).substring(from: prefixLength).trimmingCharacters(in: .whitespaces)
+            if itemText.isEmpty {
+                performEdit(textView) { storage in
+                    storage.deleteCharacters(in: NSRange(location: lineRange.location, length: prefixLength))
+                    let remaining = lineRange.length - prefixLength
+                    if remaining > 0,
+                       let current = storage.attribute(.paragraphStyle, at: lineRange.location, effectiveRange: nil) as? NSParagraphStyle,
+                       let paragraph = current.mutableCopy() as? NSMutableParagraphStyle {
+                        paragraph.headIndent = paragraph.firstLineHeadIndent
+                        storage.addAttribute(.paragraphStyle, value: paragraph,
+                                             range: NSRange(location: lineRange.location, length: remaining))
+                    }
+                }
+                textView.selectedRange = NSRange(location: lineRange.location, length: 0)
+                textView.typingAttributes = RichBlockStyle.body.attributes()
+                finish(textView, scroll: true)
+                return false
+            }
+
+            let nextPrefix: String
+            switch kind {
+            case .checklist: nextPrefix = RichListPrefix.unchecked
+            case .bullet: nextPrefix = RichListPrefix.bullet
+            case .numbered: nextPrefix = "\((RichListPrefix.number(of: line) ?? 0) + 1). "
+            case .none: nextPrefix = ""
+            }
+            var base = textView.typingAttributes
+            base.removeValue(forKey: .strikethroughStyle)
+            let paragraph = storage.attribute(.paragraphStyle, at: lineRange.location, effectiveRange: nil) as? NSParagraphStyle
+            if let paragraph { base[.paragraphStyle] = paragraph }
+            let font = base[.font] as? UIFont ?? RichBlockStyle.body.font
+            base[.foregroundColor] = RichBlockStyle.detect(font: font, paragraph: paragraph).foreground
+            let insertion = NSMutableAttributedString(string: "\n", attributes: base)
+            insertion.append(RichTextStyler.prefixAttributed(nextPrefix, kind: kind, base: base))
+            performEdit(textView) { storage in
+                storage.insert(insertion, at: safeLocation)
+                let updated = storage.string as NSString
+                let newLine = updated.lineRange(for: NSRange(location: min(safeLocation + 1, updated.length), length: 0))
+                RichTextStyler.applyListAppearance(to: storage, lineRange: newLine)
+            }
+            textView.selectedRange = NSRange(location: min(safeLocation + insertion.length, storage.length), length: 0)
+            textView.typingAttributes = base
+            finish(textView, scroll: true)
+            return false
+        }
+
+        guard safeLocation == NSMaxRange(content), content.length > 0 else { return true }
+        let attributes = textView.typingAttributes
+        let font = attributes[.font] as? UIFont ?? RichBlockStyle.body.font
+        let style = RichBlockStyle.detect(font: font, paragraph: attributes[.paragraphStyle] as? NSParagraphStyle)
+        guard [RichBlockStyle.title, .heading, .subheading].contains(style) else { return true }
+        performEdit(textView) { storage in
+            storage.insert(NSAttributedString(string: "\n", attributes: attributes), at: safeLocation)
+        }
+        textView.selectedRange = NSRange(location: min(safeLocation + 1, storage.length), length: 0)
+        textView.typingAttributes = RichBlockStyle.body.attributes()
+        finish(textView, scroll: true)
+        return false
+    }
+
+    // MARK: Inserts
+
+    func insertDivider() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.paragraphSpacing = 6
+        paragraph.paragraphSpacingBefore = 6
+        let divider = NSAttributedString(string: String(repeating: "─", count: 16), attributes: [
+            .font: UIFont.systemFont(ofSize: 13, weight: .regular),
+            .foregroundColor: UIColor(Palette.muted).withAlphaComponent(0.6),
+            .paragraphStyle: paragraph
+        ])
+        insertBlock(divider)
+    }
+
+    func insertTable(_ preset: RichTablePreset) {
+        let columnWidth: CGFloat = preset.columns >= 3 ? 104 : 150
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 4
+        paragraph.paragraphSpacing = 2
+        paragraph.tabStops = (1..<preset.columns).map { index in
+            NSTextTab(textAlignment: .left, location: CGFloat(index) * columnWidth)
+        }
+        paragraph.defaultTabInterval = columnWidth
+
+        let header = (1...preset.columns).map { index in L("栏目 \(index)", "Column \(index)") }.joined(separator: "\t")
+        let rule = Array(repeating: "────────", count: preset.columns).joined(separator: "\t")
+        let cellText = L("内容", "Text")
+        let row = Array(repeating: cellText, count: preset.columns).joined(separator: "\t")
+
+        let table = NSMutableAttributedString()
+        table.append(NSAttributedString(string: header + "\n", attributes: [
+            .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+            .foregroundColor: UIColor(Palette.accent),
+            .backgroundColor: UIColor(Palette.accent).withAlphaComponent(0.10),
+            .paragraphStyle: paragraph
+        ]))
+        table.append(NSAttributedString(string: rule + "\n", attributes: [
+            .font: UIFont.systemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: UIColor(Palette.muted).withAlphaComponent(0.6),
+            .paragraphStyle: paragraph
+        ]))
+        for rowIndex in 0..<preset.rows {
+            let isLast = rowIndex == preset.rows - 1
+            table.append(NSAttributedString(string: row + (isLast ? "" : "\n"), attributes: [
+                .font: UIFont.systemFont(ofSize: 15, weight: .regular),
+                .foregroundColor: UIColor(Palette.ink),
+                .paragraphStyle: paragraph
+            ]))
+        }
+        let firstCell = (header as NSString).length + 1 + (rule as NSString).length + 1
+        insertBlock(table, selectOffset: firstCell, selectLength: (cellText as NSString).length)
+    }
+
+    func insertTimestamp() {
+        guard let textView else { return }
+        let storage = textView.textStorage
+        let range = clamped(textView.selectedRange, length: storage.length)
+        let original = textView.typingAttributes
+        var stampAttributes = original
+        stampAttributes.removeValue(forKey: .strikethroughStyle)
+        stampAttributes[.foregroundColor] = UIColor(Palette.accent)
+        let font = original[.font] as? UIFont ?? RichBlockStyle.body.font
+        stampAttributes[.font] = Self.font(font, setting: .traitBold, enabled: true)
+        let stamp = Date.now.travelText("yyyy年M月d日 HH:mm", in: .current)
+        let insertion = NSMutableAttributedString(string: stamp, attributes: stampAttributes)
+        insertion.append(NSAttributedString(string: " ", attributes: original))
+        performEdit(textView) { storage in
+            storage.replaceCharacters(in: range, with: insertion)
+        }
+        textView.selectedRange = NSRange(location: min(range.location + insertion.length, storage.length), length: 0)
+        textView.typingAttributes = original
+        finish(textView, scroll: true)
+    }
+
+    private func insertBlock(_ block: NSAttributedString, selectOffset: Int? = nil, selectLength: Int = 0) {
+        guard let textView else { return }
+        let storage = textView.textStorage
+        let range = clamped(textView.selectedRange, length: storage.length)
+        let source = storage.string as NSString
+        let bodyAttributes = RichBlockStyle.body.attributes()
+        let content = NSMutableAttributedString()
+        if range.location > 0, source.character(at: range.location - 1) != 10 {
+            content.append(NSAttributedString(string: "\n", attributes: bodyAttributes))
+        }
+        let leading = content.length
+        content.append(block)
+        let end = NSMaxRange(range)
+        let appendsTrailingNewline = end >= source.length || source.character(at: end) != 10
+        if appendsTrailingNewline {
+            content.append(NSAttributedString(string: "\n", attributes: bodyAttributes))
+        }
+        performEdit(textView) { storage in
+            storage.replaceCharacters(in: range, with: content)
+        }
+        let caret: NSRange
+        if let selectOffset {
+            caret = NSRange(location: range.location + leading + selectOffset, length: selectLength)
+        } else {
+            caret = NSRange(location: range.location + content.length + (appendsTrailingNewline ? 0 : 1), length: 0)
+        }
+        textView.selectedRange = clamped(caret, length: storage.length)
+        if selectOffset == nil {
+            textView.typingAttributes = bodyAttributes
+        }
+        finish(textView, scroll: true)
+    }
+
+    // MARK: Undo / keyboard
+
+    func undo() {
+        guard let textView, let manager = textView.undoManager, manager.canUndo else { return }
+        manager.undo()
+        hasEdits = true
+        finish(textView)
+    }
+
+    func redo() {
+        guard let textView, let manager = textView.undoManager, manager.canRedo else { return }
+        manager.redo()
+        hasEdits = true
+        finish(textView)
+    }
+
+    func dismissKeyboard() {
+        textView?.resignFirstResponder()
+    }
+
+    // MARK: Helpers
+
+    /// Applies a programmatic edit and registers a snapshot so it can be undone / redone.
+    private func performEdit(_ textView: UITextView, _ body: (NSTextStorage) -> Void) {
+        let snapshot = NSAttributedString(attributedString: textView.textStorage)
+        let selection = textView.selectedRange
+        textView.textStorage.beginEditing()
+        body(textView.textStorage)
+        textView.textStorage.endEditing()
+        registerUndo(on: textView, snapshot: snapshot, selection: selection)
+        hasEdits = true
+    }
+
+    private func registerUndo(on textView: UITextView, snapshot: NSAttributedString, selection: NSRange) {
+        guard let manager = textView.undoManager else { return }
+        manager.registerUndo(withTarget: textView) { [weak self] view in
+            MainActor.assumeIsolated {
+                self?.restore(snapshot, selection: selection, in: view)
+            }
+        }
+    }
+
+    private func restore(_ snapshot: NSAttributedString, selection: NSRange, in textView: UITextView) {
+        let current = NSAttributedString(attributedString: textView.textStorage)
+        let currentSelection = textView.selectedRange
+        textView.textStorage.setAttributedString(snapshot)
+        textView.selectedRange = clamped(selection, length: textView.textStorage.length)
+        registerUndo(on: textView, snapshot: current, selection: currentSelection)
+        hasEdits = true
+        syncState(from: textView)
+    }
+
+    private func finish(_ textView: UITextView, scroll: Bool = false) {
+        syncState(from: textView)
+        if scroll {
+            textView.scrollRangeToVisible(textView.selectedRange)
+        }
+    }
+
+    private func clamped(_ range: NSRange, length: Int) -> NSRange {
+        let location = min(max(0, range.location), length)
+        return NSRange(location: location, length: max(0, min(range.length, length - location)))
+    }
+
+    private func paragraphRanges(in textView: UITextView) -> [NSRange] {
+        let source = textView.textStorage.string as NSString
+        let selection = clamped(textView.selectedRange, length: source.length)
+        let whole = source.lineRange(for: selection)
+        var result: [NSRange] = []
+        var cursor = whole.location
+        repeat {
+            let line = source.lineRange(for: NSRange(location: cursor, length: 0))
+            result.append(line)
+            if NSMaxRange(line) <= cursor { break }
+            cursor = NSMaxRange(line)
+        } while cursor < NSMaxRange(whole)
+        return result
+    }
+
+    private static func font(_ font: UIFont, setting trait: UIFontDescriptor.SymbolicTraits, enabled: Bool) -> UIFont {
         var traits = font.fontDescriptor.symbolicTraits
-        if traits.contains(trait) { traits.remove(trait) } else { traits.insert(trait) }
+        if enabled { traits.insert(trait) } else { traits.remove(trait) }
         guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return font }
         return UIFont(descriptor: descriptor, size: font.pointSize)
     }
-
-    private func paragraphRange(in textView: UITextView) -> NSRange {
-        let source = textView.text as NSString
-        let selection = textView.selectedRange
-        let location = min(selection.location, source.length)
-        let length = min(selection.length, source.length - location)
-        return source.lineRange(for: NSRange(location: location, length: length))
-    }
-
-    private func lineRanges(in source: NSString, range: NSRange) -> [NSRange] {
-        if range.length == 0 { return [range] }
-        var result: [NSRange] = []
-        var location = range.location
-        while location < NSMaxRange(range) {
-            let line = source.lineRange(for: NSRange(location: location, length: 0))
-            result.append(line)
-            guard NSMaxRange(line) > location else { break }
-            location = NSMaxRange(line)
-        }
-        return result
-    }
 }
 
+// MARK: - Rich text storage
+
+/// Notes are stored as RTF (dark-mode safe after normalisation). Notes saved by
+/// earlier builds as HTML are still decoded and upgraded transparently on next save.
+@MainActor
 private enum RichTextCodec {
+    private static let rtfSignature = Data([0x7B, 0x5C, 0x72, 0x74, 0x66])
+
     static func decode(_ data: Data, fallback: String) -> NSAttributedString {
-        if !data.isEmpty,
-           let decoded = try? NSAttributedString(
-            data: data,
-            options: [
-                .documentType: NSAttributedString.DocumentType.html,
-                .characterEncoding: String.Encoding.utf8.rawValue
-            ],
-            documentAttributes: nil
-           ) {
-            return decoded
+        if !data.isEmpty {
+            let isRTF = data.starts(with: rtfSignature)
+            let options: [NSAttributedString.DocumentReadingOptionKey: Any] = isRTF
+                ? [.documentType: NSAttributedString.DocumentType.rtf]
+                : [.documentType: NSAttributedString.DocumentType.html,
+                   .characterEncoding: String.Encoding.utf8.rawValue]
+            if let decoded = try? NSAttributedString(data: data, options: options, documentAttributes: nil) {
+                return normalize(decoded)
+            }
         }
-        return NSAttributedString(string: fallback, attributes: RichTextModel.baseAttributes)
+        return NSAttributedString(string: fallback, attributes: RichBlockStyle.body.attributes())
     }
 
     static func encode(_ attributed: NSAttributedString) -> Data {
         let range = NSRange(location: 0, length: attributed.length)
+        guard range.length > 0 else { return Data() }
         return (try? attributed.data(from: range, documentAttributes: [
-            .documentType: NSAttributedString.DocumentType.html,
-            .characterEncoding: String.Encoding.utf8.rawValue
+            .documentType: NSAttributedString.DocumentType.rtf
         ])) ?? Data()
+    }
+
+    /// Restores adaptive colours and system fonts that RTF / HTML round-trips bake in.
+    private static func normalize(_ source: NSAttributedString) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: source)
+        while result.length > 0 {
+            let last = (result.string as NSString).character(at: result.length - 1)
+            guard last == 10 || last == 13 || last == 0x2028 || last == 0x2029 else { break }
+            result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1))
+        }
+        let full = NSRange(location: 0, length: result.length)
+        guard full.length > 0 else { return result }
+
+        let ink = UIColor(Palette.ink)
+        result.enumerateAttribute(.foregroundColor, in: full) { value, range, _ in
+            guard let color = value as? UIColor else {
+                result.addAttribute(.foregroundColor, value: ink, range: range)
+                return
+            }
+            if isMonochromeExtreme(color) {
+                result.addAttribute(.foregroundColor, value: ink, range: range)
+            }
+        }
+        result.enumerateAttribute(.backgroundColor, in: full) { value, range, _ in
+            guard let color = value as? UIColor else { return }
+            let alpha = color.cgColor.alpha
+            if alpha < 0.05 || isMonochromeExtreme(color) {
+                result.removeAttribute(.backgroundColor, range: range)
+            } else if alpha > 0.45 {
+                result.addAttribute(.backgroundColor, value: color.withAlphaComponent(0.28), range: range)
+            }
+        }
+        result.enumerateAttribute(.font, in: full) { value, range, _ in
+            result.addAttribute(.font, value: normalizedFont(value as? UIFont), range: range)
+        }
+        RichTextStyler.applyListAppearanceToAllLines(result)
+        return result
+    }
+
+    private static func isMonochromeExtreme(_ color: UIColor) -> Bool {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        if color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+            let darkest = max(red, green, blue) < 0.16
+            let lightest = min(red, green, blue) > 0.88
+            return darkest || lightest
+        }
+        var white: CGFloat = 0
+        if color.getWhite(&white, alpha: &alpha) {
+            return white < 0.16 || white > 0.88
+        }
+        return false
+    }
+
+    private static func normalizedFont(_ font: UIFont?) -> UIFont {
+        guard let font else { return RichBlockStyle.body.font }
+        let traits = font.fontDescriptor.symbolicTraits
+        let name = (font.fontName + " " + font.familyName).lowercased()
+        let size = font.pointSize < 11 ? RichBlockStyle.body.font.pointSize : min(font.pointSize, 40)
+        let isMono = traits.contains(.traitMonoSpace) || name.contains("mono")
+            || name.contains("courier") || name.contains("menlo")
+        let isBold = traits.contains(.traitBold)
+        let isItalic = traits.contains(.traitItalic)
+        var base: UIFont
+        if isMono {
+            base = UIFont.monospacedSystemFont(ofSize: size, weight: isBold ? .semibold : .regular)
+        } else {
+            let weight: UIFont.Weight = isBold ? (size >= 24 ? .bold : .semibold) : .regular
+            base = UIFont.systemFont(ofSize: size, weight: weight)
+        }
+        if isItalic,
+           let descriptor = base.fontDescriptor.withSymbolicTraits(base.fontDescriptor.symbolicTraits.union(.traitItalic)) {
+            base = UIFont(descriptor: descriptor, size: size)
+        }
+        return base
     }
 }
 
@@ -1342,24 +2895,30 @@ private struct WalletPage: View {
 
     private var modeAndControlBar: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 4) {
-                ForEach(WalletGroupingMode.allCases) { mode in
-                    let active = grouping == mode
-                    Button {
-                        withAnimation(motion) { groupingRaw = mode.rawValue }
-                    } label: {
-                        Label(mode.label, systemImage: mode.icon)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(active ? Palette.background : Palette.ink)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(active ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Color.clear), in: .capsule)
+            GlassEffectContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach(WalletGroupingMode.allCases) { mode in
+                        let active = grouping == mode
+                        Button {
+                            withAnimation(motion) { groupingRaw = mode.rawValue }
+                        } label: {
+                            Label(mode.label, systemImage: mode.icon)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(active ? Palette.accent : Palette.ink)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .contentShape(.capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(
+                            active
+                                ? .regular.tint(Palette.accent.opacity(isDark ? 0.42 : 0.22)).interactive()
+                                : .regular.interactive(),
+                            in: .capsule
+                        )
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(4)
-            .glassEffect(.regular, in: .capsule)
 
             Spacer(minLength: 4)
 
@@ -1860,6 +3419,18 @@ private struct WalletPage: View {
         context.insert(doc)
         do {
             try context.commitToolChange()
+            if grouping == .content {
+                if let selected = selectedCategoryFilter, selected != categoryID {
+                    selectedCategoryFilter = categoryID
+                }
+                _ = expandedDeckIDs.insert("cat-\(categoryID)")
+            } else {
+                let targetScope: WalletTripScope = draft.tripID.map { .trip($0) } ?? .general
+                if let selected = selectedTripFilter, selected != targetScope {
+                    selectedTripFilter = nil
+                }
+                _ = expandedDeckIDs.insert(targetScope.id)
+            }
             return true
         } catch {
             self.error = L("未能保存卡片，请重试。", "Couldn't save card. Please try again.")
@@ -2549,6 +4120,8 @@ private struct WalletCardEditorSheet: View {
     @State private var showingNewCategory = false
     @State private var confirmingDelete = false
     @State private var error: String?
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
 
     init(editingCard: WalletCardItem?,
          initialCategoryID: String?,
@@ -2597,9 +4170,7 @@ private struct WalletCardEditorSheet: View {
     }
 
     private var canSave: Bool {
-        guard !busy, !name.trimmed.isEmpty else { return false }
-        if isStopTicket { return true }
-        return data != nil || !referenceCode.trimmed.isEmpty || !note.trimmed.isEmpty
+        !busy && !name.trimmed.isEmpty
     }
 
     var body: some View {
@@ -2614,6 +4185,14 @@ private struct WalletCardEditorSheet: View {
                     Section {
                         PhotosPicker(selection: $photo, matching: .images) {
                             Label("从相册选择图片", systemImage: "photo")
+                        }
+                        Button {
+                            CameraPermission.requestAndPresent(
+                                onReady: { showingCamera = true },
+                                onIssue: { cameraIssue = $0 }
+                            )
+                        } label: {
+                            Label("现场拍摄照片", systemImage: "camera")
                         }
                         Button("从文件导入图片或 PDF", systemImage: "folder") { importing = true }
                         if busy {
@@ -2693,6 +4272,22 @@ private struct WalletCardEditorSheet: View {
                     }
                 }
             }
+            .onChange(of: photo) { _, picked in
+                guard let picked else { return }
+                busy = true
+                Task { @MainActor in
+                    defer { busy = false; self.photo = nil }
+                    do {
+                        guard let bytes = try await picked.loadTransferable(type: Data.self) else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        try prepare(bytes, suggestedName: L("旅行凭证", "Travel Pass"), pdf: false)
+                    } catch {
+                        self.error = L("无法读取所选照片。", "Couldn't load the selected photo.")
+                    }
+                }
+            }
+            .toolError($error)
             .navigationTitle(LocalizedStringKey(editingCard == nil ? "添加票券或证件" : "编辑卡片"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2728,35 +4323,29 @@ private struct WalletCardEditorSheet: View {
                 } catch CocoaError.userCancelled { }
                 catch { self.error = L("无法读取该文件，请选择可打开的 PDF 或图片。", "Couldn't read file. Please choose a valid PDF or image.") }
             }
-            .task(id: photo) {
-                guard let photo else { return }
-                busy = true
-                defer { busy = false; self.photo = nil }
-                do {
-                    guard let bytes = try await photo.loadTransferable(type: Data.self) else {
-                        throw CocoaError(.fileReadCorruptFile)
-                    }
-                    try Task.checkCancellation()
-                    try prepare(bytes, suggestedName: L("旅行凭证", "Travel Pass"), pdf: false)
-                } catch {
-                    if !Task.isCancelled { self.error = L("无法读取所选照片。", "Couldn't load the selected photo.") }
-                }
+        }
+        .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+            if let compressed = ImportedPhoto.optimizedData(image, maximumSize: 2800, preserveDetail: true) {
+                data = compressed
+                isPDF = false
+                if name.trimmed.isEmpty { name = L("现场拍摄凭证", "Captured Pass") }
+            } else {
+                error = L("无法读取拍摄的照片。", "Couldn't process the captured photo.")
             }
-            .toolError($error)
-            .alert("移除这张卡片？", isPresented: $confirmingDelete) {
-                Button("取消", role: .cancel) {}
-                Button("移除", role: .destructive) {
-                    if let editingCard {
-                        onDeleteCard(editingCard)
-                    }
-                    dismiss()
-                }
-            } message: {
+        }
+        .alert("移除这张卡片？", isPresented: $confirmingDelete) {
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive) {
                 if let editingCard {
-                    Text(editingCard.isFromItinerary
-                         ? "「\(editingCard.title)」关联自行程，移除后也会同步从对应行程中删除。"
-                         : "「\(editingCard.title)」将从票券与证件夹永久移除。")
+                    onDeleteCard(editingCard)
                 }
+                dismiss()
+            }
+        } message: {
+            if let editingCard {
+                Text(editingCard.isFromItinerary
+                     ? "「\(editingCard.title)」关联自行程，移除后也会同步从对应行程中删除。"
+                     : "「\(editingCard.title)」将从票券与证件夹永久移除。")
             }
         }
     }
@@ -2770,7 +4359,11 @@ private struct WalletCardEditorSheet: View {
                     categoryID: categoryID, tripID: tripID, toneOverride: toneOverride,
                     isPinned: isPinned, data: data, isPDF: isPDF
                 )
-                if onUpdateDocument(doc, draft) { dismiss() }
+                if onUpdateDocument(doc, draft) {
+                    dismiss()
+                } else {
+                    error = L("未能更新卡片，请重试。", "Couldn't update card. Please try again.")
+                }
             case .stopTicket(let ticketTripID, _, let stopID, _, _, _, let stopBooking, var ticket):
                 ticket.title = name.trimmed
                 ticket.walletCategoryID = categoryStore.resolvedCategoryID(categoryID)
@@ -2787,7 +4380,11 @@ private struct WalletCardEditorSheet: View {
                 } else {
                     ticket.walletPinnedAt = nil
                 }
-                if onUpdateStopTicket((ticketTripID, stopID, ticket.id), ticket) { dismiss() }
+                if onUpdateStopTicket((ticketTripID, stopID, ticket.id), ticket) {
+                    dismiss()
+                } else {
+                    error = L("未能更新行程票券，请重试。", "Couldn't update trip ticket. Please try again.")
+                }
             }
         } else {
             let draft = WalletDocumentDraft(
@@ -2795,7 +4392,11 @@ private struct WalletCardEditorSheet: View {
                 categoryID: categoryID, tripID: tripID, toneOverride: toneOverride,
                 isPinned: isPinned, data: data, isPDF: isPDF
             )
-            if onSaveDocument(draft) { dismiss() }
+            if onSaveDocument(draft) {
+                dismiss()
+            } else {
+                error = L("未能保存卡片，请重试。", "Couldn't save card. Please try again.")
+            }
         }
     }
 
@@ -3222,11 +4823,38 @@ final class TravelLedgerStore {
     }
 
     private static func sorted(_ list: [TravelLedgerBook]) -> [TravelLedgerBook] {
-        list.sorted { lhs, rhs in
+        let active = list.filter { !$0.isArchived }.sorted { lhs, rhs in
             if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            switch (lhs.listPosition, rhs.listPosition) {
+            case (let lPos?, let rPos?) where lPos != rPos: return lPos < rPos
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: break
+            }
             if let lPin = lhs.pinnedAt, let rPin = rhs.pinnedAt, lPin != rPin { return lPin > rPin }
             return lhs.updatedAt > rhs.updatedAt
         }
+        let archived = list.filter(\.isArchived).sorted { lhs, rhs in
+            switch (lhs.listPosition, rhs.listPosition) {
+            case (let lPos?, let rPos?) where lPos != rPos: return lPos < rPos
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: break
+            }
+            let lArch = lhs.archivedAt ?? lhs.updatedAt
+            let rArch = rhs.archivedAt ?? rhs.updatedAt
+            if lArch != rArch { return lArch > rArch }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+        return active + archived
+    }
+
+    var activeBooks: [TravelLedgerBook] {
+        books.filter { !$0.isArchived }
+    }
+
+    var archivedBooks: [TravelLedgerBook] {
+        books.filter(\.isArchived)
     }
 
     func migrateLegacyExpensesIfNeeded(_ expenses: [TravelExpense]) {
@@ -3277,16 +4905,66 @@ final class TravelLedgerStore {
         persist()
     }
 
-    func deleteBook(_ id: UUID) {
+    @discardableResult
+    func deleteBook(_ id: UUID) -> Bool {
+        let countBefore = books.count
         books.removeAll { $0.id == id }
+        guard books.count != countBefore else { return false }
         persist()
+        return true
     }
 
-    func togglePin(_ id: UUID) {
-        guard let idx = books.firstIndex(where: { $0.id == id }) else { return }
+    @discardableResult
+    func togglePin(_ id: UUID) -> Bool {
+        guard let idx = books.firstIndex(where: { $0.id == id }), !books[idx].isArchived else { return false }
         books[idx].isPinned.toggle()
         books[idx].pinnedAt = books[idx].isPinned ? .now : nil
+        books[idx].listPosition = nil
         persist()
+        return true
+    }
+
+    @discardableResult
+    func archiveBook(_ id: UUID) -> Bool {
+        guard let idx = books.firstIndex(where: { $0.id == id }), !books[idx].isArchived else { return false }
+        for index in books.indices where books[index].isArchived {
+            if let pos = books[index].listPosition { books[index].listPosition = pos + 1 }
+        }
+        books[idx].archivedAt = .now
+        books[idx].isPinned = false
+        books[idx].pinnedAt = nil
+        books[idx].listPosition = 0
+        books[idx].updatedAt = .now
+        persist()
+        return true
+    }
+
+    @discardableResult
+    func restoreBook(_ id: UUID) -> Bool {
+        guard let idx = books.firstIndex(where: { $0.id == id }), books[idx].isArchived else { return false }
+        for index in books.indices where !books[index].isArchived {
+            if let pos = books[index].listPosition { books[index].listPosition = pos + 1 }
+        }
+        books[idx].archivedAt = nil
+        books[idx].listPosition = 0
+        books[idx].updatedAt = .now
+        persist()
+        return true
+    }
+
+    @discardableResult
+    func reorderBooks(_ orderedIDs: [UUID], in group: TravelLedgerBook.ListGroup) -> Bool {
+        let rank = Dictionary(uniqueKeysWithValues: orderedIDs.enumerated().map { ($0.element, $0.offset) })
+        var changed = false
+        for index in books.indices where books[index].listGroup == group {
+            if let pos = rank[books[index].id], books[index].listPosition != pos {
+                books[index].listPosition = pos
+                changed = true
+            }
+        }
+        guard changed else { return false }
+        persist()
+        return true
     }
 
     func addEntry(_ entry: LedgerEntry, to bookID: UUID) {
@@ -3326,20 +5004,51 @@ private enum LedgerBookTab: String, CaseIterable, Identifiable {
     }
 }
 
+private enum LedgerLibraryRow: Identifiable {
+    case overview
+    case empty
+    case activeBook(TravelLedgerBook)
+    case archiveShelf
+    case archivedBook(TravelLedgerBook)
+
+    var id: String {
+        switch self {
+        case .overview: "overview"
+        case .empty: "empty"
+        case .activeBook(let book), .archivedBook(let book): "book-\(book.id.uuidString)"
+        case .archiveShelf: "archiveShelf"
+        }
+    }
+
+    var book: TravelLedgerBook? {
+        switch self {
+        case .activeBook(let book), .archivedBook(let book): book
+        case .overview, .empty, .archiveShelf: nil
+        }
+    }
+}
+
 private struct ExpensePage: View {
     @Environment(TripStore.self) private var tripStore
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \TravelExpense.added, order: .reverse) private var legacyExpenses: [TravelExpense]
     @AppStorage(TravelHomeCurrency.storageKey) private var homeCurrency = TravelHomeCurrency.defaultCode
 
     @State private var ledgerStore = TravelLedgerStore.shared
     @State private var showInHomeCurrency = false
+    @State private var archiveExpanded = false
+    @State private var openedBookID: UUID?
     @State private var creatingBook = false
     @State private var editingBook: TravelLedgerBook?
     @State private var pendingDeleteBook: TravelLedgerBook?
+    @State private var shrinkingBookID: UUID?
+    @State private var hiddenBookID: UUID?
 
     private var isDark: Bool { colorScheme == .dark }
     private var cachedRates: [String: Double] { TravelYahooRateBridge.cachedPairs() }
+    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.36) }
+    private var busy: Bool { shrinkingBookID != nil || hiddenBookID != nil }
 
     private var totalInHomeCurrency: Double {
         ledgerStore.books.reduce(0) { sum, book in
@@ -3353,52 +5062,61 @@ private struct ExpensePage: View {
 
     var body: some View {
         let lang = LanguageManager.shared.current
-        ScrollView {
-            VStack(spacing: 16) {
-                overviewBanner(language: lang)
+        let active = ledgerStore.activeBooks
+        let archived = ledgerStore.archivedBooks
+        let rows = rowsForDisplay(active: active, archived: archived)
 
-                if ledgerStore.books.isEmpty {
+        return List {
+            ForEach(rows) { entry in
+                switch entry {
+                case .overview:
+                    overviewBanner(language: lang)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 18, bottom: 8, trailing: 18))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(true)
+                        .frame(maxWidth: 640)
+                        .frame(maxWidth: .infinity)
+                case .empty:
                     emptyShelf(language: lang)
-                } else {
-                    VStack(spacing: 12) {
-                        ForEach(ledgerStore.books) { book in
-                            NavigationLink {
-                                LedgerBookDetailPage(bookID: book.id)
-                            } label: {
-                                LedgerBookRowCard(
-                                    book: book,
-                                    linkedTrip: book.linkedTripID.flatMap { tripStore.trip($0) },
-                                    displayCurrency: showInHomeCurrency ? homeCurrency : book.defaultCurrency,
-                                    homeCurrency: homeCurrency,
-                                    cachedRates: cachedRates,
-                                    language: lang
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button(L("编辑账本", "Edit Book", language: lang), systemImage: "pencil") {
-                                    editingBook = book
-                                }
-                                Button(book.isPinned ? L("取消置顶", "Unpin", language: lang) : L("置顶账本", "Pin Book", language: lang),
-                                       systemImage: book.isPinned ? "pin.slash" : "pin") {
-                                    ledgerStore.togglePin(book.id)
-                                }
-                                Button(L("删除账本", "Delete Book", language: lang), systemImage: "trash", role: .destructive) {
-                                    pendingDeleteBook = book
-                                }
-                            }
-                        }
-                    }
+                        .listRowInsets(EdgeInsets(top: 6, leading: 18, bottom: 12, trailing: 18))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(true)
+                        .frame(maxWidth: 640)
+                        .frame(maxWidth: .infinity)
+                case .activeBook(let book):
+                    bookRow(book, activeCount: active.count, archivedCount: archived.count, language: lang)
+                case .archiveShelf:
+                    archiveShelf(archived, showsDivider: !active.isEmpty, language: lang)
+                        .listRowInsets(EdgeInsets(top: active.isEmpty ? 6 : 16, leading: 18, bottom: 10, trailing: 18))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(true)
+                case .archivedBook(let book):
+                    bookRow(book, activeCount: active.count, archivedCount: archived.count, language: lang)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
+            .onMove { offsets, destination in
+                moveRows(rows, from: offsets, to: destination)
+            }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
+        .contentMargins(.bottom, 24, for: .scrollContent)
+        .animation(motion, value: rows.map(\.id))
         .background { TravelBackground() }
         .navigationTitle(LocalizedStringKey(L("旅行账本", "Travel Ledger", language: lang)))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $openedBookID) { id in
+            LedgerBookDetailPage(bookID: id)
+        }
+        .onChange(of: archived.isEmpty) { _, isEmpty in
+            if isEmpty {
+                withAnimation(motion) { archiveExpanded = false }
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -3412,12 +5130,12 @@ private struct ExpensePage: View {
         }
         .sheet(isPresented: $creatingBook) {
             LedgerBookEditorSheet(book: nil, trips: tripStore.trips, defaultHomeCurrency: homeCurrency) { created in
-                ledgerStore.saveBook(created)
+                withAnimation(motion) { ledgerStore.saveBook(created) }
             }
         }
         .sheet(item: $editingBook) { book in
             LedgerBookEditorSheet(book: book, trips: tripStore.trips, defaultHomeCurrency: homeCurrency) { updated in
-                ledgerStore.saveBook(updated)
+                withAnimation(motion) { ledgerStore.saveBook(updated) }
             }
         }
         .alert(L("删除账本「\(pendingDeleteBook?.name ?? "")」？", "Delete Book \"\(pendingDeleteBook?.name ?? "")\"?", language: lang),
@@ -3427,7 +5145,7 @@ private struct ExpensePage: View {
                ),
                presenting: pendingDeleteBook) { book in
             Button("取消", role: .cancel) {}
-            Button("删除账本", role: .destructive) { ledgerStore.deleteBook(book.id) }
+            Button("删除账本", role: .destructive) { animateDeletion(book) }
         } message: { book in
             Text(L("将一并移除该账本下的 \(book.entries.count) 条消费记录，此操作不可撤销。",
                    "This removes all \(book.entries.count) entries in this book and cannot be undone.",
@@ -3437,6 +5155,195 @@ private struct ExpensePage: View {
         .task {
             ledgerStore.migrateLegacyExpensesIfNeeded(legacyExpenses)
         }
+    }
+
+    private func rowsForDisplay(active: [TravelLedgerBook], archived: [TravelLedgerBook]) -> [LedgerLibraryRow] {
+        var rows: [LedgerLibraryRow] = [.overview]
+        if active.isEmpty && archived.isEmpty {
+            rows.append(.empty)
+        } else {
+            rows.append(contentsOf: active.map(LedgerLibraryRow.activeBook))
+        }
+        if !archived.isEmpty {
+            rows.append(.archiveShelf)
+            if archiveExpanded {
+                rows.append(contentsOf: archived.map(LedgerLibraryRow.archivedBook))
+            }
+        }
+        return rows
+    }
+
+    private func bookRow(_ book: TravelLedgerBook, activeCount: Int, archivedCount: Int,
+                         language: TravelFormatLanguage) -> some View {
+        let isArchived = book.isArchived
+        let groupCount = isArchived ? archivedCount : activeCount
+        let pinTitle = book.isPinned ? L("取消置顶", "Unpin", language: language) : L("置顶", "Pin", language: language)
+        let pinIcon = book.isPinned ? "pin.slash" : "pin"
+
+        return Button {
+            if !busy { openedBookID = book.id }
+        } label: {
+            LedgerBookRowCard(
+                book: book,
+                linkedTrip: book.linkedTripID.flatMap { tripStore.trip($0) },
+                displayCurrency: showInHomeCurrency ? homeCurrency : book.defaultCurrency,
+                homeCurrency: homeCurrency,
+                cachedRates: cachedRates,
+                language: language
+            )
+            .contentShape(.rect(cornerRadius: 24))
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        .scaleEffect(x: 1, y: shrinkingBookID == book.id ? 0.009 : 1)
+        .opacity(hiddenBookID == book.id ? 0 : 1)
+        .allowsHitTesting(!busy)
+        .contentShape(.dragPreview, .rect(cornerRadius: 24))
+        .moveDisabled(busy || groupCount < 2)
+        .listRowInsets(EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if isArchived {
+                Button(L("恢复", "Restore", language: language), systemImage: "arrow.counterclockwise") {
+                    withAnimation(motion) { _ = ledgerStore.restoreBook(book.id) }
+                }
+                .tint(Palette.accent)
+            } else {
+                Button(L("归档", "Archive", language: language), systemImage: "archivebox") {
+                    withAnimation(motion) { _ = ledgerStore.archiveBook(book.id) }
+                }
+                .tint(Palette.aqua)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(L("删除", "Delete", language: language), systemImage: "trash") {
+                if !busy { pendingDeleteBook = book }
+            }
+            .tint(.red)
+            if !isArchived {
+                Button(pinTitle, systemImage: pinIcon) {
+                    withAnimation(motion) { _ = ledgerStore.togglePin(book.id) }
+                }
+                .tint(Palette.accent)
+                Button(L("编辑", "Edit", language: language), systemImage: "pencil") {
+                    editingBook = book
+                }
+                .tint(Palette.violet)
+            }
+        }
+    }
+
+    private func archiveShelf(_ archived: [TravelLedgerBook], showsDivider: Bool,
+                              language: TravelFormatLanguage) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if showsDivider {
+                Divider().overlay(Palette.edge)
+            }
+            Button {
+                guard !busy else { return }
+                withAnimation(motion) { archiveExpanded.toggle() }
+            } label: {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("已归档账本")
+                                .font(.title3.bold())
+                                .foregroundStyle(Palette.ink)
+                            Text(L("\(archived.count) 本已归档", "\(archived.count) archived", language: language))
+                                .font(.subheadline)
+                                .foregroundStyle(Palette.muted)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.down")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.accent)
+                            .rotationEffect(.degrees(archiveExpanded ? 180 : 0))
+                            .frame(width: 38, height: 38)
+                            .background(Palette.panel, in: Circle())
+                    }
+                    if !archiveExpanded && !archived.isEmpty {
+                        archiveStack(archived, language: language)
+                            .transition(.offset(y: -10).combined(with: .opacity))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+            .accessibilityLabel(L("已归档账本，\(archived.count) 本已归档", "Archived ledgers, \(archived.count) archived", language: language))
+            .accessibilityValue(archiveExpanded ? L("已展开", "Expanded", language: language) : L("已折叠", "Collapsed", language: language))
+        }
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func archiveStack(_ archived: [TravelLedgerBook], language: TravelFormatLanguage) -> some View {
+        let visible = Array(archived.prefix(3))
+        let spacing: CGFloat = 15
+        let cardHeight: CGFloat = 158
+        return ZStack(alignment: .top) {
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, book in
+                LedgerBookRowCard(
+                    book: book,
+                    linkedTrip: book.linkedTripID.flatMap { tripStore.trip($0) },
+                    displayCurrency: showInHomeCurrency ? homeCurrency : book.defaultCurrency,
+                    homeCurrency: homeCurrency,
+                    cachedRates: cachedRates,
+                    language: language
+                )
+                .scaleEffect(1 - CGFloat(index) * 0.045, anchor: .top)
+                .offset(y: CGFloat(visible.count - 1 - index) * spacing)
+                .shadow(color: Palette.ink.opacity(0.14), radius: 8, x: 0, y: 4)
+                .zIndex(Double(visible.count - index))
+            }
+        }
+        .frame(height: cardHeight + CGFloat(max(0, visible.count - 1)) * spacing, alignment: .top)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private func moveRows(_ rows: [LedgerLibraryRow], from offsets: IndexSet, to destination: Int) {
+        guard !busy, let firstIndex = offsets.first, rows.indices.contains(firstIndex),
+              let group = rows[firstIndex].book?.listGroup,
+              offsets.allSatisfy({ rows.indices.contains($0) && rows[$0].book?.listGroup == group }),
+              (0...rows.count).contains(destination) else { return }
+
+        var proposed = rows
+        proposed.move(fromOffsets: offsets, toOffset: destination)
+        let beforeIDs = rows.compactMap(\.book).filter { $0.listGroup == group }.map(\.id)
+        let afterIDs = proposed.compactMap(\.book).filter { $0.listGroup == group }.map(\.id)
+        guard beforeIDs != afterIDs else { return }
+        withoutListAnimation {
+            _ = ledgerStore.reorderBooks(afterIDs, in: group)
+        }
+    }
+
+    private func animateDeletion(_ book: TravelLedgerBook) {
+        guard !busy else { return }
+        if reduceMotion {
+            _ = ledgerStore.deleteBook(book.id)
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.22)) { shrinkingBookID = book.id }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(220))
+            withAnimation(.easeOut(duration: 0.18)) { hiddenBookID = book.id }
+            try? await Task.sleep(for: .milliseconds(180))
+            let removed = withAnimation(motion) { ledgerStore.deleteBook(book.id) }
+            if removed { try? await Task.sleep(for: .milliseconds(360)) }
+            withoutListAnimation {
+                shrinkingBookID = nil
+                hiddenBookID = nil
+            }
+        }
+    }
+
+    private func withoutListAnimation<Result>(_ change: () -> Result) -> Result {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        return withTransaction(transaction, change)
     }
 
     private func overviewBanner(language: TravelFormatLanguage) -> some View {
@@ -3592,6 +5499,14 @@ private struct LedgerBookRowCard: View {
                                     .font(.caption2)
                                     .foregroundStyle(.white.opacity(0.9))
                             }
+                            if book.isArchived {
+                                Label("已归档", systemImage: "archivebox.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(.ultraThinMaterial, in: .capsule)
+                            }
                         }
                         if !book.subtitle.trimmed.isEmpty {
                             Text(book.subtitle)
@@ -3727,9 +5642,19 @@ private struct LedgerBookDetailPage: View {
                         Button(L("编辑账本设置", "Edit Book Settings", language: lang), systemImage: "slider.horizontal.3") {
                             editingBook = true
                         }
-                        Button(book.isPinned ? L("取消置顶", "Unpin", language: lang) : L("置顶账本", "Pin Book", language: lang),
-                               systemImage: book.isPinned ? "pin.slash" : "pin") {
-                            ledgerStore.togglePin(book.id)
+                        if !book.isArchived {
+                            Button(book.isPinned ? L("取消置顶", "Unpin", language: lang) : L("置顶账本", "Pin Book", language: lang),
+                                   systemImage: book.isPinned ? "pin.slash" : "pin") {
+                                ledgerStore.togglePin(book.id)
+                            }
+                            Button(L("归档账本", "Archive Book", language: lang), systemImage: "archivebox") {
+                                ledgerStore.archiveBook(book.id)
+                                dismiss()
+                            }
+                        } else {
+                            Button(L("恢复账本", "Restore Book", language: lang), systemImage: "arrow.counterclockwise") {
+                                ledgerStore.restoreBook(book.id)
+                            }
                         }
                         Divider()
                         Button(L("删除账本", "Delete Book", language: lang), systemImage: "trash", role: .destructive) {
@@ -4005,15 +5930,11 @@ private struct LedgerBookDetailPage: View {
                         }
                         .padding(.horizontal, 4)
 
-                        VStack(spacing: 0) {
-                            ForEach(Array(section.items.enumerated()), id: \.element.id) { index, entry in
+                        VStack(spacing: 10) {
+                            ForEach(section.items) { entry in
                                 entryRow(entry, in: book, displayCurrency: displayCurrency, language: language)
-                                if index + 1 < section.items.count {
-                                    Divider().overlay(Palette.edge).padding(.leading, 56)
-                                }
                             }
                         }
-                        .travelPanel(radius: 20)
                     }
                 }
             }
@@ -4024,6 +5945,13 @@ private struct LedgerBookDetailPage: View {
                           displayCurrency: String, language: TravelFormatLanguage) -> some View {
         let converted = TravelExchangeRates.convert(entry.amount, from: entry.currency, to: displayCurrency, cachedPairs: cachedRates)
         let payerName = book.members.first(where: { $0.id == entry.resolvedPayerID(in: book.members) })?.name ?? L("我", "Me", language: language)
+        let participantIDs = entry.splitMode == .payerOnly
+            ? [entry.resolvedPayerID(in: book.members)].compactMap { $0 }
+            : entry.resolvedParticipants(in: book.members)
+        let memberLookup = Dictionary(uniqueKeysWithValues: book.members.map { ($0.id, $0.name) })
+        let participantNames = participantIDs.compactMap { memberLookup[$0] }
+        let participantsText = participantNames.isEmpty ? payerName : participantNames.joined(separator: L("、", ", ", language: language))
+        let timeText = entry.date.travelText("HH:mm", in: .current, language: language)
 
         return Button {
             editingEntry = entry
@@ -4032,8 +5960,8 @@ private struct LedgerBookDetailPage: View {
                 Image(systemName: entry.category.icon)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(entry.category.tone.color)
-                    .frame(width: 36, height: 36)
-                    .background(entry.category.tone.color.opacity(isDark ? 0.22 : 0.12), in: .rect(cornerRadius: 11))
+                    .frame(width: 38, height: 38)
+                    .background(entry.category.tone.color.opacity(isDark ? 0.22 : 0.12), in: .rect(cornerRadius: 12))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.title)
@@ -4041,17 +5969,18 @@ private struct LedgerBookDetailPage: View {
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         Text(entry.category.label)
                         Text("·")
-                        Text(L("\(payerName) 付款", "Paid by \(payerName)", language: language))
-                        if entry.splitMode == .equal && entry.resolvedParticipants(in: book.members).count > 1 {
-                            Text("· AA \(entry.resolvedParticipants(in: book.members).count)")
-                        }
+                        Text(L("参与成员：\(participantsText)", "Members: \(participantsText)", language: language))
                     }
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
+
+                    Text(timeText)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Palette.muted)
                 }
 
                 Spacer(minLength: 8)
@@ -4070,7 +5999,9 @@ private struct LedgerBookDetailPage: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .contentShape(.rect)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .travelPanel(radius: 18)
+            .contentShape(.rect(cornerRadius: 18))
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -4571,6 +6502,8 @@ private struct LedgerBookEditorSheet: View {
     @State private var members: [LedgerMember]
     @State private var newMemberName = ""
     @State private var photoPickerItem: PhotosPickerItem?
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermission.Issue?
 
     init(book: TravelLedgerBook?, trips: [Trip], defaultHomeCurrency: String,
          onSave: @escaping (TravelLedgerBook) -> Void) {
@@ -4622,6 +6555,14 @@ private struct LedgerBookEditorSheet: View {
                 Section("封面与图标") {
                     PhotosPicker(selection: $photoPickerItem, matching: .images) {
                         Label(coverImage == nil ? "上传自定义封面图片" : "更换封面图片", systemImage: "photo")
+                    }
+                    Button {
+                        CameraPermission.requestAndPresent(
+                            onReady: { showingCamera = true },
+                            onIssue: { cameraIssue = $0 }
+                        )
+                    } label: {
+                        Label(LocalizedStringKey(coverImage == nil ? "现场拍摄封面" : "重新拍摄封面"), systemImage: "camera")
                     }
                     if coverImage != nil {
                         Button("移除封面图片", role: .destructive) {
@@ -4734,6 +6675,8 @@ private struct LedgerBookEditorSheet: View {
                             entries: book?.entries ?? [],
                             isPinned: book?.isPinned ?? false,
                             pinnedAt: book?.pinnedAt,
+                            archivedAt: book?.archivedAt,
+                            listPosition: book?.listPosition,
                             createdAt: book?.createdAt ?? .now,
                             updatedAt: .now
                         )
@@ -4750,6 +6693,11 @@ private struct LedgerBookEditorSheet: View {
                     coverImage = compressed
                 }
                 self.photoPickerItem = nil
+            }
+            .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+                if let compressed = ImportedPhoto.optimizedData(image, maximumSize: 900, preserveDetail: false) {
+                    coverImage = compressed
+                }
             }
         }
     }

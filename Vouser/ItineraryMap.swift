@@ -28,12 +28,39 @@ enum RouteMode: String, CaseIterable, Identifiable {
     }
 }
 
+struct RouteStep: Identifiable, Hashable {
+    enum Kind: Hashable { case walk, subway, bus, rail, transfer, drive }
+    let id = UUID()
+    let kind: Kind
+    let title: String
+    let detail: String?
+    let lineName: String?
+    let distance: CLLocationDistance
+    let duration: TimeInterval
+}
+
 struct ItineraryRoute {
-    enum Source: Equatable { case apple, openStreetMap, amap, tomTom }
+    enum Source: Equatable { case apple, openStreetMap, amap, tomTom, estimatedTransit }
     let polyline: MKPolyline
     let expectedTravelTime: TimeInterval
     let distance: CLLocationDistance
     let source: Source
+    let steps: [RouteStep]
+    let summary: String?
+
+    init(polyline: MKPolyline,
+         expectedTravelTime: TimeInterval,
+         distance: CLLocationDistance,
+         source: Source,
+         steps: [RouteStep] = [],
+         summary: String? = nil) {
+        self.polyline = polyline
+        self.expectedTravelTime = expectedTravelTime
+        self.distance = distance
+        self.source = source
+        self.steps = steps
+        self.summary = summary
+    }
 }
 
 struct RouteConfiguration: Hashable {
@@ -68,13 +95,8 @@ enum ItineraryRouting {
         let mainland = GeographicMapProvider.route(from: from, to: to) == .amap
         if mode == .transit {
             guard !Task.isCancelled else { return nil }
-            if let result = await appleRoute(from: from, to: to, mode: .transit, departureDate: departureDate) {
-                return result
-            }
-            if departureDate != nil, !Task.isCancelled {
-                return await appleRoute(from: from, to: to, mode: .transit, departureDate: nil)
-            }
-            return nil
+            return await transitRoute(from: from, to: to, mainland: mainland,
+                                      configuration: configuration, departureDate: departureDate)
         }
 
         let allowsApple = mainland
@@ -98,8 +120,9 @@ enum ItineraryRouting {
                 keys: configuration.keys.applying(source)
             ) else { continue }
             let points = commercial.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            let calibrated = calibratedRoadDuration(rawDuration: commercial.duration, distance: commercial.distance, mode: mode, isOSRM: false)
             return ItineraryRoute(polyline: MKPolyline(coordinates: points, count: points.count),
-                                  expectedTravelTime: commercial.duration, distance: commercial.distance,
+                                  expectedTravelTime: calibrated, distance: commercial.distance,
                                   source: source.provider == .tomTom ? .tomTom : .amap)
         }
 
@@ -110,6 +133,228 @@ enum ItineraryRouting {
             return await appleRoute(from: from, to: to, mode: mode, departureDate: departureDate)
         }
         return await openStreetRoute(from: from, to: to, mode: mode)
+    }
+
+    private static func transitRoute(from: TravelPlace, to: TravelPlace, mainland: Bool,
+                                     configuration: RouteConfiguration, departureDate: Date?) async -> ItineraryRoute? {
+        if mainland {
+            var keys = configuration.keys
+            if let amapSource = configuration.sources.routeSources(mainland: true).first(where: { $0.provider == .amap }) {
+                keys = configuration.keys.applying(amapSource)
+            } else if keys.amapWeb.isEmpty && MapProviderSettings.shared.amapConsent {
+                keys.amapWeb = VouserBuiltInKeys.amapWeb
+            }
+            if !keys.amapWeb.isEmpty,
+               let amap = try? await CommercialMapServices.shared.transitRoute(from: from, to: to, keys: keys) {
+                let coords = amap.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                let steps: [RouteStep] = amap.segments.map { seg in
+                    let kind: RouteStep.Kind
+                    switch seg.kind {
+                    case .walk: kind = .walk
+                    case .subway: kind = .subway
+                    case .bus: kind = .bus
+                    case .rail: kind = .rail
+                    }
+                    return RouteStep(kind: kind, title: seg.title, detail: seg.detail,
+                                     lineName: seg.lineName, distance: seg.distance, duration: seg.duration)
+                }
+                let lines = steps.compactMap(\.lineName).filter { !$0.isEmpty }
+                let summary = lines.isEmpty ? nil : lines.joined(separator: " → ")
+                return ItineraryRoute(polyline: MKPolyline(coordinates: coords, count: coords.count),
+                                      expectedTravelTime: amap.duration,
+                                      distance: amap.distance,
+                                      source: .amap,
+                                      steps: steps,
+                                      summary: summary)
+            }
+        }
+
+        guard let fromCoord = from.coordinate, let toCoord = to.coordinate else { return nil }
+
+        if let directApple = await appleTransitDirections(from: from, to: to, departureDate: departureDate) {
+            return directApple
+        }
+        if departureDate != nil, !Task.isCancelled,
+           let directAny = await appleTransitDirections(from: from, to: to, departureDate: nil) {
+            return directAny
+        }
+
+        async let appleETA = appleTransitETA(from: from, to: to, departureDate: departureDate)
+        async let corridor = corridorRoute(from: from, to: to, mainland: mainland, configuration: configuration)
+        async let originStation = nearbyStation(near: fromCoord)
+        async let destStation = nearbyStation(near: toCoord)
+
+        let (etaResult, corridorResult, oStation, dStation) = await (appleETA, corridor, originStation, destStation)
+        guard !Task.isCancelled else { return nil }
+
+        let straight = CLLocation(latitude: fromCoord.latitude, longitude: fromCoord.longitude)
+            .distance(from: CLLocation(latitude: toCoord.latitude, longitude: toCoord.longitude))
+        let distance = corridorResult?.distance ?? (etaResult?.distance ?? 0 > 0 ? etaResult!.distance : max(100, straight * 1.26))
+        let polyline = corridorResult?.polyline ?? MKPolyline(coordinates: [fromCoord, toCoord], count: 2)
+
+        if distance < 650 && (oStation == nil || dStation == nil) {
+            let walkDur = etaResult?.duration ?? max(120, distance / 1.17 + 45)
+            let walkStep = RouteStep(
+                kind: .walk,
+                title: L("步行直达 \(to.label)", "Walk directly to \(to.label)"),
+                detail: L("距离较近，步行约 \(max(1, Int((walkDur / 60).rounded()))) 分钟",
+                          "Short distance, ~\(max(1, Int((walkDur / 60).rounded()))) min walk"),
+                lineName: nil,
+                distance: distance,
+                duration: walkDur
+            )
+            return ItineraryRoute(polyline: polyline, expectedTravelTime: walkDur, distance: distance,
+                                  source: etaResult != nil ? .apple : .estimatedTransit, steps: [walkStep], summary: nil)
+        }
+
+        let walkInDist = oStation.map { min(max(120, $0.distance * 1.2), 950) } ?? min(distance * 0.18, 420)
+        let walkOutDist = dStation.map { min(max(120, $0.distance * 1.2), 950) } ?? min(distance * 0.18, 420)
+        let rideDist = max(350, distance - walkInDist - walkOutDist)
+
+        let rawWalkIn = max(180, walkInDist / 1.17)
+        let rawWalkOut = max(180, walkOutDist / 1.17)
+        let waitAndTransfer: TimeInterval = distance > 8_500 ? 480 : 240
+        let rideSpeed: Double = distance < 3_500 ? 5.2 : 7.6
+        let rawRide = max(240, rideDist / rideSpeed) + waitAndTransfer
+        let rawTotal = rawWalkIn + rawRide + rawWalkOut
+
+        let totalDuration = etaResult?.duration ?? rawTotal
+        let factor = rawTotal > 0 ? totalDuration / rawTotal : 1
+        let walkInSec = rawWalkIn * factor
+        let rideSec = rawRide * factor
+        let walkOutSec = rawWalkOut * factor
+
+        let rideKind: RouteStep.Kind = distance < 2_800 ? .bus : .subway
+        let walkInTitle = oStation.map { L("步行前往 \($0.name)", "Walk to \($0.name)") }
+            ?? L("步行前往附近公共交通站点", "Walk to nearby transit stop")
+        let walkOutTitle = dStation.map { L("在 \($0.name) 下车后步行至目的地", "Exit at \($0.name) and walk to destination") }
+            ?? L("下车后步行前往 \(to.label)", "Walk from stop to \(to.label)")
+
+        let rideTitle: String
+        if let o = oStation, let d = dStation, o.name != d.name {
+            rideTitle = rideKind == .subway
+                ? L("乘坐地铁 / 城铁（\(o.name) → \(d.name)）", "Take Metro / Rail (\(o.name) → \(d.name))")
+                : L("乘坐公交车（\(o.name) → \(d.name)）", "Take Bus (\(o.name) → \(d.name))")
+        } else {
+            rideTitle = rideKind == .subway
+                ? L("乘坐地铁或城铁前往目的地周边", "Take Metro / Rail toward Destination")
+                : L("乘坐公交前往目的地周边", "Take Bus toward Destination")
+        }
+
+        let rideMins = max(1, Int((rideSec / 60).rounded()))
+        let rideDetail = distance > 8_500
+            ? L("含候车与换乘约 \(rideMins) 分钟", "~\(rideMins) min incl. waiting & transfer")
+            : L("含候车约 \(rideMins) 分钟", "~\(rideMins) min incl. waiting")
+
+        let steps = [
+            RouteStep(kind: .walk, title: walkInTitle,
+                      detail: L("约 \(max(1, Int((walkInSec / 60).rounded()))) 分钟",
+                                "~\(max(1, Int((walkInSec / 60).rounded()))) min"),
+                      lineName: nil, distance: walkInDist, duration: walkInSec),
+            RouteStep(kind: rideKind, title: rideTitle,
+                      detail: rideDetail,
+                      lineName: (oStation != nil && dStation != nil) ? "\(oStation!.name) → \(dStation!.name)" : nil,
+                      distance: rideDist, duration: rideSec),
+            RouteStep(kind: .walk, title: walkOutTitle,
+                      detail: L("约 \(max(1, Int((walkOutSec / 60).rounded()))) 分钟",
+                                "~\(max(1, Int((walkOutSec / 60).rounded()))) min"),
+                      lineName: nil, distance: walkOutDist, duration: walkOutSec)
+        ]
+
+        let summary = (oStation != nil && dStation != nil && oStation!.name != dStation!.name)
+            ? "\(oStation!.name) → \(dStation!.name)" : nil
+        return ItineraryRoute(polyline: polyline,
+                              expectedTravelTime: totalDuration,
+                              distance: distance,
+                              source: etaResult != nil ? .apple : .estimatedTransit,
+                              steps: steps,
+                              summary: summary)
+    }
+
+    private static func appleTransitDirections(from: TravelPlace, to: TravelPlace,
+                                               departureDate: Date?) async -> ItineraryRoute? {
+        guard let source = from.mapItem, let destination = to.mapItem, !Task.isCancelled else { return nil }
+        let request = MKDirections.Request()
+        request.source = source
+        request.destination = destination
+        request.transportType = .transit
+        if let departureDate { request.departureDate = departureDate }
+        let directions = MKDirections(request: request)
+        guard let response = try? await directions.calculate(),
+              let route = response.routes.first,
+              route.expectedTravelTime.isFinite, route.expectedTravelTime > 0 else { return nil }
+
+        let totalDist = max(route.distance, 1)
+        let steps: [RouteStep] = route.steps.compactMap { step in
+            let text = step.instructions.trimmed
+            guard !text.isEmpty || step.distance > 0 else { return nil }
+            let kind: RouteStep.Kind = step.transportType == .walking ? .walk : .subway
+            let estDur = max(60, route.expectedTravelTime * (step.distance / totalDist))
+            return RouteStep(kind: kind,
+                             title: text.isEmpty ? L("换乘前往下一程", "Continue transit leg") : text,
+                             detail: L("约 \(max(1, Int((estDur / 60).rounded()))) 分钟", "~\(max(1, Int((estDur / 60).rounded()))) min"),
+                             lineName: nil, distance: step.distance, duration: estDur)
+        }
+        return ItineraryRoute(polyline: route.polyline,
+                              expectedTravelTime: route.expectedTravelTime,
+                              distance: route.distance,
+                              source: .apple,
+                              steps: steps,
+                              summary: nil)
+    }
+
+    private static func appleTransitETA(from: TravelPlace, to: TravelPlace,
+                                        departureDate: Date?) async -> (duration: TimeInterval, distance: CLLocationDistance)? {
+        guard let source = from.mapItem, let destination = to.mapItem, !Task.isCancelled else { return nil }
+        let request = MKDirections.Request()
+        request.source = source
+        request.destination = destination
+        request.transportType = .transit
+        if let departureDate { request.departureDate = departureDate }
+        let directions = MKDirections(request: request)
+        if let eta = try? await directions.calculateETA(),
+           eta.expectedTravelTime.isFinite, eta.expectedTravelTime > 0 {
+            return (eta.expectedTravelTime, max(0, eta.distance))
+        }
+        if departureDate != nil, !Task.isCancelled {
+            let fallback = MKDirections.Request()
+            fallback.source = source
+            fallback.destination = destination
+            fallback.transportType = .transit
+            if let eta = try? await MKDirections(request: fallback).calculateETA(),
+               eta.expectedTravelTime.isFinite, eta.expectedTravelTime > 0 {
+                return (eta.expectedTravelTime, max(0, eta.distance))
+            }
+        }
+        return nil
+    }
+
+    private static func corridorRoute(from: TravelPlace, to: TravelPlace, mainland: Bool,
+                                      configuration: RouteConfiguration) async -> ItineraryRoute? {
+        let allowsApple = mainland
+            ? (configuration.sources.mainlandAppleRoute || configuration.sources.vouserMainlandRoute)
+            : (configuration.sources.globalAppleRoute || configuration.sources.vouserGlobalRoute)
+        if allowsApple, let apple = await appleRoute(from: from, to: to, mode: .driving, departureDate: nil) {
+            return apple
+        }
+        if let osrm = await openStreetRoute(from: from, to: to, mode: .driving) {
+            return osrm
+        }
+        return await appleRoute(from: from, to: to, mode: .driving, departureDate: nil)
+    }
+
+    private static func nearbyStation(near coordinate: CLLocationCoordinate2D) async -> (name: String, distance: CLLocationDistance)? {
+        let request = MKLocalPointsOfInterestRequest(center: coordinate, radius: 1_400)
+        request.pointOfInterestFilter = MKPointOfInterestFilter(including: [.publicTransport])
+        guard let response = try? await MKLocalSearch(request: request).start(), !response.mapItems.isEmpty else {
+            return nil
+        }
+        let origin = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let sorted = response.mapItems.sorted { lhs, rhs in
+            lhs.location.distance(from: origin) < rhs.location.distance(from: origin)
+        }
+        guard let best = sorted.first, let name = best.name?.trimmed, !name.isEmpty else { return nil }
+        return (name, best.location.distance(from: origin))
     }
 
     private static func appleRoute(from: TravelPlace, to: TravelPlace, mode: RouteMode,
@@ -125,17 +370,19 @@ enum ItineraryRouting {
         let directions = MKDirections(request: request)
         if let response = try? await directions.calculate(), let route = response.routes.first,
            route.expectedTravelTime.isFinite, route.expectedTravelTime > 0 {
-            return ItineraryRoute(polyline: route.polyline, expectedTravelTime: route.expectedTravelTime,
-                                  distance: route.distance, source: .apple)
-        }
-        guard !Task.isCancelled else { return nil }
-        if mode == .transit, let eta = try? await directions.calculateETA(),
-           eta.expectedTravelTime.isFinite, eta.expectedTravelTime > 0 {
-            let coords = [from.coordinate, to.coordinate].compactMap { $0 }
-            let polyline = MKPolyline(coordinates: coords, count: coords.count)
-            let distance = eta.distance > 0 ? eta.distance : 0
-            return ItineraryRoute(polyline: polyline, expectedTravelTime: eta.expectedTravelTime,
-                                  distance: distance, source: .apple)
+            let calibrated = calibratedRoadDuration(rawDuration: route.expectedTravelTime, distance: route.distance, mode: mode, isOSRM: false)
+            let totalDist = max(route.distance, 1)
+            let steps: [RouteStep] = route.steps.compactMap { step in
+                let text = step.instructions.trimmed
+                guard !text.isEmpty, step.distance > 0 else { return nil }
+                let dur = max(30, calibrated * (step.distance / totalDist))
+                return RouteStep(kind: mode == .walking ? .walk : .drive,
+                                 title: text,
+                                 detail: L("约 \(max(1, Int((dur / 60).rounded()))) 分钟", "~\(max(1, Int((dur / 60).rounded()))) min"),
+                                 lineName: nil, distance: step.distance, duration: dur)
+            }
+            return ItineraryRoute(polyline: route.polyline, expectedTravelTime: calibrated,
+                                  distance: route.distance, source: .apple, steps: steps, summary: nil)
         }
         return nil
     }
@@ -151,8 +398,39 @@ enum ItineraryRouting {
         }
         guard points.count >= 2, points.count == route.geometry.coordinates.count else { return nil }
         let polyline = MKPolyline(coordinates: points, count: points.count)
-        return ItineraryRoute(polyline: polyline, expectedTravelTime: route.duration,
+        let calibrated = calibratedRoadDuration(rawDuration: route.duration, distance: route.distance, mode: mode, isOSRM: true)
+        return ItineraryRoute(polyline: polyline, expectedTravelTime: calibrated,
                               distance: route.distance, source: .openStreetMap)
+    }
+
+    private static func calibratedRoadDuration(rawDuration: TimeInterval, distance: CLLocationDistance,
+                                               mode: RouteMode, isOSRM: Bool) -> TimeInterval {
+        switch mode {
+        case .driving:
+            if isOSRM {
+                if distance <= 35_000 {
+                    // Urban car speed (~20 km/h) plus intersection/parking overhead.
+                    return max(rawDuration * 1.9, distance / 5.55 + 240)
+                } else {
+                    let urbanLeg = 18_000 / 5.55 + 240
+                    let highwayRatio = max(0, distance - 18_000) / max(distance, 1)
+                    return max(rawDuration * 1.18, urbanLeg + rawDuration * highwayRatio * 1.15)
+                }
+            } else {
+                // Guard against optimistic free-flow speed in dense urban centers.
+                if distance <= 25_000 {
+                    return max(rawDuration, distance / 7.5 + 180)
+                }
+                return rawDuration
+            }
+        case .walking:
+            if isOSRM {
+                return max(rawDuration * 1.18, distance / 1.17 + 60)
+            }
+            return max(rawDuration, distance / 1.32)
+        case .transit:
+            return rawDuration
+        }
     }
 }
 
@@ -254,6 +532,7 @@ struct ItineraryMap: View {
     @State private var scheduling: Stop?
     @State private var choosingPlace: Stop?
     @State private var routeReminder: RouteReminderDraft?
+    @State private var showRoadSteps = false
 
     private var day: TravelDay {
         requestedDay.flatMap { trip.contains($0) ? $0 : nil } ?? trip.initialDay()
@@ -341,10 +620,10 @@ struct ItineraryMap: View {
             if locator.status == .denied { Link("打开系统设置", destination: URL(string: UIApplication.openSettingsURLString)!) }
             Button("好", role: .cancel) {}
         } message: { Text(locator.message ?? "") }
-        .onChange(of: selection) { _, _ in resetRoute() }
-        .onChange(of: mode) { _, _ in resetRoute() }
-        .onChange(of: RouteConfiguration.current) { _, _ in resetRoute() }
-        .onChange(of: routeOriginID) { _, _ in resetRoute() }
+        .onChange(of: selection) { _, _ in refreshRouteIfSelected() }
+        .onChange(of: mode) { _, _ in refreshRouteIfSelected() }
+        .onChange(of: RouteConfiguration.current) { _, _ in refreshRouteIfSelected() }
+        .onChange(of: routeOriginID) { _, _ in refreshRouteIfSelected() }
         .onChange(of: day) { _, _ in
             routeOriginID = nil
             customOrigin = nil
@@ -358,7 +637,7 @@ struct ItineraryMap: View {
             PlaceSearchSheet(initialQuery: "", context: trip.destination) { place in
                 customOrigin = place
                 routeOriginID = "custom"
-                resetRoute()
+                refreshRouteIfSelected()
             }
         }
         .sheet(item: $scheduling) { stop in
@@ -511,17 +790,36 @@ struct ItineraryMap: View {
             Button("搜索其他起点", systemImage: "mappin.and.ellipse") { pickingRouteOrigin = true }
                 .buttonStyle(.glass)
             if let routeOrigin {
-                if mode == .transit, GeographicMapProvider.route(from: routeOrigin, to: pin.place) == .amap,
-                   let link = pin.place.amapDirectionsURL(from: routeOrigin, mode: mode.rawValue) {
-                    Button("在高德地图规划公交", systemImage: "tram.fill") { openURL(link) }
-                        .buttonStyle(.glass)
-                } else if routing {
-                    ProgressView("正在计算路线")
+                if routing {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在计算路线")
+                            .font(.subheadline)
+                            .foregroundStyle(Palette.muted)
+                    }
+                    .padding(.vertical, 4)
                 } else if let route {
                     let estimate = max(1, Int((route.expectedTravelTime / 60).rounded(.up)))
-                    Text(L("约 \(estimate) 分钟 · \(distanceStyle.text(meters: route.distance))",
-                           "~\(estimate) min · \(distanceStyle.text(meters: route.distance))"))
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
+                    HStack(spacing: 8) {
+                        Text(L("约 \(estimate) 分钟 · \(distanceStyle.text(meters: route.distance))",
+                               "~\(estimate) min · \(distanceStyle.text(meters: route.distance))"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.accent)
+                        if let summary = route.summary, !summary.isEmpty {
+                            Text(summary)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Palette.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Palette.accent.opacity(0.12), in: .capsule)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if !route.steps.isEmpty {
+                        routeStepsSection(route: route)
+                    }
+
                     if route.source == .openStreetMap {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("已回退至 OSRM (OpenStreetMap) 路线")
@@ -533,6 +831,9 @@ struct ItineraryMap: View {
                                 }
                             }
                         }
+                    } else if route.source == .estimatedTransit {
+                        Text("公共交通参考方案（含周边站点与换乘耗时估算）")
+                            .font(.caption2).foregroundStyle(Palette.muted)
                     } else if route.source == .amap || route.source == .tomTom || route.source == .apple {
                         Text(route.source == .amap
                              ? L("路线由高德地图计算", "Routed via Amap")
@@ -561,6 +862,92 @@ struct ItineraryMap: View {
             }
         }
         .padding(15).frame(maxWidth: .infinity, alignment: .leading).travelPanel()
+    }
+
+    @ViewBuilder
+    private func routeStepsSection(route: ItineraryRoute) -> some View {
+        let isTransit = mode == .transit
+        VStack(alignment: .leading, spacing: 8) {
+            if !isTransit {
+                Button {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+                        showRoadSteps.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: showRoadSteps ? "chevron.down" : "chevron.right")
+                            .font(.caption2.weight(.bold))
+                        Text(L("路线步骤（\(route.steps.count) 步）", "Route Steps (\(route.steps.count))"))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(Palette.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isTransit || showRoadSteps {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(route.steps.enumerated()), id: \.element.id) { index, step in
+                        routeStepRow(step, isLast: index + 1 == route.steps.count)
+                    }
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .background(Palette.background.opacity(0.45), in: .rect(cornerRadius: 14))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge)
+                }
+            }
+        }
+    }
+
+    private func routeStepRow(_ step: RouteStep, isLast: Bool) -> some View {
+        let (icon, color) = stepAppearance(step.kind)
+        return HStack(alignment: .top, spacing: 10) {
+            VStack(spacing: 0) {
+                Image(systemName: icon)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(color, in: .circle)
+                if !isLast {
+                    Rectangle()
+                        .fill(Palette.edge)
+                        .frame(width: 2)
+                        .frame(minHeight: 16)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(step.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = step.detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(Palette.muted)
+                } else if step.distance > 0 {
+                    Text(distanceStyle.text(meters: step.distance))
+                        .font(.caption2)
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            .padding(.bottom, isLast ? 2 : 8)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func stepAppearance(_ kind: RouteStep.Kind) -> (String, Color) {
+        switch kind {
+        case .walk: return ("figure.walk", Palette.success)
+        case .subway: return ("tram.fill", Palette.accent)
+        case .bus: return ("bus.fill", Palette.aqua)
+        case .rail: return ("train.side.front.car", Palette.violet)
+        case .transfer: return ("arrow.triangle.swap", Palette.amber)
+        case .drive: return ("car.fill", Palette.muted)
+        }
     }
 
     @ViewBuilder private func routeLinks(_ pin: ItineraryPin) -> some View {
@@ -666,11 +1053,18 @@ struct ItineraryMap: View {
         }
     }
 
+    private func refreshRouteIfSelected() {
+        resetRoute()
+        guard let pin = selectedPin, let origin = routeOrigin else { return }
+        loadRoute(from: origin, to: pin.place)
+    }
+
     private func resetRoute() {
         routeTask?.cancel()
         route = nil
         routeError = nil
         routing = false
+        showRoadSteps = false
     }
 
     private func loadRoute(from: TravelPlace, to: TravelPlace) {
@@ -679,9 +1073,14 @@ struct ItineraryMap: View {
         routing = true
         let requestedMode = mode
         let configuration = RouteConfiguration.current
+        let scheduled = selectedPin.flatMap { pin in trip.stops.first { $0.id == pin.stopID }?.start }
+        let departure = selectedPin.flatMap { pin in
+            let zone = trip.stops.first { $0.id == pin.stopID }?.zone ?? .current
+            return ItineraryRouting.effectiveDepartureDate(for: scheduled, zone: zone)
+        }
         routeTask = Task {
             let result = await ItineraryRouting.find(from: from, to: to, mode: requestedMode,
-                                                     configuration: configuration)
+                                                     configuration: configuration, departureDate: departure)
             guard !Task.isCancelled else { return }
             routing = false
 

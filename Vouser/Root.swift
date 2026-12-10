@@ -52,6 +52,14 @@ struct VouserRoot: View {
 
     private var activeTrips: [Trip] { store.trips.filter { !$0.isHistorical } }
 
+    private var tripSlideTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .move(edge: .trailing).combined(with: .opacity),
+            removal: .move(edge: .leading).combined(with: .opacity)
+        )
+    }
+
     private var primaryTrip: Trip? {
         if let id = UUID(uuidString: selectedTrip),
            let trip = activeTrips.first(where: { $0.id == id }) {
@@ -91,6 +99,7 @@ struct VouserRoot: View {
                     }
                     .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: trips.isEmpty && history.isEmpty)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .tabSlideTransition(activeTab: tab, ownTab: .trips, reduceMotion: reduceMotion)
                     .background { TravelBackground() }
                     .tabPageTitle(VouserTab.trips.title)
                     .toolbar {
@@ -113,7 +122,7 @@ struct VouserRoot: View {
                                 .id(trip.id)
                                 .opacity(tripEntrance == nil ? 1 : 0.28)
                                 .offset(y: tripEntrance == nil ? 0 : 18)
-                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                                .transition(tripSlideTransition)
                         } else {
                             emptyTab(
                                 icon: "point.topleft.down.to.point.bottomright.curvepath",
@@ -128,13 +137,11 @@ struct VouserRoot: View {
                     }
                     .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .tabSlideTransition(activeTab: tab, ownTab: .home, reduceMotion: reduceMotion)
                     .background { TravelBackground() }
                     .tabPageTitle(VouserTab.home.title)
                     .toolbar {
                         if primaryTrip != nil {
-                            ToolbarItem(placement: .topBarLeading) {
-                                BrandMark().accessibilityHidden(true)
-                            }
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button("新建旅行", systemImage: "plus", action: newTrip)
                             }
@@ -151,7 +158,7 @@ struct VouserRoot: View {
                                 sheet = .stopDetail(trip.id, stop)
                             }
                             .id(trip.id)
-                            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                            .transition(tripSlideTransition)
                         } else {
                             emptyTab(icon: "map",
                                      messages: [
@@ -164,6 +171,7 @@ struct VouserRoot: View {
                     }
                     .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .tabSlideTransition(activeTab: tab, ownTab: .map, reduceMotion: reduceMotion)
                     .background { TravelBackground() }
                     .tabPageTitle(VouserTab.map.title)
                 }
@@ -174,7 +182,7 @@ struct VouserRoot: View {
                     Group {
                         if let trip = primaryTrip {
                             ChecklistPage(trip: trip).id(trip.id)
-                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                                .transition(tripSlideTransition)
                         } else {
                             emptyTab(icon: "checklist",
                                      messages: [
@@ -187,13 +195,14 @@ struct VouserRoot: View {
                     }
                     .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: primaryTrip?.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .tabSlideTransition(activeTab: tab, ownTab: .checklist, reduceMotion: reduceMotion)
                     .background { TravelBackground() }
                     .tabPageTitle(VouserTab.checklist.title)
                 }
             }
 
             Tab(VouserTab.profile.title, systemImage: VouserTab.profile.icon, value: VouserTab.profile) {
-                ProfilePage()
+                ProfilePage(activeTab: tab)
             }
         }
         .background {
