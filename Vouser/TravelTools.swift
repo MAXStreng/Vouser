@@ -1469,7 +1469,7 @@ private struct WalletPage: View {
                         }
                     }
 
-                    let activeTrips = orderedTrips.filter { !$0.isHistorical || cards.contains { card in card.tripID == $0.id } }
+                    let activeTrips = orderedTrips.filter { trip in !trip.isHistorical || cards.contains { $0.tripID == trip.id } }
                     ForEach(activeTrips) { trip in
                         let count = cards.filter { $0.tripID == trip.id }.count
                         let scope = WalletTripScope.trip(trip.id)
