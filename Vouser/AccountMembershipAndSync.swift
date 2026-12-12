@@ -9,7 +9,7 @@ import UIKit
 // MARK: - Server Config & Username Validation
 
 enum VouserServerConfig {
-    static let baseURL = URL(string: "http://16.162.118.36:8080")!
+    static let baseURL = URL(string: "http://95.40.221.63:8080")!
     static let maxDevicesPerUID = 3
 }
 
