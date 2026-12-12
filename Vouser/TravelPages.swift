@@ -938,7 +938,7 @@ struct ChecklistEntry: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("项目名称", text: $item.title)
+                FloatingLabelField(title: "项目名称", text: $item.title)
                 Picker("清单属性", selection: $item.phase) {
                     ForEach(ChecklistPhase.allCases) { Text($0.label).tag($0) }
                 }
@@ -946,7 +946,7 @@ struct ChecklistEntry: View {
                     ForEach(ChecklistGroup.allCases) { Text($0.label).tag($0) }
                 }
                 if item.group == .custom {
-                    TextField("自定义分类标题", text: Binding(
+                    FloatingLabelField(title: "自定义分类标题", text: Binding(
                         get: { item.customGroupTitle ?? "" },
                         set: { item.customGroupTitle = $0 }
                     ))

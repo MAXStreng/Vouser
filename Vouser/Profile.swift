@@ -1,211 +1,38 @@
-import AuthenticationServices
 import PhotosUI
-import Security
 import SwiftUI
 import UIKit
-
-@MainActor
-@Observable
-final class AppleAccountManager {
-    static let shared = AppleAccountManager()
-
-    private static let service = "com.albertmc.vouser.account"
-    private static let userIDKey = "appleUserID"
-    private static let fullNameKey = "appleFullName"
-    private static let emailKey = "appleEmail"
-
-    private(set) var userID: String
-    private(set) var fullName: String
-    private(set) var email: String
-    var authError: String?
-
-    var isSignedIn: Bool { !userID.isEmpty }
-
-    private init() {
-        userID = Self.read(Self.userIDKey)
-        fullName = Self.read(Self.fullNameKey)
-        email = Self.read(Self.emailKey)
-    }
-
-    func handleAuthorization(_ result: Result<ASAuthorization, Error>) {
-        switch result {
-        case .success(let authorization):
-            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else { return }
-            let id = credential.user.trimmed
-            guard !id.isEmpty else { return }
-            userID = id
-            _ = Self.write(id, account: Self.userIDKey)
-
-            if let components = credential.fullName {
-                let formatter = PersonNameComponentsFormatter()
-                formatter.style = .default
-                let formatted = formatter.string(from: components).trimmed
-                if !formatted.isEmpty {
-                    fullName = formatted
-                    _ = Self.write(formatted, account: Self.fullNameKey)
-                }
-            }
-
-            if let mail = credential.email?.trimmed, !mail.isEmpty {
-                email = mail
-                _ = Self.write(mail, account: Self.emailKey)
-            }
-
-            syncToProfile(overwriteAvatarIfPresent: false)
-
-        case .failure(let error):
-            if let authError = error as? ASAuthorizationError, authError.code == .canceled {
-                return
-            }
-            if let authError = error as? ASAuthorizationError, authError.code == .unknown {
-                self.authError = L(
-                    "当前安装包签名暂不支持 Apple 登录（使用未签名 IPA 时需配合开启 Sign in with Apple 权限的证书重新签名）。",
-                    "Sign in with Apple requires signing this IPA with a provisioning profile that enables the Sign in with Apple capability."
-                )
-            } else {
-                self.authError = L("Apple 登录未完成，请稍后重试。", "Couldn't complete Sign in with Apple. Please try again.")
-            }
-        }
-    }
-
-    func syncToProfile(overwriteAvatarIfPresent: Bool) {
-        if !fullName.isEmpty {
-            UserDefaults.standard.set(fullName, forKey: "profileName")
-        }
-        let existingAvatar = UserDefaults.standard.data(forKey: "profileAvatar") ?? Data()
-        if overwriteAvatarIfPresent || existingAvatar.isEmpty {
-            let preferredName = fullName.isEmpty
-                ? (UserDefaults.standard.string(forKey: "profileName") ?? "").trimmed
-                : fullName
-            if let generated = Self.renderMonogramAvatar(for: preferredName) {
-                UserDefaults.standard.set(generated, forKey: "profileAvatar")
-            }
-        }
-    }
-
-    func refreshCredentialState() async {
-        let currentID = userID
-        guard !currentID.isEmpty else { return }
-        let state = await withCheckedContinuation { continuation in
-            ASAuthorizationAppleIDProvider().getCredentialState(forUserID: currentID) { status, _ in
-                continuation.resume(returning: status)
-            }
-        }
-        if state == .revoked {
-            signOut()
-        }
-    }
-
-    func signOut() {
-        _ = Self.write("", account: Self.userIDKey)
-        userID = ""
-    }
-
-    private static func monogramText(for name: String) -> String {
-        let trimmed = name.trimmed
-        guard !trimmed.isEmpty else { return "V" }
-        let words = trimmed.split(whereSeparator: \.isWhitespace)
-        if words.count >= 2,
-           let first = words.first?.first,
-           let second = words.last?.first,
-           first.isASCII && second.isASCII {
-            return String([first, second]).uppercased()
-        }
-        return String(trimmed.prefix(1)).uppercased()
-    }
-
-    private static func renderMonogramAvatar(for name: String) -> Data? {
-        let size = CGSize(width: 240, height: 240)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        let label = monogramText(for: name)
-        let image = renderer.image { context in
-            let cg = context.cgContext
-            let rect = CGRect(origin: .zero, size: size)
-            let colors = [UIColor.systemIndigo.cgColor, UIColor.systemBlue.cgColor] as CFArray
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-                cg.drawLinearGradient(
-                    gradient,
-                    start: .zero,
-                    end: CGPoint(x: size.width, y: size.height),
-                    options: []
-                )
-            } else {
-                UIColor.systemIndigo.setFill()
-                cg.fill(rect)
-            }
-
-            let baseFont = UIFont.systemFont(ofSize: label.count > 1 ? 86 : 104, weight: .bold)
-            let roundedFont: UIFont
-            if let descriptor = baseFont.fontDescriptor.withDesign(.rounded) {
-                roundedFont = UIFont(descriptor: descriptor, size: baseFont.pointSize)
-            } else {
-                roundedFont = baseFont
-            }
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: roundedFont,
-                .foregroundColor: UIColor.white
-            ]
-            let textSize = label.size(withAttributes: attributes)
-            let textOrigin = CGPoint(
-                x: (size.width - textSize.width) / 2,
-                y: (size.height - textSize.height) / 2
-            )
-            label.draw(at: textOrigin, withAttributes: attributes)
-        }
-        return image.jpegData(compressionQuality: 0.88)
-    }
-
-    private static func query(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-         kSecAttrAccount as String: account]
-    }
-
-    private static func read(_ account: String) -> String {
-        var request = query(account)
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data, let value = String(data: data, encoding: .utf8) else { return "" }
-        return value
-    }
-
-    private static func write(_ value: String, account: String) -> Bool {
-        let request = query(account)
-        if value.isEmpty {
-            let deleted = SecItemDelete(request as CFDictionary)
-            return deleted == errSecSuccess || deleted == errSecItemNotFound
-        }
-        let data = Data(value.utf8)
-        let updated = SecItemUpdate(request as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if updated == errSecSuccess { return true }
-        guard updated == errSecItemNotFound else { return false }
-        var item = request
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
-    }
-}
 
 struct ProfilePage: View {
     var activeTab: VouserTab = .profile
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("profileName") private var name = ""
     @AppStorage("profileBio") private var bio = ""
     @AppStorage("profileAvatar") private var avatar = Data()
-    @State private var account = AppleAccountManager.shared
+    @State private var account = VouserAccountStore.shared
+    @State private var showingGuestProfileAlert = false
+
+    private var displayName: String {
+        if let user = account.currentUser, !user.username.trimmed.isEmpty {
+            return user.username
+        }
+        return name.trimmed.isEmpty ? L("游客", "Guest") : name.trimmed
+    }
+
+    private var displayBio: String {
+        if let user = account.currentUser, !user.bio.trimmed.isEmpty {
+            return user.bio
+        }
+        return bio.trimmed
+    }
 
     var body: some View {
         let _ = LanguageManager.shared.current
         NavigationStack {
             GeometryReader { viewport in
                 ScrollView {
-                    VStack(spacing: 24) {
-                        profileLink
-                        if !account.isSignedIn {
-                            appleSignInCard
-                        }
+                    VStack(spacing: 20) {
+                        profileCard
+                        membershipBanner
                         TravelToolCards()
                         NavigationLink {
                             VouserSettingsPage()
@@ -237,77 +64,129 @@ struct ProfilePage: View {
             .tabSlideTransition(activeTab: activeTab, ownTab: .profile, reduceMotion: reduceMotion)
             .background { TravelBackground() }
             .tabPageTitle(VouserTab.profile.title)
-            .task { await account.refreshCredentialState() }
-            .alert(
-                "Apple 登录未完成",
-                isPresented: Binding(
-                    get: { account.authError != nil },
-                    set: { if !$0 { account.authError = nil } }
-                )
-            ) {
-                Button("好", role: .cancel) { account.authError = nil }
+            .alert("需要登录", isPresented: $showingGuestProfileAlert) {
+                Button("取消", role: .cancel) {}
+                Button("立即登录") {
+                    account.showingAuthSheet = true
+                }
             } message: {
-                Text(account.authError ?? "")
+                Text("未登录（游客状态）无法进入编辑个人资料，请先登录账号。")
             }
         }
     }
 
-    private var profileLink: some View {
-        NavigationLink {
-            ProfileEditor(name: name, bio: bio, avatar: avatar) { updatedName, updatedBio, updatedAvatar in
-                name = updatedName
-                bio = updatedBio
-                avatar = updatedAvatar
+    @ViewBuilder
+    private var profileCard: some View {
+        if account.isAuthenticated {
+            NavigationLink {
+                ProfileEditor(avatar: $avatar)
+            } label: {
+                profileCardBody
             }
-        } label: {
-            HStack(spacing: 14) {
-                ProfileAvatar(data: avatar, name: name)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(name.isEmpty ? L("旅行者", "Traveler") : name)
-                            .font(.title2.weight(.bold))
-                        if account.isSignedIn {
-                            Label("Apple", systemImage: "apple.logo")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Palette.accent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Palette.accent.opacity(0.12), in: .capsule)
-                        }
-                    }
-                    if !bio.isEmpty {
-                        Text(bio)
-                            .font(.subheadline)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+        } else {
+            Button {
+                showingGuestProfileAlert = true
+            } label: {
+                profileCardBody
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+        }
+    }
+
+    private var profileCardBody: some View {
+        HStack(spacing: 14) {
+            ProfileAvatar(data: avatar, name: displayName, size: 62)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(displayName)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    if account.isAuthenticated, !account.uid.isEmpty {
+                        Text("UID \(account.uid)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
                             .foregroundStyle(Palette.muted)
-                            .lineLimit(2)
-                    } else if account.isSignedIn && !account.email.isEmpty {
-                        Text(account.email)
-                            .font(.caption)
-                            .foregroundStyle(Palette.muted)
-                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Palette.surface.opacity(0.85), in: .capsule)
+                            .overlay {
+                                Capsule().strokeBorder(Palette.edge, lineWidth: 0.66)
+                            }
+                    } else {
+                        Text("游客")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Palette.amber)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Palette.amber.opacity(0.14), in: .capsule)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                if !displayBio.isEmpty {
+                    Text(displayBio)
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(2)
+                } else if !account.isAuthenticated {
+                    Text("登录后可编辑资料与同步设备")
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            chevron
+        }
+        .padding(16)
+        .contentShape(.rect)
+    }
+
+    private var membershipBanner: some View {
+        Button {
+            if account.isAuthenticated {
+                account.presentMembershipGate(nil)
+            } else {
+                account.showingAuthSheet = true
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: account.isMember ? "crown.fill" : "sparkles")
+                    .font(.headline)
+                    .foregroundStyle(account.isMember ? Palette.amber : Palette.accent)
+                    .frame(width: 36, height: 36)
+                    .background((account.isMember ? Palette.amber : Palette.accent).opacity(0.14), in: .rect(cornerRadius: 11))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(account.isMember ? L("Vouser Pro 会员", "Vouser Pro") : L("升级 Vouser Pro", "Upgrade to Vouser Pro"))
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(Palette.ink)
+                        if !account.isMember {
+                            Text("三天免费试用")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(Palette.amber)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Palette.amber.opacity(0.14), in: .capsule)
+                        }
+                    }
+                    Text(account.isMember
+                         ? L("已解锁 Vouser 地图配置、无限旅行与 iCloud 同步", "Vouser Maps, unlimited trips & iCloud Sync unlocked")
+                         : L("解锁 Vouser 地图配置、无限旅行账本与 iCloud 同步", "Unlock Vouser Maps, unlimited trips & iCloud Sync"))
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
                 chevron
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
-    }
-
-    private var appleSignInCard: some View {
-        SignInWithAppleButton(.signIn) { request in
-            request.requestedScopes = [.fullName, .email]
-        } onCompletion: { result in
-            Task { @MainActor in
-                account.handleAuthorization(result)
-            }
-        }
-        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-        .frame(height: 50)
-        .clipShape(.capsule)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
     }
 
     private var chevron: some View {
@@ -321,6 +200,7 @@ struct ProfilePage: View {
 private struct ProfileAvatar: View {
     var data: Data
     var name: String = ""
+    var size: CGFloat = 62
 
     var body: some View {
         Group {
@@ -328,166 +208,293 @@ private struct ProfileAvatar: View {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if !name.trimmed.isEmpty {
                 Text(String(name.trimmed.prefix(1)).uppercased())
-                    .font(.title2.weight(.bold))
+                    .font(size > 80 ? .largeTitle.weight(.bold) : .title2.weight(.bold))
                     .foregroundStyle(Palette.accent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Palette.accent.opacity(0.14), in: .circle)
             } else {
                 Image(systemName: "person.fill")
-                    .font(.title2.weight(.semibold))
+                    .font(size > 80 ? .largeTitle.weight(.semibold) : .title2.weight(.semibold))
                     .foregroundStyle(Palette.accent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Palette.accent.opacity(0.12), in: .circle)
             }
         }
-        .frame(width: 62, height: 62)
+        .frame(width: size, height: size)
         .clipShape(.circle)
         .accessibilityHidden(true)
     }
 }
 
-private struct ProfileEditor: View {
+struct ProfileEditor: View {
+    @Binding var avatar: Data
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var name: String
-    @State private var bio: String
-    @State private var avatar: Data
+    @State private var account = VouserAccountStore.shared
+
+    @State private var isEditing = false
+    @State private var draftUsername = ""
+    @State private var draftBio = ""
+    @State private var draftAvatar = Data()
+
+    @State private var showingAvatarMenu = false
+    @State private var showingPhotoPicker = false
     @State private var selection: PhotosPickerItem?
-    @State private var photoFailed = false
     @State private var showingCamera = false
     @State private var cameraIssue: CameraPermission.Issue?
-    @State private var confirmingSignOut = false
-    @State private var account = AppleAccountManager.shared
-    var save: (String, String, Data) -> Void
+    @State private var cropRequest: ImageCropRequest?
+    @State private var photoFailed = false
+    @State private var saveError: String?
 
-    init(name: String, bio: String, avatar: Data, save: @escaping (String, String, Data) -> Void) {
-        _name = State(initialValue: name)
-        _bio = State(initialValue: bio)
-        _avatar = State(initialValue: avatar)
-        self.save = save
+    private var currentUsername: String {
+        account.currentUser?.username ?? (UserDefaults.standard.string(forKey: "profileName") ?? "")
+    }
+
+    private var currentBio: String {
+        account.currentUser?.bio ?? (UserDefaults.standard.string(forKey: "profileBio") ?? "")
+    }
+
+    private var canEditUsernameThisMonth: Bool {
+        account.currentUser?.canEditUsernameThisMonth ?? true
+    }
+
+    private var liveUsernameError: String? {
+        guard isEditing else { return nil }
+        if draftUsername.trimmed == currentUsername { return nil }
+        if !canEditUsernameThisMonth {
+            return L("本月已修改过一次用户名，下个自然月可再次修改。", "Username already changed this month.")
+        }
+        return UsernameValidator.validate(draftUsername)
+    }
+
+    private var canSave: Bool {
+        if account.isBusy { return false }
+        if draftUsername.trimmed != currentUsername {
+            if !canEditUsernameThisMonth { return false }
+            if UsernameValidator.validate(draftUsername) != nil { return false }
+        }
+        return true
     }
 
     var body: some View {
-        Group {
-            Form {
-                Section("头像") {
-                    HStack(spacing: 16) {
-                        ProfileAvatar(data: avatar, name: name)
-                        VStack(alignment: .leading, spacing: 10) {
-                            PhotosPicker(selection: $selection, matching: .images) {
-                                Label(selection == nil ? L("选择头像", "Choose Photo") : L("正在读取照片", "Loading Photo..."), systemImage: "photo")
-                            }
-                            .disabled(selection != nil)
-                            Button {
-                                CameraPermission.requestAndPresent(
-                                    onReady: { showingCamera = true },
-                                    onIssue: { cameraIssue = $0 }
-                                )
-                            } label: {
-                                Label(L("现场拍摄头像", "Take Photo"), systemImage: "camera")
-                            }
-                            .disabled(selection != nil)
-                            if !avatar.isEmpty {
-                                Button("移除头像", role: .destructive) { avatar = Data() }
-                                    .disabled(selection != nil)
-                            }
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    .padding(.vertical, 5)
-                }
-                Section("个人资料") {
-                    TextField("昵称", text: $name, prompt: Text("旅行者"))
-                    TextField("个人简介（选填）", text: $bio, axis: .vertical)
-                        .lineLimit(2...4)
-                }
-                Section {
-                    if account.isSignedIn {
-                        LabeledContent("登录状态") {
-                            Text("已通过 Apple 登录")
-                                .foregroundStyle(Palette.success)
-                        }
-                        if !account.email.isEmpty {
-                            LabeledContent("Apple 邮箱", value: account.email)
-                        }
-                        Button {
-                            account.syncToProfile(overwriteAvatarIfPresent: true)
-                            let syncedName = (UserDefaults.standard.string(forKey: "profileName") ?? "").trimmed
-                            let syncedAvatar = UserDefaults.standard.data(forKey: "profileAvatar") ?? Data()
-                            if !syncedName.isEmpty { name = syncedName }
-                            if !syncedAvatar.isEmpty { avatar = syncedAvatar }
-                        } label: {
-                            Label("从 Apple 账户重新同步姓名与头像", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        Button("退出 Apple 登录", role: .destructive) {
-                            confirmingSignOut = true
-                        }
-                    } else {
-                        SignInWithAppleButton(.signIn) { request in
-                            request.requestedScopes = [.fullName, .email]
-                        } onCompletion: { result in
-                            Task { @MainActor in
-                                account.handleAuthorization(result)
-                                if account.isSignedIn {
-                                    let syncedName = (UserDefaults.standard.string(forKey: "profileName") ?? "").trimmed
-                                    let syncedAvatar = UserDefaults.standard.data(forKey: "profileAvatar") ?? Data()
-                                    if !syncedName.isEmpty { name = syncedName }
-                                    if !syncedAvatar.isEmpty { avatar = syncedAvatar }
+        let _ = LanguageManager.shared.current
+        ScrollView {
+            VStack(spacing: 22) {
+                // Centered top avatar alone; tapping opens Upload / Take Photo menu
+                VStack(spacing: 10) {
+                    Button {
+                        showingAvatarMenu = true
+                    } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            ProfileAvatar(data: isEditing ? draftAvatar : avatar,
+                                          name: isEditing ? draftUsername : currentUsername,
+                                          size: 98)
+                                .overlay {
+                                    Circle().strokeBorder(Palette.accent.opacity(0.32), lineWidth: 2)
                                 }
-                            }
+                            Image(systemName: "camera.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(Palette.buttonFill, in: .circle)
+                                .overlay {
+                                    Circle().strokeBorder(Palette.surface, lineWidth: 2)
+                                }
                         }
-                        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                        .frame(height: 44)
-                        .clipShape(.capsule)
                     }
-                } header: {
-                    Text("Apple 账户")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("更换头像")
+
+                    if !account.uid.isEmpty {
+                        Text("UID \(account.uid)")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .glassEffect(.regular, in: .capsule)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 12)
+
+                if isEditing {
+                    editCard
+                } else {
+                    displayCard
+                }
+
+                if let saveError {
+                    Text(saveError)
+                        .font(.footnote)
+                        .foregroundStyle(Palette.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .scrollDismissesKeyboard(.interactively)
-            .background { TravelBackground() }
-            .navigationTitle("个人资料")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+            .padding(.horizontal, 20)
+            .padding(.bottom, 30)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollIndicators(.hidden)
+        .background { TravelBackground() }
+        .navigationTitle("个人资料")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(isEditing)
+        .toolbar {
+            if isEditing {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            loadFromAccount()
+                            saveError = nil
+                            isEditing = false
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        save(name.trimmed, bio.trimmed, avatar)
-                        dismiss()
+                        Task { await commitSave() }
                     }
-                    .disabled(selection != nil)
+                    .disabled(!canSave)
                 }
-            }
-            .task(id: selection) {
-                guard let selection else { return }
-                let data = try? await selection.loadTransferable(type: Data.self)
-                guard !Task.isCancelled else { return }
-                if let data, let thumbnail = ImportedPhoto.optimizedData(data, maximumSize: 240, preserveDetail: false) {
-                    avatar = thumbnail
-                } else {
-                    photoFailed = true
-                }
-                self.selection = nil
-            }
-            .alert("无法读取这张照片", isPresented: $photoFailed) {
-                Button("好", role: .cancel) {}
-            }
-            .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
-                if let thumbnail = ImportedPhoto.optimizedData(image, maximumSize: 240, preserveDetail: false) {
-                    avatar = thumbnail
-                } else {
-                    photoFailed = true
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("编辑") {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            loadFromAccount()
+                            saveError = nil
+                            isEditing = true
+                        }
+                    }
                 }
             }
         }
-        .alert("退出 Apple 登录？", isPresented: $confirmingSignOut) {
+        .onAppear { loadFromAccount() }
+        .confirmationDialog("更换头像", isPresented: $showingAvatarMenu, titleVisibility: .visible) {
+            Button("上传头像") { showingPhotoPicker = true }
+            Button("拍摄新头像") { showingCamera = true }
             Button("取消", role: .cancel) {}
-            Button("退出登录", role: .destructive) {
-                account.signOut()
+        }
+        .photosPicker(isPresented: $showingPhotoPicker, selection: $selection, matching: .images)
+        .task(id: selection) {
+            guard let selection else { return }
+            defer { self.selection = nil }
+            if let data = try? await selection.loadTransferable(type: Data.self),
+               let uiImage = UIImage(data: data) {
+                cropRequest = ImageCropRequest(image: uiImage, style: .circle)
+            } else {
+                photoFailed = true
             }
-        } message: {
-            Text("仅解除当前 Apple 账户登录状态，不会删除本地已设置的个人资料、行程或随记。")
+        }
+        .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+            cropRequest = ImageCropRequest(image: image, style: .circle)
+        }
+        .fullScreenCover(item: $cropRequest) { request in
+            ImageCropperSheet(
+                image: request.image,
+                style: request.style,
+                onCancel: { cropRequest = nil },
+                onComplete: { cropped in
+                    cropRequest = nil
+                    if let compressed = ImportedPhoto.optimizedData(cropped, maximumSize: 320, preserveDetail: false) {
+                        if isEditing {
+                            draftAvatar = compressed
+                        } else {
+                            avatar = compressed
+                            draftAvatar = compressed
+                        }
+                    } else {
+                        photoFailed = true
+                    }
+                }
+            )
+        }
+        .alert("无法读取这张照片", isPresented: $photoFailed) {
+            Button("好", role: .cancel) {}
+        }
+    }
+
+    // Read-only static display card (non-input box style)
+    private var displayCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("用户名")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.muted)
+                    Spacer()
+                    Text(canEditUsernameThisMonth
+                         ? L("本月可修改 1 次", "1 edit available this month")
+                         : L("本月已修改", "Edited this month"))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(canEditUsernameThisMonth ? Palette.accent : Palette.muted)
+                }
+                Text(currentUsername.isEmpty ? L("未设置", "Not set") : currentUsername)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Palette.ink)
+            }
+
+            Divider().overlay(Palette.edge)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("个人简介")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                Text(currentBio.isEmpty ? L("暂无简介", "No bio yet") : currentBio)
+                    .font(.body)
+                    .foregroundStyle(currentBio.isEmpty ? Palette.muted : Palette.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .travelPanel(radius: 24)
+    }
+
+    // Edit mode using floating-label fields
+    private var editCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            FloatingLabelField(
+                title: canEditUsernameThisMonth
+                    ? L("用户名（仅字母数字中文，最多 8 字）", "Username (letters/digits/CJK, max 8)")
+                    : L("用户名（本月已修改过一次）", "Username (already changed this month)"),
+                text: $draftUsername,
+                autocapitalization: .never,
+                disableAutocorrection: true,
+                maxLength: UsernameValidator.maxLength,
+                errorText: liveUsernameError,
+                isDisabled: !canEditUsernameThisMonth
+            )
+
+            FloatingLabelField(
+                title: L("个人简介（选填）", "Bio (Optional)"),
+                text: $draftBio,
+                axis: .vertical,
+                lineLimit: 3...6,
+                maxLength: 160
+            )
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .travelPanel(radius: 24)
+    }
+
+    private func loadFromAccount() {
+        draftUsername = currentUsername
+        draftBio = currentBio
+        draftAvatar = avatar
+    }
+
+    private func commitSave() async {
+        saveError = nil
+        if let err = await account.updateProfile(username: draftUsername, bio: draftBio) {
+            saveError = err
+            return
+        }
+        avatar = draftAvatar
+        withAnimation(.snappy(duration: 0.22)) {
+            isEditing = false
         }
     }
 }
-

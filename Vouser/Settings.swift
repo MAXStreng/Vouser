@@ -71,8 +71,9 @@ struct VouserSettingsPage: View {
         ScrollView {
             VStack(spacing: 10) {
                 row("账户信息", icon: "person.crop.circle", color: Palette.accent) {
-                    AppleAccountSettingsPage()
+                    AccountSettingsPage()
                 }
+                row("数据同步与恢复", icon: "icloud.and.arrow.up", color: Palette.aqua) { DataSyncSettingsPage() }
                 row("偏好设置", icon: "slider.horizontal.3", color: Palette.aqua) { PreferenceSettingsPage() }
                 row("外观与个性化", icon: "paintbrush", color: Palette.violet) { AppearanceSettingsPage() }
                 row("通知与提醒", icon: "bell", color: Palette.amber) { ReminderSettingsPage() }
@@ -114,76 +115,142 @@ struct VouserSettingsPage: View {
     }
 }
 
-private struct AppleAccountSettingsPage: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("profileName") private var profileName = ""
-    @State private var account = AppleAccountManager.shared
+private struct AccountSettingsPage: View {
+    @State private var account = VouserAccountStore.shared
     @State private var confirmingSignOut = false
+    @State private var deviceToKick: LoggedInDevice?
+    @State private var actionError: String?
 
     var body: some View {
         let _ = LanguageManager.shared.current
         Form {
-            if account.isSignedIn {
-                Section {
-                    LabeledContent("登录状态") {
-                        Text("已通过 Apple 登录")
-                            .foregroundStyle(Palette.success)
+            if let user = account.currentUser, account.isAuthenticated {
+                Section("账号概览") {
+                    LabeledContent("UID") {
+                        Text(user.uid)
+                            .font(.body.monospacedDigit().weight(.semibold))
+                            .textSelection(.enabled)
                     }
-                    if !account.fullName.isEmpty {
-                        LabeledContent("账户姓名", value: account.fullName)
+                    LabeledContent("用户名", value: user.username)
+                    LabeledContent("登录方式", value: user.providerKind.title)
+                    LabeledContent("会员状态") {
+                        Text(user.isMember ? L("Vouser Pro", "Vouser Pro") : L("免费版", "Free"))
+                            .foregroundStyle(user.isMember ? Palette.amber : Palette.muted)
                     }
-                    if !account.email.isEmpty {
-                        LabeledContent("Apple 邮箱", value: account.email)
-                    }
-                    if !profileName.trimmed.isEmpty {
-                        LabeledContent("显示名称", value: profileName.trimmed)
+                    if !user.isMember {
+                        Button {
+                            account.presentMembershipGate(nil)
+                        } label: {
+                            Label("升级 Vouser Pro（三天免费试用）", systemImage: "crown.fill")
+                                .foregroundStyle(Palette.accent)
+                        }
                     }
                 }
+
                 Section {
-                    Button {
-                        account.syncToProfile(overwriteAvatarIfPresent: true)
-                    } label: {
-                        Label("从 Apple 账户重新同步姓名与头像", systemImage: "arrow.triangle.2.circlepath")
+                    ForEach(user.devices) { device in
+                        HStack(spacing: 12) {
+                            Image(systemName: device.deviceModel.lowercased().contains("ipad") ? "ipad" : "iphone")
+                                .font(.title3)
+                                .foregroundStyle(device.isCurrent ? Palette.accent : Palette.muted)
+                                .frame(width: 34, height: 34)
+                                .background((device.isCurrent ? Palette.accent : Palette.muted).opacity(0.12), in: .rect(cornerRadius: 9))
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(device.deviceName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Palette.ink)
+                                    if device.isCurrent {
+                                        Text("当前设备")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Palette.accent)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Palette.accent.opacity(0.12), in: .capsule)
+                                    }
+                                }
+                                Text("\(device.deviceModel) · \(device.osVersion)")
+                                    .font(.caption)
+                                    .foregroundStyle(Palette.muted)
+                            }
+                            Spacer(minLength: 6)
+                            if !device.isCurrent {
+                                Button("踢出", role: .destructive) {
+                                    deviceToKick = device
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.glass)
+                            }
+                        }
+                        .padding(.vertical, 2)
                     }
-                    Button("退出 Apple 登录", role: .destructive) {
+                } header: {
+                    Text(L("已登录设备（\(user.devices.count)/\(user.maxDevices)）",
+                           "Signed-in Devices (\(user.devices.count)/\(user.maxDevices))"))
+                }
+
+                Section {
+                    Button("退出登录", role: .destructive) {
                         confirmingSignOut = true
                     }
                 }
             } else {
                 Section {
-                    SignInWithAppleButton(.signIn) { request in
-                        request.requestedScopes = [.fullName, .email]
-                    } onCompletion: { result in
-                        Task { @MainActor in
-                            account.handleAuthorization(result)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("当前为游客状态")
+                            .font(.headline)
+                            .foregroundStyle(Palette.ink)
+                        Button {
+                            account.showingAuthSheet = true
+                        } label: {
+                            Label("登录或注册账号", systemImage: "person.badge.key.fill")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
                         }
+                        .buttonStyle(.glassProminent)
+                        .tint(Palette.buttonFill)
                     }
-                    .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                    .frame(height: 46)
-                    .clipShape(.capsule)
+                    .padding(.vertical, 6)
+                }
+            }
+
+            if let actionError {
+                Section {
+                    Text(actionError)
+                        .font(.footnote)
+                        .foregroundStyle(Palette.danger)
                 }
             }
         }
         .settingsPage("账户信息")
-        .task { await account.refreshCredentialState() }
-        .alert(
-            "Apple 登录未完成",
-            isPresented: Binding(
-                get: { account.authError != nil },
-                set: { if !$0 { account.authError = nil } }
-            )
-        ) {
-            Button("好", role: .cancel) { account.authError = nil }
-        } message: {
-            Text(account.authError ?? "")
-        }
-        .alert("退出 Apple 登录？", isPresented: $confirmingSignOut) {
-            Button("取消", role: .cancel) {}
-            Button("退出登录", role: .destructive) {
-                account.signOut()
+        .task { await account.refreshSession() }
+        .alert("踢出该设备？", isPresented: Binding(
+            get: { deviceToKick != nil },
+            set: { if !$0 { deviceToKick = nil } }
+        )) {
+            Button("取消", role: .cancel) { deviceToKick = nil }
+            Button("踢出", role: .destructive) {
+                guard let target = deviceToKick else { return }
+                deviceToKick = nil
+                Task {
+                    actionError = await account.kickDevice(target.deviceID)
+                }
             }
         } message: {
-            Text("仅解除当前 Apple 账户登录状态，不会删除本地已设置的个人资料、行程或随记。")
+            if let target = deviceToKick {
+                Text("「\(target.deviceName)」将立即下线，需要重新登录才能使用。")
+            }
+        }
+        .alert("退出当前账号？", isPresented: $confirmingSignOut) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) {
+                Task { await account.signOut() }
+            }
+        } message: {
+            Text("退出后将进入游客状态，无法编辑个人资料或使用会员专属功能。")
         }
     }
 }
@@ -261,6 +328,7 @@ private struct AppearanceSettingsPage: View {
     @AppStorage("appearanceMode") private var appearance = AppearanceMode.system
     @AppStorage("animatedBackground") private var animated = true
     @State private var themeManager = ThemeManager.shared
+    @State private var account = VouserAccountStore.shared
 
     private let columns = [GridItem(.adaptive(minimum: 90), spacing: 10)]
 
@@ -276,7 +344,12 @@ private struct AppearanceSettingsPage: View {
                 LazyVGrid(columns: columns, spacing: 10) {
                     ForEach(AppTheme.allCases) { option in
                         let selected = themeManager.current == option
+                        let locked = !account.canUseTheme(option)
                         Button {
+                            if locked {
+                                account.presentMembershipGate(L("星靛以外的主题配色为会员专属功能。", "Additional themes require Vouser Pro."))
+                                return
+                            }
                             withAnimation(.smooth(duration: 0.25)) {
                                 themeManager.select(option)
                             }
@@ -286,9 +359,14 @@ private struct AppearanceSettingsPage: View {
                                     Circle()
                                         .fill(option.swatchColor)
                                         .frame(width: 34, height: 34)
+                                        .opacity(locked ? 0.65 : 1)
                                     if selected {
                                         Image(systemName: "checkmark")
                                             .font(.caption.weight(.bold))
+                                            .foregroundStyle(.white)
+                                    } else if locked {
+                                        Image(systemName: "lock.fill")
+                                            .font(.caption2.weight(.bold))
                                             .foregroundStyle(.white)
                                     }
                                 }
@@ -344,7 +422,6 @@ private struct ReminderSettingsPage: View {
                     ForEach([5, 10, 15, 30, 45, 60], id: \.self) { Text(L("\($0) 分钟", "\($0) min")).tag($0) }
                 }
             }
-            Section("测试") { TestReminderRows() }
         }
         .settingsPage("通知与提醒")
     }
@@ -400,6 +477,7 @@ struct TestReminderRows: View {
 private struct AppIconsPage: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("selectedAppIcon") private var savedIcon = ""
+    @State private var account = VouserAccountStore.shared
     @State private var selected: String?
     @State private var changing = false
     @State private var suppressPhaseSyncUntil = Date.distantPast
@@ -421,7 +499,12 @@ private struct AppIconsPage: View {
         List {
             ForEach(options, id: \.name) { icon in
                 let target: String? = icon.name == "AppIcon" ? nil : icon.name
+                let locked = !account.canUseAppIcon(icon.name)
                 Button {
+                    if locked {
+                        account.presentMembershipGate(L("更换其他 App 图标为会员专属功能。", "Alternate App icons require Vouser Pro."))
+                        return
+                    }
                     guard selected != target else { return }
                     changing = true
                     suppressPhaseSyncUntil = Date.now.addingTimeInterval(4)
@@ -447,7 +530,14 @@ private struct AppIconsPage: View {
                             .clipShape(.rect(cornerRadius: 11))
                         Text(icon.title).foregroundStyle(Palette.ink)
                         Spacer()
-                        if selected == target {
+                        if locked {
+                            Label("Pro", systemImage: "lock.fill")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(Palette.amber)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Palette.amber.opacity(0.14), in: .capsule)
+                        } else if selected == target {
                             Image(systemName: "checkmark")
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(Palette.accent)

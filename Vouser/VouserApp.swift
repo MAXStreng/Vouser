@@ -43,15 +43,14 @@ struct VouserApp: App {
     @State private var store = TripStore()
     @State private var themeManager = ThemeManager.shared
     @State private var languageManager = LanguageManager.shared
+    @State private var account = VouserAccountStore.shared
+    @State private var iCloudSync = ICloudSyncManager.shared
     private let toolsContainer = VouserToolsStorage.makeModelContainer()
 
     var body: some Scene {
         WindowGroup {
             ZStack {
-                if hasCompletedOnboarding {
-                    VouserRoot()
-                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                } else {
+                if !hasCompletedOnboarding {
                     VouserOnboardingView(isReplay: false) {
                         DeveloperLog.shared.record("引导", "初次使用引导已完成")
                         withAnimation(.smooth(duration: 0.45)) {
@@ -59,13 +58,35 @@ struct VouserApp: App {
                         }
                     }
                     .transition(.opacity)
+                } else if !account.hasCompletedInitialLogin {
+                    AuthGateView(allowsDismiss: false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                } else {
+                    VouserRoot()
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
             .animation(.smooth(duration: 0.45), value: hasCompletedOnboarding)
+            .animation(.smooth(duration: 0.45), value: account.hasCompletedInitialLogin)
             .environment(store)
             .environment(\.locale, clock.locale(for: languageManager.current))
             .preferredColorScheme(appearance.scheme)
             .tint(Palette.accent)
+            .sheet(isPresented: $account.showingMembershipPromo) {
+                MembershipPromoSheet()
+            }
+            .sheet(isPresented: $account.showingAuthSheet) {
+                AuthGateView(allowsDismiss: true)
+            }
+            .task {
+                DeveloperModeSession.shared.lock()
+                account.enforceNonMemberDefaults()
+                await account.refreshSession()
+                await iCloudSync.syncOnLaunchIfEnabled(tripStore: store)
+            }
+            .onChange(of: account.isMember) { _, _ in
+                account.enforceNonMemberDefaults()
+            }
             .onChange(of: themeManager.current) { _, _ in store.live.update(store.trips) }
             .onChange(of: tone) { _, _ in store.syncNotifications() }
             .onChange(of: clock) { _, _ in store.live.update(store.trips) }
@@ -74,13 +95,23 @@ struct VouserApp: App {
                 store.live.update(store.trips)
             }
             .onChange(of: hasCompletedOnboarding) { _, completed in
-                if completed && scenePhase == .active {
+                if completed && account.hasCompletedInitialLogin && scenePhase == .active {
+                    store.setForeground(true)
+                }
+            }
+            .onChange(of: account.hasCompletedInitialLogin) { _, loggedIn in
+                if loggedIn && hasCompletedOnboarding && scenePhase == .active {
                     store.setForeground(true)
                 }
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
-                store.setForeground(phase == .active && hasCompletedOnboarding)
-                if phase == .active { DeveloperLog.shared.record("应用", "Vouser 进入前台") }
+                store.setForeground(phase == .active && hasCompletedOnboarding && account.hasCompletedInitialLogin)
+                if phase == .active {
+                    DeveloperLog.shared.record("应用", "Vouser 进入前台")
+                    Task { await account.refreshSession() }
+                } else if phase == .background {
+                    DeveloperModeSession.shared.lock()
+                }
             }
         }
         .modelContainer(toolsContainer)

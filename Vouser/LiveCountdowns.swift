@@ -10,8 +10,10 @@ final class LiveCountdowns {
     private(set) var scheduledStopIDs: Set<UUID> = []
     private(set) var failedStopIDs: Set<UUID> = []
     private(set) var queuedStopIDs: Set<UUID> = []
+    private(set) var isSampleTestRunning = false
 
     private typealias Countdown = Activity<TripCountdownAttributes>
+    private static let sampleStopID = UUID(uuidString: "DEADBEEF-0000-4000-8000-000000000001")!
 
     @ObservationIgnored private var frontmost = false
     @ObservationIgnored private var latestTrips: [Trip] = []
@@ -48,6 +50,52 @@ final class LiveCountdowns {
         retryStopID = stop.id
         dismissed.removeValue(forKey: stop.id)
         update(trips)
+    }
+
+    func startSampleTestActivity() async -> (Bool, String) {
+        isEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        guard isEnabled else {
+            DeveloperLog.shared.record("实时活动", "灵动岛测试未启动：系统未允许实时活动")
+            return (false, L("请在系统设置中为 Vouser 开启「实时活动」。", "Enable Live Activities for Vouser in iOS Settings first."))
+        }
+        await stopSampleTestActivity()
+        let now = Date.now
+        let eventTime = now.addingTimeInterval(45 * 60)
+        let activeThemeID = UserDefaults.standard.string(forKey: "appTheme") ?? "indigo"
+        let state = TripCountdownAttributes.ContentState(
+            title: L("飞往东京羽田（示例）", "Flight to Tokyo Haneda (Demo)"),
+            subtitle: L("上海虹桥 T1 → 东京羽田 T3", "SHA T1 → HND T3"),
+            icon: "airplane",
+            windowStart: now,
+            eventTime: eventTime,
+            timeLabel: eventTime.travelText("HH:mm", in: .current),
+            isTransport: true,
+            tripTitle: L("东京漫游", "Tokyo Escape"),
+            kindLabel: L("航班", "Flight"),
+            badgeInfo: "NH968 · Gate 18",
+            arrivalLabel: L("预计 2 小时 50 分", "~2h 50m"),
+            zoneLabel: "UTC+9",
+            themeID: activeThemeID
+        )
+        let attributes = TripCountdownAttributes(stopID: Self.sampleStopID)
+        let content = ActivityContent(state: state, staleDate: eventTime, relevanceScore: 95)
+        do {
+            let activity = try Countdown.request(attributes: attributes, content: content, pushType: nil)
+            isSampleTestRunning = true
+            DeveloperLog.shared.record("实时活动", "灵动岛示例实时活动已启动（ID \(activity.id.prefix(8))）")
+            return (true, L("示例灵动岛实时活动已启动，可锁屏或返回主屏幕查看。", "Demo Live Activity started. Check Dynamic Island or Lock Screen."))
+        } catch {
+            DeveloperLog.shared.failure("实时活动", "灵动岛示例实时活动启动失败", error)
+            return (false, L("启动失败：\(error.localizedDescription)", "Failed to start: \(error.localizedDescription)"))
+        }
+    }
+
+    func stopSampleTestActivity() async {
+        for activity in Countdown.activities where activity.attributes.stopID == Self.sampleStopID {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+        isSampleTestRunning = false
+        DeveloperLog.shared.record("实时活动", "已结束示例灵动岛实时活动")
     }
 
     func status(for stop: Stop, at now: Date) -> String {
@@ -149,6 +197,7 @@ final class LiveCountdowns {
 
         for activity in activities.values {
             let id = activity.attributes.stopID
+            if id == Self.sampleStopID { continue }
             let previous = activity.content.state
             let state = activity.activityState
             if state == .dismissed || state == .ended {

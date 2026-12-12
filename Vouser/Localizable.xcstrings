@@ -324,6 +324,23 @@
         }
       }
     },
+    "Vouser 专属地图配置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vouser Map Configuration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vouser 专属地图配置"
+          }
+        }
+      }
+    },
     "Vouser 使用指南": {
       "extractionState": "manual",
       "localizations": {
@@ -426,6 +443,74 @@
         }
       }
     },
+    "Web 服务 Key · 路线与搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web Service Key · Routing & Search"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web 服务 Key · 路线与搜索"
+          }
+        }
+      }
+    },
+    "iCloud 启动自动同步": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Sync with iCloud on Launch"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 启动自动同步"
+          }
+        }
+      }
+    },
+    "iCloud 自动同步与恢复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Auto-Sync & Restore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 自动同步与恢复"
+          }
+        }
+      }
+    },
+    "iOS SDK Key · 底图": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS SDK Key · Base Map"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS SDK Key · 底图"
+          }
+        }
+      }
+    },
     "一键申请全部系统权限": {
       "extractionState": "manual",
       "localizations": {
@@ -439,6 +524,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "一键申请全部系统权限"
+          }
+        }
+      }
+    },
+    "三天免费试用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3-Day Free Trial"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三天免费试用"
           }
         }
       }
@@ -477,6 +579,40 @@
         }
       }
     },
+    "上传头像": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传头像"
+          }
+        }
+      }
+    },
+    "上次同步": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last Synced"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次同步"
+          }
+        }
+      }
+    },
     "上次更新 · 暂无": {
       "extractionState": "manual",
       "localizations": {
@@ -490,6 +626,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "上次更新 · 暂无"
+          }
+        }
+      }
+    },
+    "上次检测": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last Checked"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次检测"
           }
         }
       }
@@ -630,6 +783,23 @@
         }
       }
     },
+    "世界地图 SDK Key · 底图": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "World Map SDK Key · Base Map"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "世界地图 SDK Key · 底图"
+          }
+        }
+      }
+    },
     "东京 · 日本": {
       "extractionState": "manual",
       "localizations": {
@@ -715,6 +885,23 @@
         }
       }
     },
+    "个人简介": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bio"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人简介"
+          }
+        }
+      }
+    },
     "个人简介（选填）": {
       "extractionState": "manual",
       "localizations": {
@@ -745,6 +932,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "个人资料"
+          }
+        }
+      }
+    },
+    "中国大陆底图": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mainland Base Map"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中国大陆底图"
+          }
+        }
+      }
+    },
+    "中国大陆路线": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mainland Routing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中国大陆路线"
           }
         }
       }
@@ -919,6 +1140,40 @@
         }
       }
     },
+    "从 iCloud 恢复数据": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore from iCloud"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 iCloud 恢复数据"
+          }
+        }
+      }
+    },
+    "从 iCloud 恢复数据？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore from iCloud?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 iCloud 恢复数据？"
+          }
+        }
+      }
+    },
     "从待安排挑选": {
       "extractionState": "manual",
       "localizations": {
@@ -1085,6 +1340,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "优先按地点间的直线距离就近排列。点选一站可设置时间。"
+          }
+        }
+      }
+    },
+    "会员权限": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会员权限"
+          }
+        }
+      }
+    },
+    "会员状态": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Membership"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会员状态"
+          }
+        }
+      }
+    },
+    "使用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用"
           }
         }
       }
@@ -1310,6 +1616,23 @@
         }
       }
     },
+    "全球底图": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global Base Map"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全球底图"
+          }
+        }
+      }
+    },
     "全球状态下暂不支持按分类快捷搜索，请先选择需要搜索的国家或地区。": {
       "extractionState": "manual",
       "localizations": {
@@ -1327,6 +1650,23 @@
         }
       }
     },
+    "全球路线": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global Routing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全球路线"
+          }
+        }
+      }
+    },
     "全部": {
       "extractionState": "manual",
       "localizations": {
@@ -1340,6 +1680,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部"
+          }
+        }
+      }
+    },
+    "全部主题色与 App 图标": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Themes & App Icons"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部主题色与 App 图标"
           }
         }
       }
@@ -2636,6 +2993,40 @@
         }
       }
     },
+    "升级 Vouser Pro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upgrade to Vouser Pro"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "升级 Vouser Pro"
+          }
+        }
+      }
+    },
+    "升级 Vouser Pro（三天免费试用）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upgrade to Vouser Pro (3-Day Free Trial)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "升级 Vouser Pro（三天免费试用）"
+          }
+        }
+      }
+    },
     "半日步行路线模板": {
       "extractionState": "manual",
       "localizations": {
@@ -2700,6 +3091,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "卡片信息"
+          }
+        }
+      }
+    },
+    "卡片名称": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Card Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片名称"
           }
         }
       }
@@ -3074,6 +3482,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "同步备忘到行前清单"
+          }
+        }
+      }
+    },
+    "同步操作": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步操作"
+          }
+        }
+      }
+    },
+    "同步状态": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Status"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步状态"
           }
         }
       }
@@ -4149,6 +4591,40 @@
         }
       }
     },
+    "将从最近的 iCloud 备份合并恢复旅行行程与账本数据。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This will merge and restore trips and travel ledgers from your latest iCloud backup."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从最近的 iCloud 备份合并恢复旅行行程与账本数据。"
+          }
+        }
+      }
+    },
+    "尚未同步": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never synced"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未同步"
+          }
+        }
+      }
+    },
     "居中显示目标地点": {
       "extractionState": "manual",
       "localizations": {
@@ -4434,6 +4910,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已置顶"
+          }
+        }
+      }
+    },
+    "已达 3 台设备上限": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3-Device Limit Reached"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已达 3 台设备上限"
           }
         }
       }
@@ -4795,6 +5288,23 @@
         }
       }
     },
+    "当前为游客状态": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browsing as Guest"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前为游客状态"
+          }
+        }
+      }
+    },
     "当前位置": {
       "extractionState": "manual",
       "localizations": {
@@ -4863,6 +5373,23 @@
         }
       }
     },
+    "当前生效配置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active Configuration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前生效配置"
+          }
+        }
+      }
+    },
     "当前网络": {
       "extractionState": "manual",
       "localizations": {
@@ -4876,6 +5403,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前网络"
+          }
+        }
+      }
+    },
+    "当前设备": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前设备"
           }
         }
       }
@@ -4995,6 +5539,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "待送达行程提醒"
+          }
+        }
+      }
+    },
+    "微信登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with WeChat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微信登录"
+          }
+        }
+      }
+    },
+    "快捷登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Sign In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷登录"
           }
         }
       }
@@ -5216,6 +5794,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "拍摄"
+          }
+        }
+      }
+    },
+    "拍摄新头像": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take New Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍摄新头像"
           }
         }
       }
@@ -5883,6 +6478,23 @@
         }
       }
     },
+    "数据同步与恢复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data Sync & Recovery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数据同步与恢复"
+          }
+        }
+      }
+    },
     "文本格式": {
       "extractionState": "manual",
       "localizations": {
@@ -6359,6 +6971,23 @@
         }
       }
     },
+    "无限旅行卡片与账本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlimited Trips & Ledgers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无限旅行卡片与账本"
+          }
+        }
+      }
+    },
     "日历权限": {
       "extractionState": "manual",
       "localizations": {
@@ -6546,6 +7175,23 @@
         }
       }
     },
+    "暂不开通": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不开通"
+          }
+        }
+      }
+    },
     "暂无日志": {
       "extractionState": "manual",
       "localizations": {
@@ -6614,6 +7260,23 @@
         }
       }
     },
+    "更换头像": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Avatar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更换头像"
+          }
+        }
+      }
+    },
     "更改": {
       "extractionState": "manual",
       "localizations": {
@@ -6678,6 +7341,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "服务与数据处理说明"
+          }
+        }
+      }
+    },
+    "未启用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未启用"
+          }
+        }
+      }
+    },
+    "未启用（仅会员）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled (Pro Only)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未启用（仅会员）"
+          }
+        }
+      }
+    },
+    "未登录（游客状态）无法进入编辑个人资料，请先登录账号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guest users cannot edit profile. Please sign in first."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未登录（游客状态）无法进入编辑个人资料，请先登录账号。"
           }
         }
       }
@@ -7277,6 +7991,23 @@
         }
       }
     },
+    "每次启动自动同步旅程与账本，随时云端恢复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically sync trips and ledgers on launch and restore anytime"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每次启动自动同步旅程与账本，随时云端恢复"
+          }
+        }
+      }
+    },
     "每项安排可有多条通知。提前提醒会随行程改期，固定提醒保留原时刻。": {
       "extractionState": "manual",
       "localizations": {
@@ -7426,6 +8157,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "测试定位"
+          }
+        }
+      }
+    },
+    "海外 HERE 公交": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overseas HERE Transit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "海外 HERE 公交"
+          }
+        }
+      }
+    },
+    "海外 Web 服务 Key · 路线与搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overseas Web Key · Routing & Search"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "海外 Web 服务 Key · 路线与搜索"
           }
         }
       }
@@ -7872,6 +8637,23 @@
         }
       }
     },
+    "游客": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guest"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "游客"
+          }
+        }
+      }
+    },
     "点击分类可改名、换图标或配色；点击右上角「排序」可拖动调整分类顺序。系统保留的「其他票券」用于收纳已删分类中的卡片。": {
       "extractionState": "manual",
       "localizations": {
@@ -8178,6 +8960,40 @@
         }
       }
     },
+    "用户名": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Username"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户名"
+          }
+        }
+      }
+    },
+    "用途名称": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expense Title"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用途名称"
+          }
+        }
+      }
+    },
     "用途名称（例如：表参道午餐）": {
       "extractionState": "manual",
       "localizations": {
@@ -8242,6 +9058,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "登乘信息"
+          }
+        }
+      }
+    },
+    "登录后可编辑资料与同步设备": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to edit profile and sync devices"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录后可编辑资料与同步设备"
+          }
+        }
+      }
+    },
+    "登录或注册账号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In or Register"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录或注册账号"
+          }
+        }
+      }
+    },
+    "登录方式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-In Method"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录方式"
           }
         }
       }
@@ -8705,6 +9572,40 @@
         }
       }
     },
+    "立即同步至 iCloud": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync to iCloud Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即同步至 iCloud"
+          }
+        }
+      }
+    },
+    "立即登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即登录"
+          }
+        }
+      }
+    },
     "第几天": {
       "extractionState": "manual",
       "localizations": {
@@ -8922,6 +9823,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "结束日期"
+          }
+        }
+      }
+    },
+    "结束示例实时活动": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Demo Live Activity"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束示例实时活动"
           }
         }
       }
@@ -9657,6 +10575,40 @@
         }
       }
     },
+    "解锁全部 6 套主题配色与深夜、石墨 App 图标": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock all 6 dynamic themes plus Night and Graphite icons"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解锁全部 6 套主题配色与深夜、石墨 App 图标"
+          }
+        }
+      }
+    },
+    "解锁内置高德、TomTom 与 HERE 精准公交路线": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock built-in Amap, TomTom, and HERE Transit routing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解锁内置高德、TomTom 与 HERE 精准公交路线"
+          }
+        }
+      }
+    },
     "解锁开发者菜单": {
       "extractionState": "manual",
       "localizations": {
@@ -9670,6 +10622,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "解锁开发者菜单"
+          }
+        }
+      }
+    },
+    "解除 2 张旅行卡片与 1 本账本限制，含未来账本协作": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove 2-trip and 1-ledger limits, plus upcoming collaboration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解除 2 张旅行卡片与 1 本账本限制，含未来账本协作"
           }
         }
       }
@@ -9755,6 +10724,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "记下此刻的旅途见闻…"
+          }
+        }
+      }
+    },
+    "设备数量上限": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Limit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备数量上限"
           }
         }
       }
@@ -10133,6 +11119,23 @@
         }
       }
     },
+    "账号概览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account Overview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账号概览"
+          }
+        }
+      }
+    },
     "账户信息": {
       "extractionState": "manual",
       "localizations": {
@@ -10197,6 +11200,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "账本内的全部消费记录与分摊明细将被永久移除。"
+          }
+        }
+      }
+    },
+    "账本名称": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Book Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账本名称"
           }
         }
       }
@@ -10490,6 +11510,57 @@
         }
       }
     },
+    "踢出": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "踢出"
+          }
+        }
+      }
+    },
+    "踢出并登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove & Sign In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "踢出并登录"
+          }
+        }
+      }
+    },
+    "踢出该设备？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove This Device?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "踢出该设备？"
+          }
+        }
+      }
+    },
     "车站": {
       "extractionState": "manual",
       "localizations": {
@@ -10571,6 +11642,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "返回搜索"
+          }
+        }
+      }
+    },
+    "还原": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还原"
           }
         }
       }
@@ -10745,6 +11833,23 @@
         }
       }
     },
+    "连通性验证": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectivity Check"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连通性验证"
+          }
+        }
+      }
+    },
     "退出 Apple 登录": {
       "extractionState": "manual",
       "localizations": {
@@ -10775,6 +11880,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "退出 Apple 登录？"
+          }
+        }
+      }
+    },
+    "退出后将进入游客状态，无法编辑个人资料或使用会员专属功能。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signing out switches to guest mode. Profile editing and Pro features will be unavailable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出后将进入游客状态，无法编辑个人资料或使用会员专属功能。"
+          }
+        }
+      }
+    },
+    "退出当前账号？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out of Account?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出当前账号？"
           }
         }
       }
@@ -11081,6 +12220,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "通知权限"
+          }
+        }
+      }
+    },
+    "通过 Apple 账户登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Apple"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 Apple 账户登录"
           }
         }
       }
@@ -11540,6 +12696,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要已在 HERE Platform 申请并启用 Public Transit API v8 的 API Key。密钥仅保存在本机钥匙串（Keychain）中，留空并保存可移除密钥。"
+          }
+        }
+      }
+    },
+    "需要登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In Required"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要登录"
           }
         }
       }

@@ -1,0 +1,19 @@
+[Unit]
+Description=Vouser Account, Membership & Map Proxy API Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/vouser-api
+Environment=VOUSER_HOST=0.0.0.0
+Environment=VOUSER_PORT=8080
+Environment=VOUSER_DB=/opt/vouser-api/vouser.db
+EnvironmentFile=-/opt/vouser-api/vouser_secrets.env
+ExecStart=/usr/bin/python3 /opt/vouser-api/vouser_server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

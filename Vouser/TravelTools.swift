@@ -4130,6 +4130,7 @@ private struct WalletCardEditorSheet: View {
     @State private var error: String?
     @State private var showingCamera = false
     @State private var cameraIssue: CameraPermission.Issue?
+    @State private var cropRequest: ImageCropRequest?
 
     init(editingCard: WalletCardItem?,
          initialCategoryID: String?,
@@ -4226,13 +4227,16 @@ private struct WalletCardEditorSheet: View {
                 }
 
                 Section("卡片信息") {
-                    TextField("卡片名称（如：日本签证、东京塔门票）", text: $name)
+                    FloatingLabelField(title: "卡片名称", text: $name)
                     if !isStopTicket {
-                        TextField("副标题或有效期（选填）", text: $subtitle)
+                        FloatingLabelField(title: "副标题或有效期（选填）", text: $subtitle)
                     }
-                    TextField("证件号 / 订单号 / 取票码（选填）", text: $referenceCode)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
+                    FloatingLabelField(
+                        title: "证件号 / 订单号 / 取票码（选填）",
+                        text: $referenceCode,
+                        autocapitalization: .characters,
+                        disableAutocorrection: true
+                    )
                 }
 
                 Section("分类与卡面") {
@@ -4266,8 +4270,7 @@ private struct WalletCardEditorSheet: View {
                 }
 
                 Section("备注") {
-                    TextField("入场说明、窗口位置或注意事项（选填）", text: $note, axis: .vertical)
-                        .lineLimit(2...6)
+                    FloatingLabelField(title: "入场说明、窗口位置或注意事项（选填）", text: $note, axis: .vertical, lineLimit: 2...6)
                 }
 
                 if editingCard != nil {
@@ -4284,10 +4287,11 @@ private struct WalletCardEditorSheet: View {
                 Task { @MainActor in
                     defer { busy = false; self.photo = nil }
                     do {
-                        guard let bytes = try await picked.loadTransferable(type: Data.self) else {
+                        guard let bytes = try await picked.loadTransferable(type: Data.self),
+                              let uiImage = UIImage(data: bytes) else {
                             throw CocoaError(.fileReadCorruptFile)
                         }
-                        try prepare(bytes, suggestedName: L("旅行凭证", "Travel Pass"), pdf: false)
+                        cropRequest = ImageCropRequest(image: uiImage, style: .card(aspectRatio: 4.0 / 3.0))
                     } catch {
                         self.error = L("无法读取所选照片。", "Couldn't load the selected photo.")
                     }
@@ -4331,13 +4335,24 @@ private struct WalletCardEditorSheet: View {
             }
         }
         .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
-            if let compressed = ImportedPhoto.optimizedData(image, maximumSize: 2800, preserveDetail: true) {
-                data = compressed
-                isPDF = false
-                if name.trimmed.isEmpty { name = L("现场拍摄凭证", "Captured Pass") }
-            } else {
-                error = L("无法读取拍摄的照片。", "Couldn't process the captured photo.")
-            }
+            cropRequest = ImageCropRequest(image: image, style: .card(aspectRatio: 4.0 / 3.0))
+        }
+        .fullScreenCover(item: $cropRequest) { request in
+            ImageCropperSheet(
+                image: request.image,
+                style: request.style,
+                onCancel: { cropRequest = nil },
+                onComplete: { cropped in
+                    cropRequest = nil
+                    if let compressed = ImportedPhoto.optimizedData(cropped, maximumSize: 2800, preserveDetail: true) {
+                        data = compressed
+                        isPDF = false
+                        if name.trimmed.isEmpty { name = L("旅行凭证", "Travel Pass") }
+                    } else {
+                        error = L("无法读取裁剪后的照片。", "Couldn't process the cropped photo.")
+                    }
+                }
+            )
         }
         .alert("移除这张卡片？", isPresented: $confirmingDelete) {
             Button("取消", role: .cancel) {}
@@ -4598,7 +4613,7 @@ private struct WalletCategoryEditorSheet: View {
         NavigationStack {
             Form {
                 Section("分类名称") {
-                    TextField("例如：免税购物、租车协议", text: $name)
+                    FloatingLabelField(title: "分类名称", text: $name)
                 }
 
                 Section("卡面色调") {
@@ -5124,7 +5139,14 @@ private struct ExpensePage: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    creatingBook = true
+                    if VouserAccountStore.shared.canCreateLedgerBook(currentTotalCount: ledgerStore.books.count) {
+                        creatingBook = true
+                    } else {
+                        VouserAccountStore.shared.presentMembershipGate(
+                            L("非会员仅可拥有 1 本旅行账本，升级 Vouser Pro 解锁多账本与未来协作功能。",
+                              "Free users can keep 1 travel ledger. Upgrade to Pro for unlimited ledgers and collaboration.")
+                        )
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .fontWeight(.semibold)
@@ -5606,6 +5628,14 @@ private struct LedgerBookDetailPage: View {
                     Menu {
                         Button(L("编辑账本设置", "Edit Book Settings", language: lang), systemImage: "slider.horizontal.3") {
                             editingBook = true
+                        }
+                        Button(L("多人协作（Pro）", "Collaboration (Pro)", language: lang), systemImage: "person.2.badge.gearshape") {
+                            if !VouserAccountStore.shared.isMember {
+                                VouserAccountStore.shared.presentMembershipGate(
+                                    L("账本多人协作功能为会员专属，升级 Vouser Pro 优先体验。",
+                                      "Ledger collaboration requires Vouser Pro.")
+                                )
+                            }
                         }
                         if !book.isArchived {
                             Button(book.isPinned ? L("取消置顶", "Unpin", language: lang) : L("置顶账本", "Pin Book", language: lang),
@@ -6143,11 +6173,7 @@ private struct LedgerBookDetailPage: View {
                 }
 
                 HStack(spacing: 8) {
-                    TextField(L("添加同伴姓名（如：小李）", "Add companion name", language: language), text: $newMemberName)
-                        .font(.subheadline)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Palette.background.opacity(0.65), in: .rect(cornerRadius: 11))
+                    FloatingLabelField(title: L("同伴姓名", "Companion Name", language: language), text: $newMemberName)
                     Button(L("添加", "Add", language: language)) {
                         let trimmed = newMemberName.trimmed
                         guard !trimmed.isEmpty else { return }
@@ -6400,16 +6426,13 @@ private struct LedgerEntryEditorSheet: View {
         NavigationStack {
             Form {
                 Section("消费信息") {
-                    TextField("用途名称（例如：表参道午餐）", text: $title)
-                    HStack {
-                        TextField("金额", text: $amountText)
-                            .keyboardType(.decimalPad)
-                            .font(.title3.monospacedDigit().weight(.semibold))
+                    FloatingLabelField(title: "用途名称", text: $title)
+                    HStack(spacing: 10) {
+                        FloatingLabelField(title: "金额", text: $amountText, keyboard: .decimalPad)
                         currencyPicker("币种", selection: $currency)
                             .labelsHidden()
                     }
-                    TextField("税费（选填，同币种）", text: $taxText)
-                        .keyboardType(.decimalPad)
+                    FloatingLabelField(title: "税费（选填，同币种）", text: $taxText, keyboard: .decimalPad)
                     if let total = parsedTotal {
                         if parsedTax > 0 {
                             LabeledContent("含税合计") {
@@ -6472,24 +6495,20 @@ private struct LedgerEntryEditorSheet: View {
                         }
                     } else if splitMode == .custom {
                         ForEach(book.members) { member in
-                            HStack {
-                                Text(member.displayName(language: lang))
-                                Spacer()
-                                TextField("0", text: Binding(
+                            FloatingLabelField(
+                                title: L("\(member.displayName(language: lang)) · 分摊金额", "\(member.displayName(language: lang)) · Share", language: lang),
+                                text: Binding(
                                     get: { customShares[member.id] ?? "" },
                                     set: { customShares[member.id] = $0 }
-                                ))
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 110)
-                            }
+                                ),
+                                keyboard: .decimalPad
+                            )
                         }
                     }
                 }
 
                 Section("备注") {
-                    TextField("补充说明（选填）", text: $note, axis: .vertical)
-                        .lineLimit(2...4)
+                    FloatingLabelField(title: "补充说明（选填）", text: $note, axis: .vertical, lineLimit: 2...4)
                 }
 
                 Section("票据凭证（选填）") {
@@ -6619,6 +6638,7 @@ private struct LedgerBookEditorSheet: View {
     @State private var photoPickerItem: PhotosPickerItem?
     @State private var showingCamera = false
     @State private var cameraIssue: CameraPermission.Issue?
+    @State private var coverCropRequest: ImageCropRequest?
 
     init(book: TravelLedgerBook?, trips: [Trip], defaultHomeCurrency: String,
          onSave: @escaping (TravelLedgerBook) -> Void) {
@@ -6644,11 +6664,10 @@ private struct LedgerBookEditorSheet: View {
         NavigationStack {
             Form {
                 Section("基本信息") {
-                    TextField("账本名称（如：关西红叶之旅）", text: $name)
-                    TextField("副标题或备注（选填）", text: $subtitle)
+                    FloatingLabelField(title: "账本名称", text: $name)
+                    FloatingLabelField(title: "副标题或备注（选填）", text: $subtitle)
                     currencyPicker("账本默认币种", selection: $defaultCurrency)
-                    TextField("预算总额（选填，按账本币种）", text: $budgetText)
-                        .keyboardType(.decimalPad)
+                    FloatingLabelField(title: "预算总额（选填，按账本币种）", text: $budgetText, keyboard: .decimalPad)
                 }
 
                 if !trips.isEmpty {
@@ -6753,8 +6772,8 @@ private struct LedgerBookEditorSheet: View {
                         }
                     }
 
-                    HStack {
-                        TextField("新增成员名称", text: $newMemberName)
+                    HStack(spacing: 10) {
+                        FloatingLabelField(title: "新增成员名称", text: $newMemberName)
                         Button("添加") {
                             let trimmed = newMemberName.trimmed
                             guard !trimmed.isEmpty else { return }
@@ -6804,16 +6823,27 @@ private struct LedgerBookEditorSheet: View {
             }
             .task(id: photoPickerItem) {
                 guard let photoPickerItem else { return }
+                defer { self.photoPickerItem = nil }
                 if let data = try? await photoPickerItem.loadTransferable(type: Data.self),
-                   let compressed = ImportedPhoto.optimizedData(data, maximumSize: 900, preserveDetail: false) {
-                    coverImage = compressed
+                   let uiImage = UIImage(data: data) {
+                    coverCropRequest = ImageCropRequest(image: uiImage, style: .card(aspectRatio: 16.0 / 10.0))
                 }
-                self.photoPickerItem = nil
             }
             .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
-                if let compressed = ImportedPhoto.optimizedData(image, maximumSize: 900, preserveDetail: false) {
-                    coverImage = compressed
-                }
+                coverCropRequest = ImageCropRequest(image: image, style: .card(aspectRatio: 16.0 / 10.0))
+            }
+            .fullScreenCover(item: $coverCropRequest) { request in
+                ImageCropperSheet(
+                    image: request.image,
+                    style: request.style,
+                    onCancel: { coverCropRequest = nil },
+                    onComplete: { cropped in
+                        coverCropRequest = nil
+                        if let compressed = ImportedPhoto.optimizedData(cropped, maximumSize: 1200, preserveDetail: false) {
+                            coverImage = compressed
+                        }
+                    }
+                )
             }
         }
     }

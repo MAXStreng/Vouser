@@ -284,10 +284,9 @@ struct TripWizard: View {
 
     private var namePage: some View {
         Section("旅行资料") {
-            TextField("例如：东京周末", text: $draft.trip.title)
+            FloatingLabelField(title: "旅行名称", text: $draft.trip.title)
                 .accessibilityLabel("旅行名称")
-                .textInputAutocapitalization(.sentences)
-            TextField("备注（选填）", text: overview(\.notes), axis: .vertical).lineLimit(2...5)
+            FloatingLabelField(title: "备注（选填）", text: overview(\.notes), axis: .vertical, lineLimit: 2...5)
         }
     }
 
@@ -336,9 +335,13 @@ struct TripWizard: View {
     private var servicePage: some View {
         let baseService = draft.selectedMode?.serviceLabel ?? L("班次", "Service No.")
         return Section("班次资料") {
-            TextField(L("\(baseService)（选填）", "\(baseService) (Optional)"), text: $draft.service)
-                .textInputAutocapitalization(.characters).autocorrectionDisabled()
-            TextField("航站楼、站台或检票口（选填）", text: $draft.boarding)
+            FloatingLabelField(
+                title: L("\(baseService)（选填）", "\(baseService) (Optional)"),
+                text: $draft.service,
+                autocapitalization: .characters,
+                disableAutocorrection: true
+            )
+            FloatingLabelField(title: "航站楼、站台或检票口（选填）", text: $draft.boarding)
         }
     }
 
@@ -930,17 +933,8 @@ struct LeadTimePicker: View {
             Toggle(customTitle,
                    isOn: Binding(get: { isCustom }, set: useCustom))
             if isCustom {
-                HStack {
-                    Text(title)
-                    Spacer()
-                    TextField("分钟数", value: $minutes, format: .number)
-                        .multilineTextAlignment(.trailing)
-                        .keyboardType(.numberPad)
-                        .focused($editingMinutes)
-                        .accessibilityLabel(customTitle)
-                    Text("分钟").foregroundStyle(.secondary)
-                }
-                .transition(.opacity)
+                FloatingNumberField(title: L("\(title)（分钟）", "\(title) (min)"), value: $minutes, range: 1...10_080)
+                    .transition(.opacity)
             } else {
                 Picker(LocalizedStringKey(isDuration ? "常用时长" : "常用提前时间"), selection: $minutes) {
                     ForEach(presets, id: \.self) { value in

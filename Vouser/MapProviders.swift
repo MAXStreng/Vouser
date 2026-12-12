@@ -12,17 +12,66 @@ struct MapServiceKeys: Hashable, Sendable {
     var hereTransit = ""
 }
 
-enum VouserBuiltInKeys {
-    static let amapWeb = "<REDACTED_SERVER_PROXY>"
-    static let tomTom = "<REDACTED_SERVER_PROXY>"
-    static let hereTransit = "<REDACTED_SERVER_PROXY>"
+/// Server-side proxy routing for Vouser Pro built-in map configuration.
+/// Real third-party API keys are stored strictly on the Vouser backend server and never shipped in the iOS binary.
+enum VouserMapProxy {
+    static let sentinel = "__VOUSER_SERVER_PROXY__"
+
+    static func isProxyKey(_ value: String) -> Bool {
+        value == sentinel
+    }
+
+    static func buildRequest(host: String, path: String, items: [URLQueryItem],
+                             encodedPath: Bool = false, token: String) -> URLRequest? {
+        let usesProxy = items.contains { $0.value == sentinel }
+        var address = URLComponents()
+        if usesProxy {
+            let prefix: String
+            switch host {
+            case "restapi.amap.com", "sg-restapi.opnavi.com":
+                prefix = "/api/v1/maps/amap"
+            case "api.tomtom.com":
+                prefix = "/api/v1/maps/tomtom"
+            case "transit.router.hereapi.com":
+                prefix = "/api/v1/maps/here"
+            default:
+                return nil
+            }
+            address.scheme = VouserServerConfig.baseURL.scheme
+            address.host = VouserServerConfig.baseURL.host
+            address.port = VouserServerConfig.baseURL.port
+            if encodedPath {
+                address.percentEncodedPath = prefix + path
+            } else {
+                address.path = prefix + path
+            }
+            address.queryItems = items.filter { $0.value != sentinel }
+        } else {
+            address.scheme = "https"
+            address.host = host
+            if encodedPath {
+                address.percentEncodedPath = path
+            } else {
+                address.path = path
+            }
+            address.queryItems = items
+        }
+
+        guard let url = address.url else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if usesProxy && !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return req
+    }
 }
 
 extension MapServiceKeys {
     func resolvedHereTransit(useVouserConfig: Bool) -> String {
         let custom = hereTransit.trimmed
         if !custom.isEmpty { return custom }
-        return useVouserConfig ? VouserBuiltInKeys.hereTransit : ""
+        return useVouserConfig ? VouserMapProxy.sentinel : ""
     }
 
     func applying(_ source: MapCommercialSource) -> MapServiceKeys {
@@ -30,11 +79,11 @@ extension MapServiceKeys {
         var keys = self
         switch source.provider {
         case .amap:
-            keys.amapWeb = VouserBuiltInKeys.amapWeb
+            keys.amapWeb = VouserMapProxy.sentinel
         case .amapGlobal:
-            keys.globalAmapWeb = VouserBuiltInKeys.amapWeb
+            keys.globalAmapWeb = VouserMapProxy.sentinel
         case .tomTom:
-            keys.tomTom = VouserBuiltInKeys.tomTom
+            keys.tomTom = VouserMapProxy.sentinel
         }
         return keys
     }
@@ -90,6 +139,20 @@ final class MapProviderSettings {
         amapConsent = consent
         UserDefaults.standard.set(consent, forKey: Self.privacyKey)
         DeveloperLog.shared.record("隐私", consent ? "已允许高德底图" : "已撤回高德底图授权")
+    }
+
+    var effectiveSources: MapSourceOptions {
+        VouserAccountStore.shared.isMember ? sources : MapSourceOptions.appleOnly
+    }
+
+    func enforceAppleOnlyForNonMember() {
+        guard !VouserAccountStore.shared.isMember else { return }
+        if sources != MapSourceOptions.appleOnly {
+            sources = MapSourceOptions.appleOnly
+            if let data = try? JSONEncoder().encode(sources) {
+                UserDefaults.standard.set(data, forKey: Self.sourcesKey)
+            }
+        }
     }
 
     func setSource(_ option: WritableKeyPath<MapSourceOptions, Bool>, enabled: Bool) {
@@ -174,10 +237,10 @@ struct MapProviderSettingsPage: View {
     }
 
     private func regionSummary(_ region: MapRegion) -> String {
-        let map = MapSourceCatalog.enabledNames(region: region, capability: .baseMap, sources: settings.sources)
-        let route = MapSourceCatalog.enabledNames(region: region, capability: .route, sources: settings.sources)
-        let mapText = map.isEmpty ? L("未设置", "Not Set") : map.joined(separator: L("、", ", "))
-        let routeText = route.isEmpty ? L("未设置", "Not Set") : route.joined(separator: L("、", ", "))
+        let map = MapSourceCatalog.enabledNames(region: region, capability: .baseMap, sources: settings.effectiveSources)
+        let route = MapSourceCatalog.enabledNames(region: region, capability: .route, sources: settings.effectiveSources)
+        let mapText = map.isEmpty ? L("Apple 地图", "Apple Maps") : map.joined(separator: L("、", ", "))
+        let routeText = route.isEmpty ? L("Apple 地图", "Apple Maps") : route.joined(separator: L("、", ", "))
         return L("底图：\(mapText) · 路线：\(routeText)", "Map: \(mapText) · Route: \(routeText)")
     }
 }
@@ -220,8 +283,8 @@ private struct MapRegionSettingsPage: View {
     }
 
     private func capabilityRow(_ capability: MapCapability) -> some View {
-        let names = MapSourceCatalog.enabledNames(region: region, capability: capability, sources: settings.sources)
-        let summary = names.isEmpty ? "未设置" : names.joined(separator: "、")
+        let names = MapSourceCatalog.enabledNames(region: region, capability: capability, sources: settings.effectiveSources)
+        let summary = names.isEmpty ? L("Apple 地图", "Apple Maps") : names.joined(separator: L("、", ", "))
         return VStack(alignment: .leading, spacing: 4) {
             Label(capability.title, systemImage: capability.icon)
             Text(summary)
@@ -288,6 +351,7 @@ private struct MapCapabilitySettingsPage: View {
 
     @State private var settings = MapProviderSettings.shared
     @State private var availability = MapAvailabilityStore.shared
+    @State private var account = VouserAccountStore.shared
     @State private var route: Route?
 
     private var options: [MapSourceOption] {
@@ -306,10 +370,18 @@ private struct MapCapabilitySettingsPage: View {
             if region == .global && capability == .route {
                 Section {
                     Button {
-                        route = .hereTransit
+                        if account.isMember {
+                            route = .hereTransit
+                        } else {
+                            account.presentMembershipGate(L("海外 HERE 公交路线与 Vouser 配置为会员专属功能。", "HERE Transit & Vouser Config require Vouser Pro."))
+                        }
                     } label: {
                         LabeledContent {
-                            if !settings.keys.hereTransit.trimmed.isEmpty {
+                            if !account.isMember {
+                                Label("Pro", systemImage: "lock.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(Palette.amber)
+                            } else if !settings.keys.hereTransit.trimmed.isEmpty {
                                 Text(L("自定义密钥", "Custom Key"))
                                     .foregroundStyle(Palette.success)
                             } else if settings.sources.vouserGlobalRoute {
@@ -326,8 +398,6 @@ private struct MapCapabilitySettingsPage: View {
                     }
                 } header: {
                     Text("海外精准公共交通")
-                } footer: {
-                    Text("自定义密钥仅保存在本机钥匙串中，留空使用默认内置配置。")
                 }
             }
             if capability == .baseMap && amapSelected {
@@ -383,7 +453,8 @@ private struct MapCapabilitySettingsPage: View {
     }
 
     private func optionRow(_ option: MapSourceOption) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let requiresMember = option.kind != .apple && !account.isMember
+        return VStack(alignment: .leading, spacing: 12) {
             Toggle(isOn: binding(option)) {
                 HStack(spacing: 6) {
                     if option.kind == .apple && isOnlyEnabled(option) {
@@ -392,10 +463,18 @@ private struct MapCapabilitySettingsPage: View {
                             .foregroundStyle(Palette.muted)
                     }
                     Label(option.title, systemImage: capability.icon)
+                    if requiresMember {
+                        Text("Pro")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Palette.amber)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Palette.amber.opacity(0.14), in: .capsule)
+                    }
                 }
             }
             .disabled(option.kind == .apple && isOnlyEnabled(option))
-            if settings.sources[keyPath: option.enabled] {
+            if settings.effectiveSources[keyPath: option.enabled] {
                 switch option.kind {
                 case .custom(let provider):
                     VStack(alignment: .leading, spacing: 10) {
@@ -439,8 +518,13 @@ private struct MapCapabilitySettingsPage: View {
 
     private func binding(_ option: MapSourceOption) -> Binding<Bool> {
         Binding(
-            get: { settings.sources[keyPath: option.enabled] },
+            get: { settings.effectiveSources[keyPath: option.enabled] },
             set: { isOn in
+                if option.kind != .apple && !account.isMember {
+                    account.presentMembershipGate(L("非会员默认仅使用 Apple 地图，升级 Vouser Pro 可解锁 Vouser 配置与更多地图数据源。",
+                                                    "Free users use Apple Maps only. Upgrade to Vouser Pro to unlock Vouser Config and additional map sources."))
+                    return
+                }
                 if !isOn && enabledCount(excluding: option) == 0 {
                     if option.kind != .apple, let apple = options.first(where: { $0.kind == .apple }) {
                         settings.setSource(apple.enabled, enabled: true)
@@ -457,11 +541,11 @@ private struct MapCapabilitySettingsPage: View {
     }
 
     private func enabledCount(excluding option: MapSourceOption) -> Int {
-        options.filter { $0.id != option.id && settings.sources[keyPath: $0.enabled] }.count
+        options.filter { $0.id != option.id && settings.effectiveSources[keyPath: $0.enabled] }.count
     }
 
     private func isOnlyEnabled(_ option: MapSourceOption) -> Bool {
-        settings.sources[keyPath: option.enabled] && enabledCount(excluding: option) == 0
+        settings.effectiveSources[keyPath: option.enabled] && enabledCount(excluding: option) == 0
     }
 
     @ViewBuilder
@@ -623,15 +707,15 @@ private struct MapCredentialEditor: View {
             Section {
                 switch (provider, capability) {
                 case (.mainlandAmap, .baseMap):
-                    SecureField("iOS SDK Key · 底图", text: $keys.amapSDK)
+                    FloatingLabelField(title: "iOS SDK Key · 底图", text: $keys.amapSDK, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 case (.mainlandAmap, .route):
-                    SecureField("Web 服务 Key · 路线与搜索", text: $keys.amapWeb)
+                    FloatingLabelField(title: "Web 服务 Key · 路线与搜索", text: $keys.amapWeb, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 case (.globalAmap, .baseMap):
-                    SecureField("世界地图 SDK Key · 底图", text: $keys.globalAmapSDK)
+                    FloatingLabelField(title: "世界地图 SDK Key · 底图", text: $keys.globalAmapSDK, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 case (.globalAmap, .route):
-                    SecureField("海外 Web 服务 Key · 路线与搜索", text: $keys.globalAmapWeb)
+                    FloatingLabelField(title: "海外 Web 服务 Key · 路线与搜索", text: $keys.globalAmapWeb, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 case (.tomTom, .baseMap), (.tomTom, .route):
-                    SecureField("API Key · \(capability.title)", text: $keys.tomTom)
+                    FloatingLabelField(title: "API Key · \(capability.title)", text: $keys.tomTom, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 }
             } header: {
                 Label(capability.title, systemImage: provider.icon(for: capability))
@@ -720,7 +804,7 @@ private struct HereTransitKeyEditor: View {
     var body: some View {
         Form {
             Section {
-                SecureField("自定义 HERE API Key（可选）", text: $hereKey)
+                FloatingLabelField(title: "自定义 HERE API Key（可选）", text: $hereKey, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
             } header: {
                 Label("HERE 公交路线", systemImage: "tram.fill")
             } footer: {
@@ -861,19 +945,21 @@ actor MapAvailabilityTester {
         guard !key.isEmpty else {
             return makeReport(provider, .route, steps: steps, summary: "路线 Key 未配置")
         }
-        var address = URLComponents()
-        address.scheme = "https"
-        address.host = worldwide ? "sg-restapi.opnavi.com" : "restapi.amap.com"
-        address.path = "/v3/direction/driving"
-        address.queryItems = [
+        let queryItems = [
             URLQueryItem(name: "key", value: key),
             URLQueryItem(name: "origin", value: worldwide ? "139.767125,35.681236" : "116.397428,39.90923"),
             URLQueryItem(name: "destination", value: worldwide ? "139.796655,35.713749" : "116.410880,39.881950")
         ]
-        guard let url = address.url else {
+        let token = await MainActor.run { VouserAccountStore.shared.sessionToken }
+        guard let req = VouserMapProxy.buildRequest(
+            host: worldwide ? "sg-restapi.opnavi.com" : "restapi.amap.com",
+            path: "/v3/direction/driving",
+            items: queryItems,
+            token: token
+        ) else {
             return makeReport(provider, .route, steps: steps, summary: "验证地址构造失败")
         }
-        let response = await fetch(url)
+        let response = await fetch(req)
         let reachable = response.error == nil && response.status == 200
         steps.append(MapAvailabilityStep(
             title: "网络请求",
@@ -945,17 +1031,19 @@ actor MapAvailabilityTester {
         guard !keys.tomTom.isEmpty else {
             return makeReport(.tomTom, .route, steps: steps, summary: "路线 Key 未配置")
         }
-        var address = URLComponents()
-        address.scheme = "https"
-        address.host = "api.tomtom.com"
-        address.path = "/routing/1/calculateRoute/52.50931,13.42936:52.50274,13.43872/json"
-        address.queryItems = [URLQueryItem(name: "key", value: keys.tomTom),
-                              URLQueryItem(name: "travelMode", value: "car"),
-                              URLQueryItem(name: "traffic", value: "false")]
-        guard let url = address.url else {
+        let queryItems = [URLQueryItem(name: "key", value: keys.tomTom),
+                          URLQueryItem(name: "travelMode", value: "car"),
+                          URLQueryItem(name: "traffic", value: "false")]
+        let token = await MainActor.run { VouserAccountStore.shared.sessionToken }
+        guard let req = VouserMapProxy.buildRequest(
+            host: "api.tomtom.com",
+            path: "/routing/1/calculateRoute/52.50931,13.42936:52.50274,13.43872/json",
+            items: queryItems,
+            token: token
+        ) else {
             return makeReport(.tomTom, .route, steps: steps, summary: "验证地址构造失败")
         }
-        let response = await fetch(url)
+        let response = await fetch(req)
         let reachable = response.error == nil && response.status == 200
         steps.append(MapAvailabilityStep(
             title: "接口请求",
@@ -1015,8 +1103,12 @@ actor MapAvailabilityTester {
     }
 
     private func fetch(_ url: URL) async -> Response {
+        await fetch(URLRequest(url: url))
+    }
+
+    private func fetch(_ request: URLRequest) async -> Response {
         do {
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.data(for: request)
             let http = response as? HTTPURLResponse
             return Response(status: http?.statusCode, data: data,
                             contentType: http?.value(forHTTPHeaderField: "Content-Type") ?? "",
@@ -1027,10 +1119,18 @@ actor MapAvailabilityTester {
     }
 
     private func keyStep(title: String, key: String, missing: String) -> MapAvailabilityStep {
-        MapAvailabilityStep(title: title,
-                            detail: key.isEmpty ? "未填写" : "已填写（长度 \(key.count)）",
-                            passed: !key.isEmpty,
-                            explanation: key.isEmpty ? missing : nil)
+        let detail: String
+        if key.isEmpty {
+            detail = "未填写"
+        } else if VouserMapProxy.isProxyKey(key) {
+            detail = "Vouser 服务端安全代理"
+        } else {
+            detail = "已填写（长度 \(key.count)）"
+        }
+        return MapAvailabilityStep(title: title,
+                                   detail: detail,
+                                   passed: !key.isEmpty,
+                                   explanation: key.isEmpty ? missing : nil)
     }
 
     private func makeReport(_ provider: MapCredentialProvider, _ capability: MapCapability,
@@ -1781,14 +1881,14 @@ actor CommercialMapServices {
 
     private func request<T: Decodable>(host: String, path: String, items: [URLQueryItem],
                                        encodedPath: Bool = false) async throws -> T {
-        var address = URLComponents()
-        address.scheme = "https"
-        address.host = host
-        if encodedPath { address.percentEncodedPath = path } else { address.path = path }
-        address.queryItems = items
-        guard let url = address.url else { throw URLError(.badURL) }
-        var request = URLRequest(url: url, timeoutInterval: 12)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let token = await MainActor.run { VouserAccountStore.shared.sessionToken }
+        guard let request = VouserMapProxy.buildRequest(
+            host: host,
+            path: path,
+            items: items,
+            encodedPath: encodedPath,
+            token: token
+        ) else { throw URLError(.badURL) }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)

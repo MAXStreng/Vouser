@@ -274,7 +274,16 @@ struct VouserRoot: View {
         }
     }
 
-    private func newTrip() { sheet = .tripEditor(nil) }
+    private func newTrip() {
+        if !VouserAccountStore.shared.canCreateTrip(currentTotalCount: store.trips.count) {
+            VouserAccountStore.shared.presentMembershipGate(
+                L("非会员最多拥有 2 个旅行卡片（包含历史旅程），升级 Vouser Pro 解锁无限旅行。",
+                  "Free users can keep up to 2 trips (including archived). Upgrade to Pro for unlimited trips.")
+            )
+            return
+        }
+        sheet = .tripEditor(nil)
+    }
 
     private func selectTrip(_ trip: Trip) {
         guard let latest = store.trip(trip.id), !latest.isHistorical else { return }

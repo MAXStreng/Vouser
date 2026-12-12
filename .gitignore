@@ -1,7 +1,12 @@
 DerivedData/
+userdata/
 xcuserdata/
 *.xcuserstate
 .DS_Store
 
 Pods/
 Vouser.xcworkspace/
+server/vouser_secrets.env
+server/*.db
+server/*.db-shm
+server/*.db-wal

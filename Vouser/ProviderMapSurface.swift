@@ -23,19 +23,20 @@ enum MapDisplayBackend: Equatable {
 
     @MainActor static func configured(for place: TravelPlace?, settings: MapProviderSettings) -> Self? {
         guard let region = GeographicMapProvider.place(place) else { return nil }
+        let sources = settings.effectiveSources
         let canDisplayAmap = settings.amapConsent && VOUAmapMapView.hasSDK()
         let checks = MapAvailabilityStore.shared
         if region == .amap {
-            if settings.sources.mainlandAmapMap && canDisplayAmap && !settings.keys.amapSDK.isEmpty
+            if sources.mainlandAmapMap && canDisplayAmap && !settings.keys.amapSDK.isEmpty
                 && !checks.hasFailed(.mainlandAmap, .baseMap) {
                 return .amap(settings.keys.amapSDK, worldwide: false)
             }
         } else {
-            if settings.sources.globalAmapMap && canDisplayAmap && !settings.keys.globalAmapSDK.isEmpty
+            if sources.globalAmapMap && canDisplayAmap && !settings.keys.globalAmapSDK.isEmpty
                 && !checks.hasFailed(.globalAmap, .baseMap) {
                 return .amap(settings.keys.globalAmapSDK, worldwide: true)
             }
-            if settings.sources.globalTomTomMap && !settings.keys.tomTom.isEmpty
+            if sources.globalTomTomMap && !settings.keys.tomTom.isEmpty
                 && !checks.hasFailed(.tomTom, .baseMap) {
                 return .tomTom(settings.keys.tomTom)
             }
@@ -45,10 +46,11 @@ enum MapDisplayBackend: Equatable {
 
     @MainActor static func allowsApple(for place: TravelPlace?, settings: MapProviderSettings) -> Bool {
         guard GeographicMapProvider.place(place) == .amap else { return true }
-        if settings.sources.mainlandAppleMap || settings.sources.vouserMainlandMap { return true }
+        let sources = settings.effectiveSources
+        if sources.mainlandAppleMap || sources.vouserMainlandMap { return true }
         let canDisplayAmap = settings.amapConsent && VOUAmapMapView.hasSDK()
-        let vouserUsable = settings.sources.vouserMainlandMap && canDisplayAmap
-        let userUsable = settings.sources.mainlandAmapMap
+        let vouserUsable = sources.vouserMainlandMap && canDisplayAmap
+        let userUsable = sources.mainlandAmapMap
             && canDisplayAmap
             && !settings.keys.amapSDK.isEmpty
             && !MapAvailabilityStore.shared.hasFailed(.mainlandAmap, .baseMap)

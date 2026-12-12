@@ -997,24 +997,25 @@ struct PlaceSearchSheet: View {
     }
 
     private var allowsAppleSuggestions: Bool {
+        let sources = settings.effectiveSources
         let isMainland = region.isEmpty ? (GeographicMapProvider.place(focusPlace) == .amap)
             : (GeographicMapProvider.country(region) == .amap)
         if isMainland {
-            return settings.sources.mainlandAppleRoute || settings.sources.vouserMainlandRoute
-                || settings.sources.routeSources(mainland: true).isEmpty
+            return sources.mainlandAppleRoute || sources.vouserMainlandRoute
+                || sources.routeSources(mainland: true).isEmpty
         }
-        return settings.sources.globalAppleRoute || settings.sources.vouserGlobalRoute
-            || settings.sources.routeSources(mainland: false).isEmpty
+        return sources.globalAppleRoute || sources.vouserGlobalRoute
+            || sources.routeSources(mainland: false).isEmpty
     }
 
     private var activeMapRegionSummary: String {
         let isMainland = region.isEmpty ? (GeographicMapProvider.place(focusPlace) == .amap)
             : (GeographicMapProvider.country(region) == .amap)
         let mapRegion: MapRegion = isMainland ? .mainland : .global
-        let baseNames = MapSourceCatalog.enabledNames(region: mapRegion, capability: .baseMap, sources: settings.sources)
-        let routeNames = MapSourceCatalog.enabledNames(region: mapRegion, capability: .route, sources: settings.sources)
-        let base = baseNames.isEmpty ? L("默认", "Default") : baseNames.joined(separator: L("、", ", "))
-        let route = routeNames.isEmpty ? L("默认", "Default") : routeNames.joined(separator: L("、", ", "))
+        let baseNames = MapSourceCatalog.enabledNames(region: mapRegion, capability: .baseMap, sources: settings.effectiveSources)
+        let routeNames = MapSourceCatalog.enabledNames(region: mapRegion, capability: .route, sources: settings.effectiveSources)
+        let base = baseNames.isEmpty ? L("Apple 地图", "Apple Maps") : baseNames.joined(separator: L("、", ", "))
+        let route = routeNames.isEmpty ? L("Apple 地图", "Apple Maps") : routeNames.joined(separator: L("、", ", "))
         return L("当前配置（\(mapRegion.title)）· 底图：\(base) · 搜索与路线：\(route)",
                  "Active (\(mapRegion.title)) · Map: \(base) · Search & Route: \(route)")
     }
@@ -2660,6 +2661,7 @@ struct CoverEditor: View {
     @State private var error = false
     @State private var showingCamera = false
     @State private var cameraIssue: CameraPermission.Issue?
+    @State private var cropRequest: ImageCropRequest?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2709,24 +2711,33 @@ struct CoverEditor: View {
             Task {
                 defer { importing = false; picked = nil }
                 guard let data = try? await photo.loadTransferable(type: Data.self),
-                      let image = ImportedPhoto.optimizedData(data, maximumSize: 1600, preserveDetail: false) else {
+                      let uiImage = UIImage(data: data) else {
                     error = true
                     return
                 }
-                trip.coverImage = image
-                trip.cover = nil
-                trip.coverTheme = nil
+                cropRequest = ImageCropRequest(image: uiImage, style: .card(aspectRatio: 16.0 / 10.0))
             }
         }
         .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
             error = false
-            if let compressed = ImportedPhoto.optimizedData(image, maximumSize: 1600, preserveDetail: false) {
-                trip.coverImage = compressed
-                trip.cover = nil
-                trip.coverTheme = nil
-            } else {
-                error = true
-            }
+            cropRequest = ImageCropRequest(image: image, style: .card(aspectRatio: 16.0 / 10.0))
+        }
+        .fullScreenCover(item: $cropRequest) { request in
+            ImageCropperSheet(
+                image: request.image,
+                style: request.style,
+                onCancel: { cropRequest = nil },
+                onComplete: { cropped in
+                    cropRequest = nil
+                    if let compressed = ImportedPhoto.optimizedData(cropped, maximumSize: 1600, preserveDetail: false) {
+                        trip.coverImage = compressed
+                        trip.cover = nil
+                        trip.coverTheme = nil
+                    } else {
+                        error = true
+                    }
+                }
+            )
         }
     }
 }

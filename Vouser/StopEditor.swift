@@ -120,8 +120,11 @@ struct StopEditor: View {
             Picker("类别", selection: $draft.kind) {
                 ForEach(StopKind.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
             }
-            TextField(LocalizedStringKey(isTransport ? "名称（可根据班次生成）" : "例如：表参道午餐"), text: $draft.title)
-                .accessibilityLabel("行程名称")
+            FloatingLabelField(
+                title: isTransport ? L("名称（可根据班次生成）", "Title (auto-fills from service)") : L("行程名称", "Stop Title"),
+                text: $draft.title
+            )
+            .accessibilityLabel("行程名称")
             if draft.kind == .transit {
                 Picker("交通方式", selection: $segment.mode) {
                     ForEach(TravelMode.allCases.filter { $0 != .flight }) {
@@ -130,9 +133,16 @@ struct StopEditor: View {
                 }
             }
             if isTransport, let label = mode.serviceLabel {
-                TextField(L("\(label)（选填）", "\(label) (Optional)"), text: $segment.service)
-                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                TextField("航站楼、站台或检票口（选填）", text: $segment.boarding)
+                FloatingLabelField(
+                    title: L("\(label)（选填）", "\(label) (Optional)"),
+                    text: $segment.service,
+                    autocapitalization: .characters,
+                    disableAutocorrection: true
+                )
+                FloatingLabelField(
+                    title: L("航站楼、站台或检票口（选填）", "Terminal, Platform or Gate (Optional)"),
+                    text: $segment.boarding
+                )
             }
         }
         .onChange(of: draft.kind) { _, value in
@@ -263,13 +273,21 @@ struct StopEditor: View {
                             .accessibilityLabel(L("移除这条\(entry.kind.shortLabel)", "Remove \(entry.kind.shortLabel)"))
                         }
                         if entry.kind == .booking {
-                            TextField(entry.kind.placeholder, text: $entry.content, axis: .vertical)
-                                .lineLimit(1...4)
-                                .textInputAutocapitalization(.characters)
-                                .autocorrectionDisabled()
+                            FloatingLabelField(
+                                title: entry.kind.placeholder,
+                                text: $entry.content,
+                                axis: .vertical,
+                                lineLimit: 1...4,
+                                autocapitalization: .characters,
+                                disableAutocorrection: true
+                            )
                         } else {
-                            TextField(entry.kind.placeholder, text: $entry.content, axis: .vertical)
-                                .lineLimit(2...6)
+                            FloatingLabelField(
+                                title: entry.kind.placeholder,
+                                text: $entry.content,
+                                axis: .vertical,
+                                lineLimit: 2...6
+                            )
                         }
                     }
                     .padding(.vertical, 2)
@@ -298,8 +316,7 @@ struct StopEditor: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(L("预览 \(ticket.title)", "Preview \(ticket.title)"))
 
-                        TextField("票券名称", text: $ticket.title)
-                            .font(.subheadline.weight(.medium))
+                        FloatingLabelField(title: "票券名称", text: $ticket.title)
 
                         Button(role: .destructive) {
                             draft.tickets.removeAll { $0.id == ticket.id }
@@ -336,7 +353,7 @@ struct StopEditor: View {
                 ForEach($draft.reminders) { $reminder in
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
-                            TextField("提醒标题", text: $reminder.label)
+                            FloatingLabelField(title: "提醒标题", text: $reminder.label)
                             Button(role: .destructive) {
                                 draft.reminders.removeAll { $0.id == reminder.id }
                             } label: { Image(systemName: "trash") }

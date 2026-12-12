@@ -109,7 +109,9 @@ struct RouteConfiguration: Hashable {
     @MainActor static var current: Self {
         let settings = MapProviderSettings.shared
         let availability = MapAvailabilityStore.shared
-        return Self(sources: settings.sources, keys: settings.keys, failedProviders: Set(
+        let effective = settings.effectiveSources
+        let keys = VouserAccountStore.shared.isMember ? settings.keys : MapServiceKeys()
+        return Self(sources: effective, keys: keys, failedProviders: Set(
             MapCredentialProvider.all.filter { availability.hasFailed($0, .route) }.map(\.rawValue)
         ))
     }
@@ -179,8 +181,6 @@ enum ItineraryRouting {
             var keys = configuration.keys
             if let amapSource = configuration.sources.routeSources(mainland: true).first(where: { $0.provider == .amap }) {
                 keys = configuration.keys.applying(amapSource)
-            } else if keys.amapWeb.isEmpty && MapProviderSettings.shared.amapConsent {
-                keys.amapWeb = VouserBuiltInKeys.amapWeb
             }
             if !keys.amapWeb.isEmpty,
                let amap = try? await CommercialMapServices.shared.transitRoute(from: from, to: to, keys: keys) {

@@ -20,6 +20,19 @@
     <string>Vouser 需要保存照片权限，以便将旅行相册中的照片导出保存到系统相册。</string>
     <key>NSSupportsLiveActivities</key>
     <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>16.162.118.36</key>
+            <dict>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key>
+                <true/>
+                <key>NSIncludesSubdomains</key>
+                <false/>
+            </dict>
+        </dict>
+    </dict>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

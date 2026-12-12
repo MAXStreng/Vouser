@@ -6,23 +6,25 @@ struct MapCommercialSource: Hashable, Sendable {
 }
 
 struct MapSourceOptions: Codable, Hashable, Sendable {
-    // 底图：决定地图画面由谁绘制。
-    var mainlandAppleMap = false
+    // 底图：默认所有用户使用 Apple 地图；Vouser 配置仅会员解锁。
+    var mainlandAppleMap = true
     var mainlandAmapMap = false
     var globalTomTomMap = false
     var globalAmapMap = false
-    var globalAppleMap = false
-    var vouserMainlandMap = true
-    var vouserGlobalMap = true
+    var globalAppleMap = true
+    var vouserMainlandMap = false
+    var vouserGlobalMap = false
 
-    // 路线测算与地点搜索：决定在线服务请求发给谁。
-    var mainlandAppleRoute = false
+    // 路线测算与地点搜索：默认所有用户使用 Apple 地图；Vouser 配置仅会员解锁。
+    var mainlandAppleRoute = true
     var mainlandAmapRoute = false
     var globalTomTomRoute = false
     var globalAmapRoute = false
-    var globalAppleRoute = false
-    var vouserMainlandRoute = true
-    var vouserGlobalRoute = true
+    var globalAppleRoute = true
+    var vouserMainlandRoute = false
+    var vouserGlobalRoute = false
+
+    static var appleOnly: MapSourceOptions { MapSourceOptions() }
 
     func routeSources(mainland: Bool) -> [MapCommercialSource] {
         if mainland {
