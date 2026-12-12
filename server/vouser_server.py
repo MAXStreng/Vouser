@@ -6,6 +6,7 @@ Listens on 0.0.0.0:8080 by default (override via VOUSER_PORT / VOUSER_DB).
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -13,6 +14,8 @@ import re
 import secrets
 import sqlite3
 import string
+import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -29,7 +32,126 @@ DB_PATH = os.environ.get("VOUSER_DB", os.path.join(os.path.dirname(os.path.abspa
 MAX_DEVICES_PER_UID = 3
 USERNAME_REGEX = re.compile(r"^[A-Za-z0-9\u4e00-\u9fff]{1,8}$")
 
+APPLE_CLIENT_ID = os.environ.get("VOUSER_APPLE_CLIENT_ID", "com.albertmc.vouser").strip() or "com.albertmc.vouser"
+APPLE_STRICT_VERIFY = os.environ.get("VOUSER_APPLE_STRICT_VERIFY", "0").strip() == "1"
+
 _DB_LOCK = threading.Lock()
+_APPLE_JWKS_CACHE: dict[str, Any] = {"fetched_at": 0.0, "keys": []}
+
+
+def _b64url_decode(segment: str) -> bytes:
+    pad = "=" * ((4 - len(segment) % 4) % 4)
+    return base64.urlsafe_b64decode(segment + pad)
+
+
+def _der_len(length: int) -> bytes:
+    if length < 0x80:
+        return bytes([length])
+    raw = length.to_bytes((length.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(raw)]) + raw
+
+
+def _der_int(val_bytes: bytes) -> bytes:
+    val = val_bytes.lstrip(b"\x00") or b"\x00"
+    if val[0] & 0x80:
+        val = b"\x00" + val
+    return b"\x02" + _der_len(len(val)) + val
+
+
+def _jwk_rsa_to_pem(n_b64: str, e_b64: str) -> bytes:
+    """Convert RSA JWK (n, e) into an X.509 SubjectPublicKeyInfo PEM using pure stdlib."""
+    n_der = _der_int(_b64url_decode(n_b64))
+    e_der = _der_int(_b64url_decode(e_b64))
+    rsa_seq = b"\x30" + _der_len(len(n_der) + len(e_der)) + n_der + e_der
+    bit_str = b"\x03" + _der_len(len(rsa_seq) + 1) + b"\x00" + rsa_seq
+    # rsaEncryption OID 1.2.840.113549.1.1.1 + NULL
+    alg_id = b"\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00"
+    spki = b"\x30" + _der_len(len(alg_id) + len(bit_str)) + alg_id + bit_str
+    b64 = base64.encodebytes(spki).decode("ascii")
+    return f"-----BEGIN PUBLIC KEY-----\n{b64}-----END PUBLIC KEY-----\n".encode("ascii")
+
+
+def _fetch_apple_jwks() -> list[dict[str, Any]]:
+    now = time.time()
+    if _APPLE_JWKS_CACHE["keys"] and (now - _APPLE_JWKS_CACHE["fetched_at"] < 21_600):
+        return _APPLE_JWKS_CACHE["keys"]
+    req = urllib.request.Request("https://appleid.apple.com/auth/keys", headers={"Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    keys = data.get("keys", [])
+    if keys:
+        _APPLE_JWKS_CACHE["keys"] = keys
+        _APPLE_JWKS_CACHE["fetched_at"] = now
+    return keys
+
+
+def verify_apple_identity_token(identity_token: str, expected_sub: str | None = None,
+                                expected_aud: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    """Verify Apple Sign In JWT claims and RS256 signature against Apple JWKS."""
+    parts = identity_token.split(".")
+    if len(parts) != 3:
+        return None, "Apple 身份令牌格式无效。"
+    try:
+        header = json.loads(_b64url_decode(parts[0]).decode("utf-8"))
+        claims = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
+        sig = _b64url_decode(parts[2])
+    except Exception:
+        return None, "无法解析 Apple 身份令牌。"
+
+    if header.get("alg") != "RS256" or not header.get("kid"):
+        return None, "不支持的 Apple 令牌签名算法。"
+    if claims.get("iss") != "https://appleid.apple.com":
+        return None, "Apple 令牌签发者不匹配。"
+    aud_target = expected_aud or APPLE_CLIENT_ID
+    aud = claims.get("aud")
+    if isinstance(aud, list):
+        if aud_target not in aud:
+            return None, "Apple 令牌应用标识不匹配。"
+    elif aud != aud_target:
+        return None, "Apple 令牌应用标识不匹配。"
+    if int(claims.get("exp", 0) or 0) <= int(time.time()):
+        return None, "Apple 登录令牌已过期，请重新授权。"
+    sub = str(claims.get("sub", "")).strip()
+    if not sub:
+        return None, "Apple 令牌缺少用户标识。"
+    if expected_sub and sub != expected_sub:
+        return None, "Apple 用户标识与令牌不一致。"
+
+    try:
+        jwks = _fetch_apple_jwks()
+        jwk = next((k for k in jwks if k.get("kid") == header.get("kid")), None)
+        if jwk is None:
+            _APPLE_JWKS_CACHE["fetched_at"] = 0.0
+            jwks = _fetch_apple_jwks()
+            jwk = next((k for k in jwks if k.get("kid") == header.get("kid")), None)
+        if jwk is None:
+            return None, "未找到匹配的 Apple 公钥。"
+        pem = _jwk_rsa_to_pem(jwk["n"], jwk["e"])
+        signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
+        with tempfile.TemporaryDirectory() as td:
+            pub_path = os.path.join(td, "pub.pem")
+            sig_path = os.path.join(td, "sig.bin")
+            msg_path = os.path.join(td, "msg.bin")
+            with open(pub_path, "wb") as f:
+                f.write(pem)
+            with open(sig_path, "wb") as f:
+                f.write(sig)
+            with open(msg_path, "wb") as f:
+                f.write(signing_input)
+            proc = subprocess.run(
+                ["openssl", "dgst", "-sha256", "-verify", pub_path, "-signature", sig_path, msg_path],
+                capture_output=True,
+                text=True,
+                timeout=6,
+            )
+            if proc.returncode != 0:
+                return None, "Apple 令牌数字签名校验未通过。"
+    except FileNotFoundError:
+        return None, "服务端缺少 openssl 组件，无法校验 Apple 令牌签名。"
+    except Exception:
+        return None, "Apple 公钥验签失败，请稍后重试。"
+
+    return claims, None
 
 
 def utc_now_iso() -> str:
@@ -235,6 +357,13 @@ class VouserHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True, "service": "vouser-api", "time": utc_now_iso()})
             return
 
+        if path == "/api/v1/auth/config":
+            self.send_json(200, {
+                "ok": True,
+                "apple_strict_verify": APPLE_STRICT_VERIFY,
+            })
+            return
+
         if path == "/api/v1/user/me":
             with _DB_LOCK:
                 conn = get_conn()
@@ -280,6 +409,8 @@ class VouserHandler(BaseHTTPRequestHandler):
     def handle_auth_login(self, body: dict[str, Any]) -> None:
         provider = str(body.get("provider", "apple")).strip().lower()
         provider_user_id = str(body.get("provider_user_id", "")).strip()
+        identity_token = str(body.get("identity_token", "")).strip()
+        demo_fallback = bool(body.get("demo_fallback", False))
         account = str(body.get("account", "")).strip()
         password = str(body.get("password", "")).strip()
         device_id = str(body.get("device_id", "")).strip()
@@ -288,16 +419,25 @@ class VouserHandler(BaseHTTPRequestHandler):
         os_version = str(body.get("os_version", "iOS")).strip()[:32] or "iOS"
         kick_device_id = str(body.get("kick_device_id", "")).strip() or None
 
-        if provider not in {"apple", "wechat", "account", "register"}:
+        if provider not in {"apple", "account", "register"}:
             self.send_json(400, {"error": "invalid_provider", "message": "不支持的登录方式。"})
             return
         if not device_id:
             self.send_json(400, {"error": "missing_device_id", "message": "缺少设备标识。"})
             return
 
-        if provider in {"apple", "wechat"}:
-            key_seed = provider_user_id or account or f"{provider}-demo-default"
-            provider_key = f"{provider}:{key_seed}"
+        if provider == "apple":
+            if identity_token:
+                claims, err = verify_apple_identity_token(identity_token, expected_sub=provider_user_id or None)
+                if err or claims is None:
+                    self.send_json(401, {"error": "invalid_apple_token", "message": err or "Apple 登录验证失败。"})
+                    return
+                provider_user_id = str(claims["sub"]).strip()
+            elif APPLE_STRICT_VERIFY and not demo_fallback:
+                self.send_json(401, {"error": "missing_apple_token", "message": "缺少 Apple 身份令牌，请在已签名客户端重试。"})
+                return
+            key_seed = provider_user_id or account or f"apple-demo-{device_id}"
+            provider_key = f"apple:{key_seed}"
         else:
             if not account:
                 self.send_json(400, {"error": "missing_account", "message": "请输入账号或邮箱。"})
@@ -328,7 +468,7 @@ class VouserHandler(BaseHTTPRequestHandler):
                     user = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
                     is_new_user = True
                 elif user is None:
-                    # First-time click-to-login (Apple / WeChat / Account quick login) creates user with unique UID + 旅行者xxxxx
+                    # First-time login (Apple ID / Account) creates user with unique UID + 旅行者xxxxx
                     uid = generate_unique_uid(conn)
                     username = generate_unique_default_username(conn)
                     pw_hash = hash_password(password) if (provider == "account" and password) else None

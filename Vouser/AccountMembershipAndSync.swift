@@ -1,3 +1,5 @@
+import AuthenticationServices
+import CryptoKit
 import Foundation
 import Observation
 import Security
@@ -53,13 +55,11 @@ enum UsernameValidator {
 
 enum AuthProviderKind: String, Codable, CaseIterable, Sendable {
     case apple
-    case wechat
     case account
 
     var title: String {
         switch self {
-        case .apple: L("Apple 账户", "Apple Account")
-        case .wechat: L("微信登录", "WeChat")
+        case .apple: L("Apple ID", "Apple ID")
         case .account: L("Vouser 账号", "Vouser Account")
         }
     }
@@ -67,7 +67,6 @@ enum AuthProviderKind: String, Codable, CaseIterable, Sendable {
     var icon: String {
         switch self {
         case .apple: "apple.logo"
-        case .wechat: "message.fill"
         case .account: "person.crop.circle.fill"
         }
     }
@@ -137,7 +136,20 @@ struct DeviceLimitChallenge: Identifiable, Equatable {
     let providerUserID: String
     let account: String
     let password: String
+    let identityToken: String
+    let demoFallback: Bool
     let message: String
+}
+
+struct AuthServerCapabilities: Equatable, Sendable {
+    var appleStrictVerify = false
+}
+
+enum AppleAuthOutcome: Equatable {
+    case signedIn
+    case canceled
+    case needsDemoFallback(String)
+    case failed(String)
 }
 
 // MARK: - Persistent Account, Device & Membership Store
@@ -150,14 +162,17 @@ final class VouserAccountStore {
     private static let keychainService = "com.albertmc.vouser.auth.v1"
     private static let deviceIDAccount = "deviceID"
     private static let sessionTokenAccount = "sessionToken"
+    private static let appleUserIDAccount = "appleRealUserID"
     private static let userDefaultsKey = "vouserCurrentUserV1"
     private static let initialLoginDoneKey = "vouserHasCompletedInitialLoginV1"
     private static let localRegistryKey = "vouserLocalAccountRegistryV1"
 
     private(set) var deviceID: String
     private(set) var sessionToken: String
+    private(set) var appleRealUserID: String
     private(set) var currentUser: VouserUserAccount?
     private(set) var hasCompletedInitialLogin: Bool
+    private(set) var serverCapabilities = AuthServerCapabilities()
     private(set) var isBusy = false
     private(set) var usingOfflineFallback = false
 
@@ -189,6 +204,7 @@ final class VouserAccountStore {
             deviceID = savedDevice
         }
         sessionToken = Self.readKeychain(Self.sessionTokenAccount)
+        appleRealUserID = Self.readKeychain(Self.appleUserIDAccount)
         hasCompletedInitialLogin = UserDefaults.standard.bool(forKey: Self.initialLoginDoneKey)
         if let data = UserDefaults.standard.data(forKey: Self.userDefaultsKey),
            let decoded = try? JSONDecoder().decode(VouserUserAccount.self, from: data) {
@@ -234,10 +250,71 @@ final class VouserAccountStore {
         }
     }
 
-    // MARK: Auth Flows (Apple / WeChat / Account Login / Register)
+    // MARK: Auth Flows (Native Apple ID Sign In / Account Login / Register)
+
+    func loadAuthConfig() async {
+        do {
+            let (status, json) = try await get(path: "/api/v1/auth/config", auth: false)
+            guard status == 200 else { return }
+            serverCapabilities = AuthServerCapabilities(
+                appleStrictVerify: (json["apple_strict_verify"] as? Bool) ?? false
+            )
+        } catch {
+            // Keep default capabilities when offline
+        }
+    }
+
+    func generateAppleNonce() -> (raw: String, sha256: String) {
+        let raw = UUID().uuidString.replacingOccurrences(of: "-", with: "") + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return (raw, hex)
+    }
+
+    func handleAppleAuthorization(_ result: Result<ASAuthorization, Error>) async -> AppleAuthOutcome {
+        switch result {
+        case .success(let authorization):
+            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else {
+                return .failed(L("未能读取 Apple 授权凭据。", "Couldn't read Apple ID credential."))
+            }
+            let appleID = credential.user.trimmed
+            guard !appleID.isEmpty else {
+                return .failed(L("Apple 用户标识为空。", "Apple user ID is empty."))
+            }
+            let jwt = credential.identityToken.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            appleRealUserID = appleID
+            _ = Self.writeKeychain(appleID, account: Self.appleUserIDAccount)
+            let ok = await signIn(
+                provider: "apple",
+                providerUserID: appleID,
+                identityToken: jwt,
+                demoFallback: false
+            )
+            if ok { return .signedIn }
+            if pendingDeviceLimit != nil { return .canceled }
+            return .failed(authError ?? L("Apple 登录失败，请重试。", "Apple Sign In failed."))
+
+        case .failure(let error):
+            if let asError = error as? ASAuthorizationError {
+                switch asError.code {
+                case .canceled:
+                    return .canceled
+                case .unknown, .failed, .invalidResponse, .notInteractive, .notHandled:
+                    return .needsDemoFallback(
+                        L("当前安装包未附带有效的 Sign in with Apple 签名权限（未签名 IPA 常见现象）。你可以改用已开启 Apple 登录能力的证书重签，或点击下方使用演示 Apple 登录体验完整功能。",
+                          "Real Sign in with Apple requires signing this IPA with an Apple Sign In provisioning profile. You can continue with Demo Apple Sign In for previewing.")
+                    )
+                default:
+                    return .failed(asError.localizedDescription)
+                }
+            }
+            return .failed(error.localizedDescription)
+        }
+    }
 
     func signIn(provider: String, account: String = "", password: String = "",
-                providerUserID: String = "", kickDeviceID: String? = nil) async -> Bool {
+                providerUserID: String = "", identityToken: String = "",
+                demoFallback: Bool = false, kickDeviceID: String? = nil) async -> Bool {
         guard !isBusy else { return false }
         isBusy = true
         authError = nil
@@ -257,7 +334,6 @@ final class VouserAccountStore {
         let resolvedProviderUserID: String = {
             if !providerUserID.trimmed.isEmpty { return providerUserID.trimmed }
             if provider == "apple" { return "apple-\(deviceID.prefix(8))" }
-            if provider == "wechat" { return "wechat-\(deviceID.prefix(8))" }
             return trimmedAccount.lowercased()
         }()
 
@@ -266,11 +342,15 @@ final class VouserAccountStore {
             "provider_user_id": resolvedProviderUserID,
             "account": trimmedAccount,
             "password": trimmedPassword,
+            "demo_fallback": demoFallback,
             "device_id": deviceID,
             "device_name": UIDevice.current.name,
             "device_model": UIDevice.current.model,
             "os_version": "iOS \(UIDevice.current.systemVersion)"
         ]
+        if !identityToken.isEmpty {
+            payload["identity_token"] = identityToken
+        }
         if let kickDeviceID, !kickDeviceID.isEmpty {
             payload["kick_device_id"] = kickDeviceID
         }
@@ -284,7 +364,9 @@ final class VouserAccountStore {
                 provider: provider,
                 providerUserID: resolvedProviderUserID,
                 account: trimmedAccount,
-                password: trimmedPassword
+                password: trimmedPassword,
+                identityToken: identityToken,
+                demoFallback: demoFallback
             )
         } catch {
             // Server unreachable -> seamless local fallback so UID, 3-device limit & unique usernames remain functional
@@ -302,6 +384,19 @@ final class VouserAccountStore {
 
     func refreshSession() async {
         guard isAuthenticated else { return }
+        if currentUser?.providerKind == .apple, !appleRealUserID.isEmpty {
+            let state = await withCheckedContinuation { continuation in
+                ASAuthorizationAppleIDProvider().getCredentialState(forUserID: appleRealUserID) { state, _ in
+                    continuation.resume(returning: state)
+                }
+            }
+            if state == .revoked {
+                signOutLocal(clearInitialGate: false)
+                authError = L("你已在系统设置中撤销 Apple 登录授权，请重新登录。", "Apple Sign In was revoked in iOS Settings. Please sign in again.")
+                DeveloperLog.shared.record("账户", "检测到系统已撤销 Apple ID 授权")
+                return
+            }
+        }
         do {
             let (status, json) = try await get(path: "/api/v1/user/me", auth: true)
             usingOfflineFallback = false
@@ -427,7 +522,9 @@ final class VouserAccountStore {
     private func signOutLocal(clearInitialGate: Bool) {
         currentUser = nil
         sessionToken = ""
+        appleRealUserID = ""
         _ = Self.writeKeychain("", account: Self.sessionTokenAccount)
+        _ = Self.writeKeychain("", account: Self.appleUserIDAccount)
         UserDefaults.standard.removeObject(forKey: Self.userDefaultsKey)
         if clearInitialGate {
             hasCompletedInitialLogin = false
@@ -479,7 +576,8 @@ final class VouserAccountStore {
     }
 
     private func handleAuthResponse(status: Int, json: [String: Any], provider: String,
-                                    providerUserID: String, account: String, password: String) -> Bool {
+                                    providerUserID: String, account: String, password: String,
+                                    identityToken: String = "", demoFallback: Bool = false) -> Bool {
         if status == 409 && (json["error"] as? String) == "device_limit_reached" {
             let devices = decodeDevices(from: json["devices"])
             pendingDeviceLimit = DeviceLimitChallenge(
@@ -490,6 +588,8 @@ final class VouserAccountStore {
                 providerUserID: providerUserID,
                 account: account,
                 password: password,
+                identityToken: identityToken,
+                demoFallback: demoFallback,
                 message: (json["message"] as? String) ?? L("已达到 3 台设备上限，请选择踢出一部设备。", "Device limit reached (3). Select a device to remove.")
             )
             return false
@@ -559,8 +659,8 @@ final class VouserAccountStore {
     private func localSignInFallback(provider: String, providerUserID: String,
                                      account: String, password: String, kickDeviceID: String?) -> Bool {
         var reg = loadLocalRegistry()
-        let key = (provider == "apple" || provider == "wechat")
-            ? "\(provider):\(providerUserID)"
+        let key = (provider == "apple")
+            ? "apple:\(providerUserID)"
             : "account:\(account.lowercased())"
 
         let nowISO = ISO8601DateFormatter().string(from: .now)
@@ -624,6 +724,8 @@ final class VouserAccountStore {
                         providerUserID: providerUserID,
                         account: account,
                         password: password,
+                        identityToken: "",
+                        demoFallback: true,
                         message: L("同一 UID 最多同时登录 3 台设备，请先踢出一部已登录设备。",
                                    "Max 3 devices per UID. Remove one device to continue.")
                     )
@@ -755,17 +857,19 @@ final class VouserAccountStore {
     }
 }
 
-// MARK: - Auth Gate (Login / Register / Apple / WeChat + Device Limit Kick)
+// MARK: - Auth Gate (Login / Register / Native Apple ID + Device Limit Kick)
 
 struct AuthGateView: View {
     var allowsDismiss: Bool = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var store = VouserAccountStore.shared
     @State private var isRegisterMode = false
     @State private var accountInput = ""
     @State private var passwordInput = ""
     @State private var confirmPasswordInput = ""
     @State private var localValidationError: String?
+    @State private var appleFallbackMessage: String?
 
     var body: some View {
         let _ = LanguageManager.shared.current
@@ -787,12 +891,28 @@ struct AuthGateView: View {
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
             .background { TravelBackground() }
+            .task { await store.loadAuthConfig() }
             .toolbar {
                 if allowsDismiss {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { dismiss() }
                     }
                 }
+            }
+            .alert("Apple 登录需要签名能力", isPresented: Binding(
+                get: { appleFallbackMessage != nil },
+                set: { if !$0 { appleFallbackMessage = nil } }
+            )) {
+                Button("取消", role: .cancel) { appleFallbackMessage = nil }
+                Button("使用演示 Apple 登录") {
+                    appleFallbackMessage = nil
+                    Task {
+                        let ok = await store.signIn(provider: "apple", demoFallback: true)
+                        if ok && allowsDismiss { dismiss() }
+                    }
+                }
+            } message: {
+                Text(appleFallbackMessage ?? "")
             }
             .sheet(item: $store.pendingDeviceLimit) { challenge in
                 DeviceLimitKickSheet(challenge: challenge) { kickedDeviceID in
@@ -802,6 +922,8 @@ struct AuthGateView: View {
                             account: challenge.account,
                             password: challenge.password,
                             providerUserID: challenge.providerUserID,
+                            identityToken: challenge.identityToken,
+                            demoFallback: challenge.demoFallback,
                             kickDeviceID: kickedDeviceID
                         )
                         if ok && allowsDismiss { dismiss() }
@@ -930,47 +1052,29 @@ struct AuthGateView: View {
     }
 
     private var providerButtons: some View {
-        VStack(spacing: 12) {
-            Button {
-                Task {
-                    let ok = await store.signIn(provider: "apple")
-                    if ok && allowsDismiss { dismiss() }
+        SignInWithAppleButton(.signIn) { request in
+            let nonce = store.generateAppleNonce()
+            request.requestedScopes = [.fullName, .email]
+            request.nonce = nonce.sha256
+        } onCompletion: { result in
+            Task { @MainActor in
+                let outcome = await store.handleAppleAuthorization(result)
+                switch outcome {
+                case .signedIn:
+                    if allowsDismiss { dismiss() }
+                case .canceled:
+                    break
+                case .needsDemoFallback(let msg):
+                    appleFallbackMessage = msg
+                case .failed(let msg):
+                    localValidationError = msg
                 }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "apple.logo")
-                        .font(.headline)
-                    Text("通过 Apple 账户登录")
-                        .font(.headline)
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(Palette.ink, in: .capsule)
             }
-            .buttonStyle(.plain)
-            .disabled(store.isBusy)
-
-            Button {
-                Task {
-                    let ok = await store.signIn(provider: "wechat")
-                    if ok && allowsDismiss { dismiss() }
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "message.fill")
-                        .font(.headline)
-                    Text("微信登录")
-                        .font(.headline)
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(Palette.success, in: .capsule)
-            }
-            .buttonStyle(.plain)
-            .disabled(store.isBusy)
         }
+        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+        .frame(height: 50)
+        .clipShape(.capsule)
+        .disabled(store.isBusy)
     }
 
     private func submitAccountAuth() {

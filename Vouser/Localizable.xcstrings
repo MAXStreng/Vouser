@@ -120,6 +120,23 @@
         }
       }
     },
+    "Apple 登录需要签名能力": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Sign In Capability Needed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登录需要签名能力"
+          }
+        }
+      }
+    },
     "Apple 账户": {
       "extractionState": "manual",
       "localizations": {
@@ -1442,6 +1459,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "使用教程与相关文档"
+          }
+        }
+      }
+    },
+    "使用演示 Apple 登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue with Demo Apple Sign In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用演示 Apple 登录"
+          }
+        }
+      }
+    },
+    "使用演示微信登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue with Demo WeChat Sign In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用演示微信登录"
           }
         }
       }
@@ -5556,6 +5607,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "微信登录"
+          }
+        }
+      }
+    },
+    "微信登录提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeChat Sign In Notice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微信登录提示"
           }
         }
       }
