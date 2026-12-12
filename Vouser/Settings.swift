@@ -1,4 +1,5 @@
 import ActivityKit
+import AuthenticationServices
 import AVFoundation
 import Combine
 import CoreBluetooth
@@ -70,9 +71,7 @@ struct VouserSettingsPage: View {
         ScrollView {
             VStack(spacing: 10) {
                 row("账户信息", icon: "person.crop.circle", color: Palette.accent) {
-                    ContentUnavailableView("账户信息", systemImage: "person.crop.circle",
-                                           description: Text("账户功能即将开放。"))
-                        .settingsPage("账户信息")
+                    AppleAccountSettingsPage()
                 }
                 row("偏好设置", icon: "slider.horizontal.3", color: Palette.aqua) { PreferenceSettingsPage() }
                 row("外观与个性化", icon: "paintbrush", color: Palette.violet) { AppearanceSettingsPage() }
@@ -112,6 +111,80 @@ struct VouserSettingsPage: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+    }
+}
+
+private struct AppleAccountSettingsPage: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("profileName") private var profileName = ""
+    @State private var account = AppleAccountManager.shared
+    @State private var confirmingSignOut = false
+
+    var body: some View {
+        let _ = LanguageManager.shared.current
+        Form {
+            if account.isSignedIn {
+                Section {
+                    LabeledContent("登录状态") {
+                        Text("已通过 Apple 登录")
+                            .foregroundStyle(Palette.success)
+                    }
+                    if !account.fullName.isEmpty {
+                        LabeledContent("账户姓名", value: account.fullName)
+                    }
+                    if !account.email.isEmpty {
+                        LabeledContent("Apple 邮箱", value: account.email)
+                    }
+                    if !profileName.trimmed.isEmpty {
+                        LabeledContent("显示名称", value: profileName.trimmed)
+                    }
+                }
+                Section {
+                    Button {
+                        account.syncToProfile(overwriteAvatarIfPresent: true)
+                    } label: {
+                        Label("从 Apple 账户重新同步姓名与头像", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    Button("退出 Apple 登录", role: .destructive) {
+                        confirmingSignOut = true
+                    }
+                }
+            } else {
+                Section {
+                    SignInWithAppleButton(.signIn) { request in
+                        request.requestedScopes = [.fullName, .email]
+                    } onCompletion: { result in
+                        Task { @MainActor in
+                            account.handleAuthorization(result)
+                        }
+                    }
+                    .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                    .frame(height: 46)
+                    .clipShape(.capsule)
+                }
+            }
+        }
+        .settingsPage("账户信息")
+        .task { await account.refreshCredentialState() }
+        .alert(
+            "Apple 登录未完成",
+            isPresented: Binding(
+                get: { account.authError != nil },
+                set: { if !$0 { account.authError = nil } }
+            )
+        ) {
+            Button("好", role: .cancel) { account.authError = nil }
+        } message: {
+            Text(account.authError ?? "")
+        }
+        .alert("退出 Apple 登录？", isPresented: $confirmingSignOut) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) {
+                account.signOut()
+            }
+        } message: {
+            Text("仅解除当前 Apple 账户登录状态，不会删除本地已设置的个人资料、行程或随记。")
+        }
     }
 }
 
@@ -155,10 +228,6 @@ private struct PreferenceSettingsPage: View {
                     Text("公制（米、公里）").tag(TravelDistance.metric)
                     Text("英制（英尺、英里）").tag(TravelDistance.imperial)
                 }
-            } footer: {
-                Text(L("切换语言会自动匹配对应的日期、时间、距离、数字与货币格式，也可以单独调整各项偏好。",
-                       "Switching language automatically updates date, time, distance, number, and currency formats. You can still customize individual preferences here.",
-                       language: language))
             }
             Section("格式预览") {
                 LabeledContent("日期与时间") {
@@ -252,8 +321,6 @@ private struct AppearanceSettingsPage: View {
                 .padding(.vertical, 4)
             } header: {
                 Text("主题色调")
-            } footer: {
-                Text("切换主题色会同步更新全局强调色、动态背景色调与实时活动样式。")
             }
             Section("图标") {
                 NavigationLink { AppIconsPage() } label: { Label("App 图标", systemImage: "app.dashed") }

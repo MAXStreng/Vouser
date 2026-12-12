@@ -211,8 +211,9 @@ struct TripsPage: View {
     }
 
     private var emptyState: some View {
-        EmptyTravelState(icon: "magnifyingglass", title: "没有匹配的旅行",
-                         message: "试试其他旅行名称或地点。")
+        EmptyTravelState(icon: "magnifyingglass",
+                         message: "没有匹配的旅行",
+                         actionTitle: "清除搜索") { query = "" }
     }
 
     private func matchesSearch(_ trip: Trip) -> Bool {
@@ -754,8 +755,11 @@ struct ChecklistPage: View {
         } else {
             let scopeTitle = scope.phase?.label ?? L("清单", "Checklist")
             EmptyTravelState(icon: "checklist",
-                             title: L("还没有\(scopeTitle)项目", "No \(scopeTitle) Items"),
-                             message: L("点按右上角的加号，新建项目或添加准备模板。", "Tap '+' in the top right to add an item or template."))
+                             message: L("还没有\(scopeTitle)项目", "No \(scopeTitle) Items"),
+                             actionTitle: "添加项目",
+                             actionIcon: "plus") {
+                editor = EditorRoute(item: nil, phase: scope.phase ?? progress.suggestedScope.phase ?? .beforeDeparture)
+            }
         }
     }
 

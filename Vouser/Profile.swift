@@ -263,12 +263,11 @@ struct ProfilePage: View {
             HStack(spacing: 14) {
                 ProfileAvatar(data: avatar, name: name)
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text("个人资料")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Palette.muted)
+                    HStack(spacing: 8) {
+                        Text(name.isEmpty ? L("旅行者", "Traveler") : name)
+                            .font(.title2.weight(.bold))
                         if account.isSignedIn {
-                            Label("Apple 账户", systemImage: "apple.logo")
+                            Label("Apple", systemImage: "apple.logo")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Palette.accent)
                                 .padding(.horizontal, 7)
@@ -276,8 +275,6 @@ struct ProfilePage: View {
                                 .background(Palette.accent.opacity(0.12), in: .capsule)
                         }
                     }
-                    Text(name.isEmpty ? L("旅行者", "Traveler") : name)
-                        .font(.title2.weight(.bold))
                     if !bio.isEmpty {
                         Text(bio)
                             .font(.subheadline)
@@ -301,34 +298,16 @@ struct ProfilePage: View {
     }
 
     private var appleSignInCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "person.crop.circle.badge.checkmark")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Palette.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("使用 Apple 账户登录")
-                        .font(.headline)
-                    Text("自动同步你的 Apple 账户姓名与初始头像，后续仍可在个人资料中自由修改。")
-                        .font(.caption)
-                        .foregroundStyle(Palette.muted)
-                }
+        SignInWithAppleButton(.signIn) { request in
+            request.requestedScopes = [.fullName, .email]
+        } onCompletion: { result in
+            Task { @MainActor in
+                account.handleAuthorization(result)
             }
-
-            SignInWithAppleButton(.signIn) { request in
-                request.requestedScopes = [.fullName, .email]
-            } onCompletion: { result in
-                Task { @MainActor in
-                    account.handleAuthorization(result)
-                }
-            }
-            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-            .frame(height: 46)
-            .clipShape(.capsule)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+        .frame(height: 50)
+        .clipShape(.capsule)
     }
 
     private var chevron: some View {
@@ -463,8 +442,6 @@ private struct ProfileEditor: View {
                     }
                 } header: {
                     Text("Apple 账户")
-                } footer: {
-                    Text("由于 iOS 系统隐私限制，第三方 App 无法直接读取 Apple ID 头像；登录后会自动同步你的姓名并生成初始字母头像，上方可随时自行修改或拍摄替换。")
                 }
             }
             .scrollContentBackground(.hidden)

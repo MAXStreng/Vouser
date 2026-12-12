@@ -228,6 +228,7 @@ struct ExchangePage: View {
                     .padding(18)
                     .travelPanel(radius: 28)
                 keypad
+                pageFooter(entry, pair: pair, language: lang)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
@@ -255,30 +256,18 @@ struct ExchangePage: View {
             }
             valueRow(converted(using: entry), currency: $quote, title: L("目标币", "To", language: language), isResult: true)
             HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(pair.isSameCurrency ? L("同币种换算", "Same Currency", language: language) : "Yahoo Finance")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                    if !pair.isSameCurrency {
-                        if let entry {
-                            let formattedRate = entry.rate.formatted(.number.precision(.significantDigits(1...8)).locale(locale))
-                            let updatedText = entry.updatedAt.formatted(.dateTime.year().month().day().hour().minute().second().locale(locale))
-                            let quotedText = entry.quotedAt.formatted(.dateTime.month().day().hour().minute().locale(locale))
-                            Text("1 \(base) = \(formattedRate) \(quote)")
-                                .monospacedDigit()
-                            Text(L("上次更新 \(updatedText)", "Updated \(updatedText)", language: language))
-                            Text(L("报价时间 \(quotedText)", "Quoted \(quotedText)", language: language))
-                        } else {
-                            Text("上次更新 · 暂无")
-                        }
-                        if failed {
-                            Text(entry == nil
-                                 ? L("暂时无法获取汇率，点右侧重试。", "Unable to fetch rate. Tap refresh to retry.", language: language)
-                                 : L("更新失败，正在使用上次的汇率。", "Update failed. Showing cached rate.", language: language))
-                        }
+                Group {
+                    if pair.isSameCurrency {
+                        Text(L("同币种换算", "Same Currency", language: language))
+                    } else if let entry {
+                        let formattedRate = entry.rate.formatted(.number.precision(.significantDigits(1...8)).locale(locale))
+                        Text("1 \(base) = \(formattedRate) \(quote)")
+                            .monospacedDigit()
+                    } else {
+                        Text("—")
                     }
                 }
-                .font(.caption)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(Palette.muted)
                 Spacer(minLength: 0)
                 if !pair.isSameCurrency {
@@ -288,6 +277,34 @@ struct ExchangePage: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func pageFooter(_ entry: YahooRate?, pair: CurrencyPair, language: TravelFormatLanguage) -> some View {
+        if !pair.isSameCurrency {
+            HStack(spacing: 6) {
+                if failed {
+                    Text(entry == nil
+                         ? L("汇率获取失败", "Rate unavailable", language: language)
+                         : L("更新失败，显示缓存汇率", "Update failed · Cached rate", language: language))
+                    Button(L("重试", "Retry", language: language)) { retry += 1 }
+                        .fontWeight(.semibold)
+                } else if let entry {
+                    let updatedText = entry.updatedAt.formatted(.dateTime.month().day().hour().minute().locale(locale))
+                    Text(L("Yahoo Finance · 更新于 \(updatedText) · 汇率仅供参考",
+                           "Yahoo Finance · Updated \(updatedText) · For reference only",
+                           language: language))
+                } else {
+                    Text(L("Yahoo Finance · 汇率仅供参考",
+                           "Yahoo Finance · For reference only",
+                           language: language))
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(Palette.muted)
+            .multilineTextAlignment(.center)
+            .padding(.top, 2)
         }
     }
 

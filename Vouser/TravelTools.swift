@@ -222,18 +222,18 @@ struct TravelToolCards: View {
         case .wallet:
             return ticketCount > 0
                 ? L("\(ticketCount) 份票券与证件", "\(ticketCount) cards & passes")
-                : L("收藏票券与证件", "Passes & documents")
+                : L("暂无卡片", "No cards")
         case .exchange:
             return "\(base) → \(quote)"
         case .notes:
             return notes.isEmpty
-                ? L("记录旅途见闻", "Jot down memories")
+                ? L("暂无随记", "No notes")
                 : L("\(notes.count) 篇随记", "\(notes.count) notes")
         case .expenses:
             let bookCount = ledgerStore.books.count
             let entryCount = ledgerStore.books.reduce(0) { $0 + $1.entries.count }
             if bookCount == 0 {
-                return L("多账本记账与 AA 均摊", "Ledgers & AA Split")
+                return L("暂无账本", "No books")
             }
             return L("\(bookCount) 本账本 · \(entryCount) 笔", "\(bookCount) books · \(entryCount) entries")
         }
@@ -321,8 +321,10 @@ private struct NotesPage: View {
                 if notes.isEmpty {
                     emptyState
                 } else if visible.isEmpty {
-                    EmptyTravelState(icon: "magnifyingglass", title: "没有匹配的随记",
-                                     message: "试试搜索其他关键词。")
+                    EmptyTravelState(icon: "magnifyingglass",
+                                     message: L("没有匹配的随记", "No matching notes"),
+                                     actionTitle: L("清除搜索", "Clear Search"),
+                                     actionIcon: "xmark") { query = "" }
                 } else {
                     ForEach(visible) { note in
                         Button { editing = note } label: {
@@ -379,8 +381,7 @@ private struct NotesPage: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
             if !notes.isEmpty {
-                Text(L("共 \(notes.count) 篇 · 长按卡片可复制或删除",
-                       "\(notes.count) notes · Long-press a card to copy or delete"))
+                Text(L("共 \(notes.count) 篇", "\(notes.count) notes"))
                     .font(.caption)
                     .foregroundStyle(Palette.muted)
             }
@@ -411,36 +412,11 @@ private struct NotesPage: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "square.and.pencil")
-                .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(Palette.violet)
-                .frame(width: 68, height: 68)
-                .background(Palette.violet.opacity(0.13), in: .rect(cornerRadius: 21))
-                .accessibilityHidden(true)
-            VStack(spacing: 6) {
-                Text("还没有随记")
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(Palette.ink)
-                Text("记下旅途中想留住的一刻：支持待办清单、表格、高亮与现场拍照。")
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center)
-            }
-            Button { adding = true } label: {
-                Label("写第一篇随记", systemImage: "plus")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(Palette.buttonFill)
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity)
-        .travelPanel(radius: 24)
-        .padding(.top, 8)
+        EmptyTravelState(icon: "square.and.pencil",
+                         message: L("还没有随记", "No notes yet"),
+                         actionTitle: L("写随记", "New Note"),
+                         actionIcon: "plus") { adding = true }
+            .padding(.top, 8)
     }
 
     private func delete(_ note: TravelNote) {
@@ -2740,8 +2716,10 @@ private struct WalletPage: View {
                 if cards.isEmpty {
                     emptyWalletView
                 } else if visibleCards.isEmpty {
-                    EmptyTravelState(icon: "magnifyingglass", title: "没有匹配的票券或证件",
-                                     message: "试试搜索名称、编号、备注或切换顶部分类。")
+                    EmptyTravelState(icon: "magnifyingglass",
+                                     message: L("没有匹配的票券或证件", "No matching cards or passes"),
+                                     actionTitle: L("清除搜索", "Clear Search"),
+                                     actionIcon: "xmark") { query = "" }
                 } else if sections.isEmpty {
                     filteredEmptyView(selectedCategory: effectiveCategoryFilter)
                 } else {
@@ -3403,20 +3381,11 @@ private struct WalletPage: View {
     }
 
     private var emptyWalletView: some View {
-        VStack(spacing: 16) {
-            EmptyTravelState(icon: "wallet.pass.fill", title: "卡包里还没有票券或证件",
-                             message: "收纳护照签证、机票车票、酒店确认单和门票二维码，按旅行或内容分类管理。")
-            HStack(spacing: 12) {
-                Button("添加票券或证件", systemImage: "plus") {
-                    openAddSheet(categoryID: selectedCategoryFilter)
-                }
-                .buttonStyle(.glassProminent)
-
-                Button("管理分类", systemImage: "folder.badge.gearshape") {
-                    showCategoryManager = true
-                }
-                .buttonStyle(.glass)
-            }
+        EmptyTravelState(icon: "wallet.pass.fill",
+                         message: L("卡包里还没有票券或证件", "No cards or passes yet"),
+                         actionTitle: L("添加卡片", "Add Card"),
+                         actionIcon: "plus") {
+            openAddSheet(categoryID: selectedCategoryFilter)
         }
     }
 
@@ -3433,14 +3402,11 @@ private struct WalletPage: View {
             title = L("当前分组", "Current Group")
         }
 
-        return VStack(spacing: 14) {
-            EmptyTravelState(icon: "tray",
-                             title: L("「\(title)」还没有卡片", "No Cards in \"\(title)\""),
-                             message: L("可以直接添加到这个分组，或切换其他分类查看。", "Add a card directly or switch groups."))
-            Button(L("添加到「\(title)」", "Add to \"\(title)\""), systemImage: "plus") {
-                openAddSheet(categoryID: selectedCategory)
-            }
-            .buttonStyle(.glassProminent)
+        return EmptyTravelState(icon: "tray",
+                                message: L("「\(title)」还没有卡片", "No cards in \"\(title)\""),
+                                actionTitle: L("添加卡片", "Add Card"),
+                                actionIcon: "plus") {
+            openAddSheet(categoryID: selectedCategory)
         }
     }
 
@@ -3730,11 +3696,6 @@ private struct WalletPassCardFace: View {
                             .font(.subheadline)
                             .foregroundStyle(Palette.muted)
                             .lineLimit(1)
-                    } else {
-                        Text(card.hasAttachment ? "点击查看凭证原件" : "点击查看卡片详情")
-                            .font(.subheadline)
-                            .foregroundStyle(Palette.muted)
-                            .lineLimit(1)
                     }
 
                     if let code = card.referenceCode {
@@ -3937,7 +3898,7 @@ private struct WalletCardDetailSheet: View {
                                     .frame(maxWidth: .infinity, maxHeight: 340)
                                     .clipShape(.rect(cornerRadius: 16))
                                 HStack {
-                                    Label(card.isPDF ? pdfLabel(for: card.attachmentData) : L("点击查看大图或双指缩放", "Tap to view full image or zoom"),
+                                    Label(card.isPDF ? pdfLabel(for: card.attachmentData) : L("查看原图", "View Full Image"),
                                           systemImage: card.isPDF ? "doc.richtext" : "arrow.up.left.and.arrow.down.right")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(Palette.accent)
@@ -3960,9 +3921,6 @@ private struct WalletCardDetailSheet: View {
                                 .font(.headline.monospaced())
                                 .foregroundStyle(Palette.ink)
                                 .multilineTextAlignment(.center)
-                            Text("此卡片未附带图片或 PDF，已离线保存文字凭证。")
-                                .font(.caption)
-                                .foregroundStyle(Palette.muted)
                         }
                         .padding(22)
                         .frame(maxWidth: .infinity)
@@ -4072,7 +4030,7 @@ private struct WalletCardDetailSheet: View {
 
     private func pdfLabel(for data: Data) -> String {
         let count = PDFDocument(data: data)?.pageCount ?? 1
-        return L("点击阅读完整 PDF（共 \(count) 页）", "Tap to view full PDF (\(count) pages)")
+        return L("查看 PDF（共 \(count) 页）", "View PDF (\(count) pages)")
     }
 
     private static func activeScreen() -> UIScreen? {
@@ -4263,8 +4221,6 @@ private struct WalletCardEditorSheet: View {
                         }
                     } header: {
                         Text("附件文件（选填）")
-                    } footer: {
-                        Text("支持上传图片或 PDF，也可仅填写编号与文字凭证保存。")
                     }
                     .disabled(busy)
                 }
@@ -4531,8 +4487,6 @@ private struct WalletCategoryManagerSheet: View {
                             error = L("未能保存分类排序。", "Couldn't save category order.")
                         }
                     }
-                } footer: {
-                    Text("点击分类可改名、换图标或配色；点击右上角「排序」可拖动调整分类顺序。系统保留的「其他票券」用于收纳已删分类中的卡片。")
                 }
 
                 if categoryStore.catalog.hasMissingBuiltInDefaults {
@@ -5448,62 +5402,14 @@ private struct ExpensePage: View {
     }
 
     private func emptyShelf(language: TravelFormatLanguage) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "book.closed.fill")
-                .font(.system(size: 40, weight: .medium))
-                .foregroundStyle(Palette.accent)
-                .frame(width: 72, height: 72)
-                .background(Palette.accent.opacity(isDark ? 0.20 : 0.12), in: .rect(cornerRadius: 22))
-
-            VStack(spacing: 6) {
-                Text("创建你的第一本旅行账本")
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(Palette.ink)
-                Text("按趟建立独立账本，支持自定义封面、关联旅行、多币种实时折算母币种以及好友 AA 均摊结算。")
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center)
-            }
-
-            VStack(spacing: 10) {
-                Button {
-                    creatingBook = true
-                } label: {
-                    Label("新建旅行账本", systemImage: "plus")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Palette.buttonFill)
-
-                if let activeTrip = tripStore.trips.first(where: { !$0.isHistorical }) {
-                    Button {
-                        let book = TravelLedgerBook(
-                            name: activeTrip.title,
-                            subtitle: activeTrip.destination,
-                            defaultCurrency: homeCurrency,
-                            linkedTripID: activeTrip.id,
-                            coverStyle: .sunset,
-                            icon: "airplane"
-                        )
-                        ledgerStore.saveBook(book)
-                    } label: {
-                        Label(L("为「\(activeTrip.title)」快速建本", "Create Book for \"\(activeTrip.title)\"", language: language),
-                              systemImage: "sparkles")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Palette.accent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                    }
-                    .buttonStyle(.glass)
-                }
-            }
+        EmptyTravelState(
+            icon: "book.closed.fill",
+            message: L("还没有旅行账本", "No trip books yet", language: language),
+            actionTitle: L("新建旅行账本", "New Trip Book", language: language),
+            actionIcon: "plus"
+        ) {
+            creatingBook = true
         }
-        .padding(22)
-        .frame(maxWidth: .infinity)
-        .travelPanel(radius: 26)
     }
 }
 
@@ -5971,9 +5877,12 @@ private struct LedgerBookDetailPage: View {
             if filtered.isEmpty {
                 EmptyTravelState(
                     icon: "tray",
-                    title: L("暂无消费明细", "No Expenses Yet", language: language),
-                    message: L("点击右下角「记一笔」记录这趟旅途的第一笔开销。", "Tap Add Expense below to record your first trip expense.", language: language)
-                )
+                    message: L("还没有消费明细", "No expenses yet", language: language),
+                    actionTitle: L("记一笔", "Add Expense", language: language),
+                    actionIcon: "plus"
+                ) {
+                    addingEntry = true
+                }
             } else {
                 let grouped = groupByDay(filtered)
                 ForEach(grouped, id: \.day) { section in
@@ -6131,9 +6040,12 @@ private struct LedgerBookDetailPage: View {
         if book.entries.isEmpty {
             EmptyTravelState(
                 icon: "chart.bar.xaxis",
-                title: L("暂无消费统计", "No Analytics Yet", language: language),
-                message: L("记入消费后，此处会自动生成分类占比与每日趋势图表。", "Record expenses to view category breakdown and daily spending trends.", language: language)
-            )
+                message: L("记入消费后显示统计图表", "Add expenses to see analytics", language: language),
+                actionTitle: L("记一笔", "Add Expense", language: language),
+                actionIcon: "plus"
+            ) {
+                addingEntry = true
+            }
         } else {
             VStack(spacing: 14) {
                 HStack(spacing: 10) {

@@ -675,12 +675,9 @@ struct ItineraryMap: View {
             VStack(alignment: .leading, spacing: 16) {
                 dayControls
                 map
-                if pins.contains(where: { $0.place.source == .openStreetMap })
-                    || (pins.isEmpty && trip.overview?.destination.source == .openStreetMap) {
-                    OpenStreetMapCredit()
-                }
                 if let selectedPin { routePanel(selectedPin) }
                 stopsPanel
+                mapFooter
             }
             .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 25)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
@@ -907,29 +904,6 @@ struct ItineraryMap: View {
                         routeStepsSection(route: route)
                     }
 
-                    if route.source == .openStreetMap {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("已回退至 OSRM (OpenStreetMap) 路线")
-                                .font(.caption2).foregroundStyle(Palette.muted)
-                            HStack(spacing: 8) {
-                                OpenStreetMapCredit()
-                                if let fix = URL(string: "https://www.openstreetmap.org/fixthemap") {
-                                    Link("纠正地图", destination: fix).font(.caption2)
-                                }
-                            }
-                        }
-                    } else if route.source == .estimatedTransit {
-                        Text("公共交通参考方案（含周边站点与换乘耗时估算）")
-                            .font(.caption2).foregroundStyle(Palette.muted)
-                    } else if route.source == .here {
-                        Text("路线由 HERE 公交计算")
-                            .font(.caption2).foregroundStyle(Palette.muted)
-                    } else if route.source == .amap || route.source == .tomTom || route.source == .apple {
-                        Text(route.source == .amap
-                             ? L("路线由高德地图计算", "Routed via Amap")
-                             : (route.source == .tomTom ? L("路线由 TomTom 计算", "Routed via TomTom") : L("路线由 Apple 地图计算", "Routed via Apple Maps")))
-                            .font(.caption2).foregroundStyle(Palette.muted)
-                    }
                     if !trip.isExample, !pin.arrival,
                        let stop = trip.stops.first(where: { $0.id == pin.stopID }),
                        let start = stop.start, start > .now {
@@ -1183,6 +1157,43 @@ struct ItineraryMap: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: dayStops.map(\.id))
     }
 
+    @ViewBuilder
+    private var mapFooter: some View {
+        let hasOsmPins = pins.contains { $0.place.source == .openStreetMap }
+        if route != nil || hasOsmPins {
+            HStack(spacing: 6) {
+                if route?.source == .openStreetMap || hasOsmPins {
+                    OpenStreetMapCredit()
+                    if let fix = URL(string: "https://www.openstreetmap.org/fixthemap") {
+                        Text("·")
+                        Link("纠正地图", destination: fix)
+                    }
+                    if route != nil {
+                        Text("·")
+                        Text("路线仅供参考")
+                    }
+                } else if let route {
+                    Text(routeFooterText(route.source))
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(Palette.muted)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 4)
+        }
+    }
+
+    private func routeFooterText(_ source: ItineraryRoute.Source) -> String {
+        switch source {
+        case .apple: L("Apple 地图 · 路线仅供参考", "Apple Maps · For reference only")
+        case .openStreetMap: L("OpenStreetMap · 路线仅供参考", "OpenStreetMap · For reference only")
+        case .amap: L("高德地图 · 路线仅供参考", "AMap · For reference only")
+        case .tomTom: L("TomTom · 路线仅供参考", "TomTom · For reference only")
+        case .here: L("HERE Transit · 路线仅供参考", "HERE Transit · For reference only")
+        case .estimatedTransit: L("估算耗时 · 仅供参考", "Estimated duration · For reference only")
+        }
+    }
+
     private func focus(_ stop: Stop) {
         selection = "\(stop.id)-stop"
         if let coordinate = stop.navigablePlace.coordinate {
@@ -1283,8 +1294,6 @@ private struct RouteReminderSheet: View {
                     if fireDate <= .now { Text("按此设定，预计出发时间已过。").foregroundStyle(Palette.amber) }
                 } header: {
                     Text(plan.title)
-                } footer: {
-                    Text("提醒使用当前路线的预计耗时和预留时间。之后行程改期时，提醒会按相同提前量移动。")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -1453,8 +1462,6 @@ private struct ScheduleStopSheet: View {
                     }
                 } header: {
                     Text("空档建议")
-                } footer: {
-                    Text("按整趟旅行的空档期推荐，不会与其他已定事项重叠。")
                 }
 
                 Section("自定义时间") {

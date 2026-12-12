@@ -255,18 +255,12 @@ struct TripWizard: View {
             WizardArtwork(step: step.artwork, reduceMotion: reduceMotion)
 
             ZStack {
-                VStack(spacing: 5) {
-                    Text(step.title)
-                        .font(.system(.title, design: .rounded, weight: .bold))
-                        .foregroundStyle(Palette.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(step.subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .id(step)
-                .transition(.travelStep(direction: direction, reduceMotion: reduceMotion, distance: 28))
+                Text(step.title)
+                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .foregroundStyle(Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .id(step)
+                    .transition(.travelStep(direction: direction, reduceMotion: reduceMotion, distance: 28))
             }
             .multilineTextAlignment(.center)
 

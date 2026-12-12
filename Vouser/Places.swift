@@ -1912,19 +1912,16 @@ struct PlaceSearchSheet: View {
     }
 
     private var sheetFooterCredits: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(activeMapRegionSummary)
-                .font(.caption2)
-                .foregroundStyle(Palette.muted)
+        HStack(spacing: 10) {
             Button("地图数据来源") { showingMapSettings = true }
                 .font(.caption)
-            HStack(spacing: 10) {
-                if displayedPins.contains(where: { $0.place.source == .openStreetMap }) {
-                    OpenStreetMapCredit()
-                }
-                if let geonames = URL(string: "https://www.geonames.org/") {
-                    Link("城市数据 © GeoNames", destination: geonames).font(.caption2)
-                }
+            Spacer()
+            if displayedPins.contains(where: { $0.place.source == .openStreetMap }) {
+                OpenStreetMapCredit()
+            } else if let geonames = URL(string: "https://www.geonames.org/") {
+                Link("© GeoNames", destination: geonames)
+                    .font(.caption2)
+                    .foregroundStyle(Palette.muted)
             }
         }
         .padding(.top, 4)

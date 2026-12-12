@@ -187,9 +187,6 @@ struct StopEditor: View {
             }
         } header: {
             Text("日期与时间")
-        } footer: {
-            if !timed { Text("这项行程会显示在当天的「待安排」。") }
-            if timed && isTransport { Text("出发和到达分别使用当地的日期与时间。") }
         }
         .onChange(of: segment.origin) { _, origin in
             if isTransport, let zone = origin.zoneID { draft.zoneID = zone }
@@ -289,8 +286,6 @@ struct StopEditor: View {
                 }
             } header: {
                 Text("订单与备注")
-            } footer: {
-                Text("可添加多条订单号与备注，并在行程卡片中完整展示。")
             }
             Section {
                 ForEach($draft.tickets) { $ticket in
@@ -303,13 +298,8 @@ struct StopEditor: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(L("预览 \(ticket.title)", "Preview \(ticket.title)"))
 
-                        VStack(alignment: .leading, spacing: 3) {
-                            TextField("票券名称", text: $ticket.title)
-                                .font(.subheadline.weight(.medium))
-                            Text("点击缩略图预览")
-                                .font(.caption2)
-                                .foregroundStyle(Palette.muted)
-                        }
+                        TextField("票券名称", text: $ticket.title)
+                            .font(.subheadline.weight(.medium))
 
                         Button(role: .destructive) {
                             draft.tickets.removeAll { $0.id == ticket.id }
@@ -336,8 +326,6 @@ struct StopEditor: View {
                 }
             } header: {
                 Text("票券")
-            } footer: {
-                Text("支持修改票券名称；保存后，即使没有网络也能查看票券。")
             }
         }
     }
@@ -384,8 +372,6 @@ struct StopEditor: View {
                 }
             } header: {
                 Text("通知提醒")
-            } footer: {
-                Text("每项安排可有多条通知。提前提醒会随行程改期，固定提醒保留原时刻。")
             }
             if timed && !trip.isExample {
                 Section {
@@ -395,8 +381,6 @@ struct StopEditor: View {
                     }
                 } header: {
                     Text("实时活动")
-                } footer: {
-                    Text("在所选时间前发起倒计时，可独立于通知设置。支持灵动岛的 iPhone 会同时显示在灵动岛上。")
                 }
             }
         }

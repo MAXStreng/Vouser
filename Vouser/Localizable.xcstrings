@@ -3996,6 +3996,23 @@
         }
       }
     },
+    "密钥仅保存在本机钥匙串中，留空使用默认内置配置。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved only in device keychain. Leave blank to use the built-in configuration."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密钥仅保存在本机钥匙串中，留空使用默认内置配置。"
+          }
+        }
+      }
+    },
     "对应行程站点": {
       "extractionState": "manual",
       "localizations": {
@@ -5730,6 +5747,23 @@
         }
       }
     },
+    "操作未完成": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action Incomplete"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作未完成"
+          }
+        }
+      }
+    },
     "支持上传图片或 PDF，也可仅填写编号与文字凭证保存。": {
       "extractionState": "manual",
       "localizations": {
@@ -6002,6 +6036,23 @@
         }
       }
     },
+    "新建行程": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Stop"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建行程"
+          }
+        }
+      }
+    },
     "旅行中的待安排事项": {
       "extractionState": "manual",
       "localizations": {
@@ -6117,6 +6168,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "旅行概览"
+          }
+        }
+      }
+    },
+    "旅行相册": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trip Album"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行相册"
           }
         }
       }
@@ -6389,6 +6457,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示"
+          }
+        }
+      }
+    },
+    "显示名称": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示名称"
           }
         }
       }
@@ -9249,6 +9334,23 @@
         }
       }
     },
+    "自定义密钥仅保存在本机钥匙串中，留空使用默认内置配置。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom key is saved only in device keychain. Leave blank to use the built-in configuration."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义密钥仅保存在本机钥匙串中，留空使用默认内置配置。"
+          }
+        }
+      }
+    },
     "自定义时间": {
       "extractionState": "manual",
       "localizations": {
@@ -10065,6 +10167,23 @@
         }
       }
     },
+    "账户姓名": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账户姓名"
+          }
+        }
+      }
+    },
     "账本内的全部消费记录与分摊明细将被永久移除。": {
       "extractionState": "manual",
       "localizations": {
@@ -10214,6 +10333,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "路线"
+          }
+        }
+      }
+    },
+    "路线仅供参考": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For reference only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "路线仅供参考"
           }
         }
       }

@@ -302,8 +302,6 @@ private struct MapCapabilitySettingsPage: View {
                 }
             } header: {
                 Label("\(region.title) · \(capability.title)", systemImage: capability.icon)
-            } footer: {
-                Text(capabilityCopy)
             }
             if region == .global && capability == .route {
                 Section {
@@ -329,7 +327,7 @@ private struct MapCapabilitySettingsPage: View {
                 } header: {
                     Text("海外精准公共交通")
                 } footer: {
-                    Text("开启「Vouser 配置」时自动使用内置海外公共交通服务（密钥不对外展示）；如需使用个人配额，可点此填写自定义 HERE API Key 覆盖。")
+                    Text("自定义密钥仅保存在本机钥匙串中，留空使用默认内置配置。")
                 }
             }
             if capability == .baseMap && amapSelected {
@@ -482,7 +480,7 @@ private struct MapCapabilitySettingsPage: View {
             } label: {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: report.success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                    Text(report.success ? "可用性验证已通过" : "可用性验证未通过，点击查看具体信息！")
+                    Text(report.success ? "可用性验证已通过" : "验证未通过 · 查看详情")
                         .multilineTextAlignment(.leading)
                 }
                 .font(.caption.weight(.semibold))
@@ -726,7 +724,7 @@ private struct HereTransitKeyEditor: View {
             } header: {
                 Label("HERE 公交路线", systemImage: "tram.fill")
             } footer: {
-                Text("开启「Vouser 配置」即可直接使用内置 HERE 公交服务，无需填写密钥。此处仅用于填入您自己的 HERE API Key 以覆盖默认配置；留空保存将恢复跟随「Vouser 配置」。密钥仅保存在本机钥匙串（Keychain）中。")
+                Text("密钥仅保存在本机钥匙串中，留空使用默认内置配置。")
             }
         }
         .scrollContentBackground(.hidden)

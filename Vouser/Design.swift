@@ -257,7 +257,7 @@ extension View {
         background(Palette.panel, in: .rect(cornerRadius: radius))
             .overlay {
                 RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(Palette.edge)
+                    .strokeBorder(Palette.edge, lineWidth: 0.66)
                     .allowsHitTesting(false)
             }
     }
@@ -384,24 +384,47 @@ struct KindIcon: View {
 
 struct EmptyTravelState: View {
     let icon: String
-    let title: String
     let message: String
+    var actionTitle: String? = nil
+    var actionIcon: String? = nil
+    var action: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.title2)
+                .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(Palette.accent)
-                .padding(.bottom, 4)
+                .frame(width: 50, height: 50)
+                .background(Palette.accent.opacity(0.11), in: .circle)
                 .accessibilityHidden(true)
-            Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(Palette.ink)
             Text(LocalizedStringKey(message))
-                .font(.subheadline).foregroundStyle(Palette.muted)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Palette.muted)
                 .multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(action: action) {
+                    if let actionIcon {
+                        Label(LocalizedStringKey(actionTitle), systemImage: actionIcon)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                    } else {
+                        Text(LocalizedStringKey(actionTitle))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                    }
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Palette.buttonFill)
+            }
         }
-        .padding(24)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 28)
         .frame(maxWidth: .infinity)
-        .travelPanel()
+        .travelPanel(radius: 22)
     }
 }
 

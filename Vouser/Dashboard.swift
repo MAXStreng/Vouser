@@ -95,7 +95,24 @@ struct Dashboard: View {
                     } header: {
                         HStack(spacing: 8) {
                             dayPicker(current: current, today: today)
-                            GlassIconButton(icon: "plus", title: "添加行程") { addStop(current) }
+                            Menu {
+                                Button("新建行程", systemImage: "plus") { addStop(current) }
+                                Button("从待安排挑选", systemImage: "calendar.badge.plus") {
+                                    activeSheet = .ideas(current, recommended: false)
+                                }
+                                Button("参考推荐路线", systemImage: "map") {
+                                    activeSheet = .ideas(current, recommended: true)
+                                }
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Palette.ink)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                            .accessibilityLabel("添加行程")
                         }
                         .padding(.vertical, 6)
                     }
@@ -430,13 +447,10 @@ struct Dashboard: View {
         let timed = hideCompleted ? allTimed.filter { !isCompleted($0, now: now) } : allTimed
         return VStack(alignment: .leading, spacing: 14) {
             if allTimed.isEmpty {
-                EmptyTravelState(icon: "calendar.badge.plus", title: "这一天还没有行程",
-                                 message: "挑一个想去的地点，安排当天的第一站。")
-                ViewThatFits(in: .horizontal) {
-                    HStack { emptyActions(day) }
-                    VStack { emptyActions(day) }
-                }
-                .buttonStyle(.glass)
+                EmptyTravelState(icon: "calendar.badge.plus",
+                                 message: "这一天还没有行程",
+                                 actionTitle: "添加行程",
+                                 actionIcon: "plus") { addStop(day) }
                 if !unscheduled.isEmpty { unscheduledSection(unscheduled, day: day) }
             } else {
                 if !allTimed.isEmpty {
@@ -471,12 +485,6 @@ struct Dashboard: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func emptyActions(_ day: TravelDay) -> some View {
-        Button("从待安排挑选") { activeSheet = .ideas(day, recommended: false) }
-        Button("参考推荐路线") { activeSheet = .ideas(day, recommended: true) }
     }
 
     private func timelineGroup(_ stops: [Stop], unscheduled: [Stop], nextID: UUID?, now: Date) -> some View {
@@ -722,9 +730,6 @@ struct Dashboard: View {
                     .background(Palette.surface.opacity(0.75), in: .capsule)
                     .foregroundStyle(Palette.muted)
                 Spacer()
-                Text("长按拖动或一键排期")
-                    .font(.caption2)
-                    .foregroundStyle(Palette.muted)
             }
             VStack(spacing: 8) {
                 ForEach(stops) { stop in
@@ -1121,7 +1126,7 @@ private struct InterStopConnectorView: View {
                         Button {
                             chooseGap(gapInterval, unscheduled)
                         } label: {
-                            gapPill(L("空档期约 \(gapText(gap)) · 点击排入", "Open gap ~\(gapText(gap)) · Tap to fill"))
+                            gapPill(L("空档 \(gapText(gap)) · 排入", "Gap \(gapText(gap)) · Fill"))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1534,8 +1539,6 @@ private struct DayIdeasSheet: View {
                         template("参观当地展馆", hour: 14, kind: .sight)
                     } header: {
                         Text("半日步行路线模板")
-                    } footer: {
-                        Text("选择一站，填写具体地点后排入当天。")
                     }
                 } else if candidates.isEmpty {
                     ContentUnavailableView("还没有待安排事项", systemImage: "calendar")
@@ -1557,8 +1560,6 @@ private struct DayIdeasSheet: View {
                         }
                     } header: {
                         Text(LocalizedStringKey(recommended ? "建议游览顺序" : "旅行中的待安排事项"))
-                    } footer: {
-                        if recommended { Text("优先按地点间的直线距离就近排列。点选一站可设置时间。") }
                     }
                 }
             }
@@ -2514,8 +2515,15 @@ private struct TripAlbumGroupDetailPage: View {
                     }
 
                     if photos.isEmpty {
-                        EmptyTravelState(icon: "photo", title: "该相册集已清空",
-                                         message: "可以从上方拍照或导入新照片到此地点。")
+                        EmptyTravelState(icon: "photo",
+                                         message: "该相册集还没有照片",
+                                         actionTitle: "拍摄照片",
+                                         actionIcon: "camera") {
+                            CameraPermission.requestAndPresent(
+                                onReady: { showingCamera = true },
+                                onIssue: { cameraIssue = $0 }
+                            )
+                        }
                     } else {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                             ForEach(photos) { item in
