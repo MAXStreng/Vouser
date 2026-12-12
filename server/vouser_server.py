@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
+import ssl
 import string
 import subprocess
 import tempfile
@@ -22,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse
@@ -31,6 +35,8 @@ HOST = os.environ.get("VOUSER_HOST", "0.0.0.0")
 DB_PATH = os.environ.get("VOUSER_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "vouser.db"))
 MAX_DEVICES_PER_UID = 3
 USERNAME_REGEX = re.compile(r"^[A-Za-z0-9\u4e00-\u9fff]{1,8}$")
+EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+MIN_PASSWORD_LEN = 6
 
 APPLE_CLIENT_ID = os.environ.get("VOUSER_APPLE_CLIENT_ID", "com.albertmc.vouser").strip() or "com.albertmc.vouser"
 APPLE_STRICT_VERIFY = os.environ.get("VOUSER_APPLE_STRICT_VERIFY", "0").strip() == "1"
@@ -86,7 +92,8 @@ def _fetch_apple_jwks() -> list[dict[str, Any]]:
 
 
 def verify_apple_identity_token(identity_token: str, expected_sub: str | None = None,
-                                expected_aud: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
+                                expected_aud: str | None = None,
+                                client_bundle_id: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
     """Verify Apple Sign In JWT claims and RS256 signature against Apple JWKS."""
     parts = identity_token.split(".")
     if len(parts) != 3:
@@ -102,12 +109,14 @@ def verify_apple_identity_token(identity_token: str, expected_sub: str | None = 
         return None, "不支持的 Apple 令牌签名算法。"
     if claims.get("iss") != "https://appleid.apple.com":
         return None, "Apple 令牌签发者不匹配。"
-    aud_target = expected_aud or APPLE_CLIENT_ID
+    allowed_auds = {a.strip() for a in (expected_aud or APPLE_CLIENT_ID).split(",") if a.strip()}
+    if not APPLE_STRICT_VERIFY and client_bundle_id and client_bundle_id.strip():
+        allowed_auds.add(client_bundle_id.strip())
     aud = claims.get("aud")
     if isinstance(aud, list):
-        if aud_target not in aud:
+        if not any(a in allowed_auds for a in aud):
             return None, "Apple 令牌应用标识不匹配。"
-    elif aud != aud_target:
+    elif aud not in allowed_auds:
         return None, "Apple 令牌应用标识不匹配。"
     if int(claims.get("exp", 0) or 0) <= int(time.time()):
         return None, "Apple 登录令牌已过期，请重新授权。"
@@ -208,6 +217,15 @@ def init_db() -> None:
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_sessions_uid ON sessions(uid);
+
+                CREATE TABLE IF NOT EXISTS email_codes (
+                    email TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    PRIMARY KEY (email, purpose)
+                );
                 """
             )
             conn.commit()
@@ -287,6 +305,203 @@ def serialize_user(conn: sqlite3.Connection, user: sqlite3.Row, current_device_i
         "max_devices": MAX_DEVICES_PER_UID,
         "devices": serialize_devices(conn, user["uid"], current_device_id),
     }
+
+
+def validate_email(email: str) -> tuple[bool, str | None]:
+    clean = email.strip().lower()
+    if not clean:
+        return False, "请输入邮箱地址。"
+    if len(clean) > 120 or not EMAIL_REGEX.match(clean):
+        return False, "请输入有效的邮箱地址（例如 name@example.com）。"
+    return True, None
+
+
+def validate_password(raw: str) -> tuple[bool, str | None]:
+    if not raw:
+        return False, "请输入密码。"
+    if len(raw) < MIN_PASSWORD_LEN:
+        return False, f"密码长度至少需要 {MIN_PASSWORD_LEN} 位。"
+    if len(raw) > 128:
+        return False, "密码长度不能超过 128 位。"
+    return True, None
+
+
+TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "email_templates")
+
+
+def build_verification_template_data(code: str, purpose: str) -> tuple[str, str, dict[str, str]]:
+    """Return (subject, plain_text, template_data) with pure-ASCII-letter keys for Aliyun DirectMail."""
+    if purpose == "reset":
+        subject = "Vouser 重置密码验证码"
+        badge = "密码安全"
+        headline = "重置你的 Vouser 密码"
+        desc = "你正在申请重置 Vouser 账号密码。请在 App 验证页面依次输入下方 6 位数字验证码以继续操作。"
+        plain = f"您正在重置 Vouser 账号密码，验证码为：{code}（10 分钟内有效）。如非本人操作请忽略此邮件。"
+    else:
+        subject = "Vouser 邮箱验证码"
+        badge = "安全验证"
+        headline = "验证你的邮箱地址"
+        desc = "感谢使用 Vouser。请在 App 验证页面依次输入下方 6 位数字验证码，完成本次身份确认。"
+        plain = f"您的 Vouser 验证码为：{code}（10 分钟内有效）。如非本人操作请忽略此邮件。"
+
+    padded = (code + "      ")[:6]
+    now_cn = datetime.now(timezone(timedelta(hours=8)))
+    data = {
+        "badgeText": badge,
+        "headline": headline,
+        "description": desc,
+        "digitA": padded[0],
+        "digitB": padded[1],
+        "digitC": padded[2],
+        "digitD": padded[3],
+        "digitE": padded[4],
+        "digitF": padded[5],
+        "expireMinutes": "10",
+        "code": code,
+        "sentTime": now_cn.strftime("%Y-%m-%d %H:%M UTC+8"),
+        "year": str(now_cn.year),
+    }
+    return subject, plain, data
+
+
+def render_verification_email_html(code: str, purpose: str) -> tuple[str, str, str]:
+    """Return (subject, plain_text, html_body) for 6-digit verification emails."""
+    subject, plain, data = build_verification_template_data(code, purpose)
+
+    digit_cells = []
+    for idx, ch in enumerate(code[:6]):
+        pad_left = "0" if idx == 0 else "7px"
+        cell = (
+            f'<td style="padding-left:{pad_left};">'
+            f'<div style="width:44px;height:54px;line-height:54px;text-align:center;'
+            f'background-color:#FFFFFF;border-radius:12px;border:1.5px solid #EAB308;'
+            f'border-bottom:3px solid #D99B06;box-shadow:0 4px 10px rgba(234,179,8,0.18);'
+            f'font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;'
+            f'font-size:24px;font-weight:800;color:#6E44E8;">{ch}</div></td>'
+        )
+        digit_cells.append(cell)
+
+    tpl_path = os.path.join(TEMPLATE_DIR, "verification_code.html")
+    if os.path.isfile(tpl_path):
+        with open(tpl_path, "r", encoding="utf-8") as f:
+            html = f.read()
+        html = (
+            html.replace("{{SUBJECT}}", subject)
+            .replace("{{BADGE_TEXT}}", data["badgeText"])
+            .replace("{{HEADLINE}}", data["headline"])
+            .replace("{{DESCRIPTION}}", data["description"])
+            .replace("{{DIGIT_CELLS}}", "".join(digit_cells))
+            .replace("{{EXPIRE_MINUTES}}", data["expireMinutes"])
+            .replace("{{CODE}}", data["code"])
+            .replace("{{SENT_TIME}}", data["sentTime"])
+            .replace("{{YEAR}}", data["year"])
+        )
+    else:
+        html = f"<html><body><h2>{data['headline']}</h2><p>{plain}</p></body></html>"
+    return subject, plain, html
+
+
+def _aliyun_percent_encode(val: str) -> str:
+    return urllib.parse.quote(str(val), safe="-_.~")
+
+
+def send_aliyun_dm_template(to_email: str, code: str, purpose: str) -> tuple[bool, str | None]:
+    ak_id = os.environ.get("VOUSER_ALIYUN_DM_ACCESS_KEY_ID", "").strip()
+    ak_secret = os.environ.get("VOUSER_ALIYUN_DM_ACCESS_KEY_SECRET", "").strip()
+    account = os.environ.get("VOUSER_ALIYUN_DM_ACCOUNT", "").strip() or os.environ.get("VOUSER_SMTP_USER", "").strip()
+    template_id = os.environ.get("VOUSER_ALIYUN_DM_TEMPLATE_ID", "").strip()
+    from_alias = os.environ.get("VOUSER_ALIYUN_DM_FROM_ALIAS", "Vouser").strip() or "Vouser"
+    endpoint = os.environ.get("VOUSER_ALIYUN_DM_ENDPOINT", "https://dm.aliyuncs.com/").strip() or "https://dm.aliyuncs.com/"
+    if not (ak_id and ak_secret and account and template_id):
+        return False, None
+
+    _, _, template_data = build_verification_template_data(code, purpose)
+    template_payload = json.dumps(
+        {"TemplateId": template_id, "TemplateData": template_data},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    params: dict[str, str] = {
+        "Action": "SingleSendMail",
+        "Version": "2015-11-23",
+        "Format": "JSON",
+        "AccessKeyId": ak_id,
+        "SignatureMethod": "HMAC-SHA1",
+        "SignatureVersion": "1.0",
+        "SignatureNonce": secrets.token_hex(16),
+        "Timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "AccountName": account,
+        "AddressType": "1",
+        "ReplyToAddress": "false",
+        "ToAddress": to_email,
+        "FromAlias": from_alias,
+        "Template": template_payload,
+    }
+    canonical = "&".join(
+        f"{_aliyun_percent_encode(k)}={_aliyun_percent_encode(params[k])}"
+        for k in sorted(params.keys())
+    )
+    string_to_sign = f"POST&%2F&{_aliyun_percent_encode(canonical)}"
+    sig = base64.b64encode(
+        hmac.new((ak_secret + "&").encode("utf-8"), string_to_sign.encode("utf-8"), hashlib.sha1).digest()
+    ).decode("utf-8")
+    params["Signature"] = sig
+    body = urlencode(params).encode("utf-8")
+    req = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            resp.read()
+        return True, None
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")[:400]
+        print(f"[ALIYUN DM HTTP {exc.code}] {err_body}", flush=True)
+        return False, "阿里云邮件模板发送失败，请检查 AccessKey 与模板审核状态。"
+    except Exception as exc:
+        print(f"[ALIYUN DM ERROR] {type(exc).__name__}: {exc}", flush=True)
+        return False, "阿里云邮件服务连接失败，请稍后重试。"
+
+
+def send_smtp_code(to_email: str, code: str, purpose: str) -> tuple[bool, str | None]:
+    if (
+        os.environ.get("VOUSER_ALIYUN_DM_ACCESS_KEY_ID", "").strip()
+        and os.environ.get("VOUSER_ALIYUN_DM_ACCESS_KEY_SECRET", "").strip()
+        and os.environ.get("VOUSER_ALIYUN_DM_TEMPLATE_ID", "").strip()
+    ):
+        return send_aliyun_dm_template(to_email, code, purpose)
+
+    host = os.environ.get("VOUSER_SMTP_HOST", "").strip()
+    port = int(os.environ.get("VOUSER_SMTP_PORT", "465") or "465")
+    user = os.environ.get("VOUSER_SMTP_USER", "").strip()
+    passwd = os.environ.get("VOUSER_SMTP_PASS", "").strip()
+    sender = os.environ.get("VOUSER_SMTP_FROM", "").strip() or user
+    if not host or not user or not passwd:
+        return False, "服务端尚未配置邮件服务（阿里云 DirectMail 或 SMTP），暂不支持发送邮箱验证码。"
+    subject, plain_text, html_body = render_verification_email_html(code, purpose)
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = to_email
+    msg["Subject"] = subject
+    msg.set_content(plain_text)
+    msg.add_alternative(html_body, subtype="html")
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, context=ssl.create_default_context(), timeout=10) as smtp:
+                smtp.login(user, passwd)
+                smtp.sendmail(user, [to_email], msg.as_string())
+        else:
+            with smtplib.SMTP(host, port, timeout=10) as smtp:
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.login(user, passwd)
+                smtp.sendmail(user, [to_email], msg.as_string())
+        return True, None
+    except Exception as exc:
+        print(f"[SMTP ERROR] {type(exc).__name__}: {exc}", flush=True)
+        return False, "邮件发送失败，请检查 SMTP 配置或稍后重试。"
 
 
 def validate_username(name: str) -> tuple[bool, str | None]:
@@ -391,6 +606,18 @@ class VouserHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/auth/login":
             self.handle_auth_login(body)
             return
+        if path == "/api/v1/auth/email/send-code":
+            self.handle_send_email_code(body)
+            return
+        if path == "/api/v1/auth/email/verify-code":
+            self.handle_verify_email_code(body)
+            return
+        if path == "/api/v1/auth/password/reset":
+            self.handle_reset_password(body)
+            return
+        if path == "/api/v1/user/password":
+            self.handle_change_password(body)
+            return
         if path == "/api/v1/user/profile":
             self.handle_update_profile(body)
             return
@@ -427,8 +654,13 @@ class VouserHandler(BaseHTTPRequestHandler):
             return
 
         if provider == "apple":
+            client_bundle_id = str(body.get("bundle_id", "")).strip() or None
             if identity_token:
-                claims, err = verify_apple_identity_token(identity_token, expected_sub=provider_user_id or None)
+                claims, err = verify_apple_identity_token(
+                    identity_token,
+                    expected_sub=provider_user_id or None,
+                    client_bundle_id=client_bundle_id,
+                )
                 if err or claims is None:
                     self.send_json(401, {"error": "invalid_apple_token", "message": err or "Apple 登录验证失败。"})
                     return
@@ -439,10 +671,20 @@ class VouserHandler(BaseHTTPRequestHandler):
             key_seed = provider_user_id or account or f"apple-demo-{device_id}"
             provider_key = f"apple:{key_seed}"
         else:
-            if not account:
-                self.send_json(400, {"error": "missing_account", "message": "请输入账号或邮箱。"})
+            email_ok, email_err = validate_email(account)
+            if not email_ok:
+                self.send_json(400, {"error": "invalid_email", "message": email_err})
                 return
-            provider_key = f"account:{account.lower()}"
+            if not password:
+                self.send_json(400, {"error": "missing_password", "message": "请输入密码。"})
+                return
+            if provider == "register":
+                pw_ok, pw_err = validate_password(password)
+                if not pw_ok:
+                    self.send_json(400, {"error": "weak_password", "message": pw_err})
+                    return
+            account = account.lower()
+            provider_key = f"account:{account}"
 
         now = utc_now_iso()
         with _DB_LOCK:
@@ -453,11 +695,11 @@ class VouserHandler(BaseHTTPRequestHandler):
 
                 if provider == "register":
                     if user is not None:
-                        self.send_json(409, {"error": "account_exists", "message": "该账号已注册，请直接登录。"})
+                        self.send_json(409, {"error": "account_exists", "message": "该邮箱已注册，请直接登录。"})
                         return
                     uid = generate_unique_uid(conn)
                     username = generate_unique_default_username(conn)
-                    pw_hash = hash_password(password) if password else None
+                    pw_hash = hash_password(password)
                     conn.execute(
                         """
                         INSERT INTO users (uid, provider, provider_key, account_identifier, password_hash, username, bio, created_at, updated_at)
@@ -467,25 +709,26 @@ class VouserHandler(BaseHTTPRequestHandler):
                     )
                     user = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
                     is_new_user = True
+                elif provider == "account":
+                    if user is None:
+                        self.send_json(404, {"error": "account_not_found", "message": "该邮箱尚未注册，请先注册新账号。"})
+                        return
+                    if not verify_password(password, user["password_hash"]):
+                        self.send_json(401, {"error": "invalid_credentials", "message": "邮箱或密码不正确。"})
+                        return
                 elif user is None:
-                    # First-time login (Apple ID / Account) creates user with unique UID + 旅行者xxxxx
+                    # First-time Apple ID login creates user with unique UID + 旅行者xxxxx
                     uid = generate_unique_uid(conn)
                     username = generate_unique_default_username(conn)
-                    pw_hash = hash_password(password) if (provider == "account" and password) else None
                     conn.execute(
                         """
                         INSERT INTO users (uid, provider, provider_key, account_identifier, password_hash, username, bio, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)
+                        VALUES (?, 'apple', ?, ?, NULL, ?, '', ?, ?)
                         """,
-                        (uid, provider, provider_key, account or provider_user_id, pw_hash, username, now, now),
+                        (uid, provider_key, account or provider_user_id, username, now, now),
                     )
                     user = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
                     is_new_user = True
-                else:
-                    if provider == "account" and user["password_hash"] and password:
-                        if not verify_password(password, user["password_hash"]):
-                            self.send_json(401, {"error": "invalid_credentials", "message": "账号或密码不正确。"})
-                            return
 
                 uid = user["uid"]
                 existing_session = conn.execute(
@@ -555,6 +798,146 @@ class VouserHandler(BaseHTTPRequestHandler):
                         "user": serialize_user(conn, user, device_id),
                     },
                 )
+            finally:
+                conn.close()
+
+    def handle_change_password(self, body: dict[str, Any]) -> None:
+        current_pw = str(body.get("current_password", "")).strip()
+        new_pw = str(body.get("new_password", "")).strip()
+        pw_ok, pw_err = validate_password(new_pw)
+        if not pw_ok:
+            self.send_json(400, {"error": "weak_password", "message": pw_err})
+            return
+
+        with _DB_LOCK:
+            conn = get_conn()
+            try:
+                user, session = self.authenticate(conn)
+                if user is None or session is None:
+                    self.send_json(401, {"error": "session_revoked", "message": "登录状态已失效，请重新登录。"})
+                    return
+                if user["provider"] != "account":
+                    self.send_json(400, {"error": "unsupported_provider", "message": "Apple ID 登录账号无需在此修改密码。"})
+                    return
+                if not current_pw or not verify_password(current_pw, user["password_hash"]):
+                    self.send_json(401, {"error": "invalid_credentials", "message": "当前密码不正确。"})
+                    return
+                conn.execute(
+                    "UPDATE users SET password_hash = ?, updated_at = ? WHERE uid = ?",
+                    (hash_password(new_pw), utc_now_iso(), user["uid"]),
+                )
+                conn.commit()
+                self.send_json(200, {"ok": True, "message": "密码已更新。"})
+            finally:
+                conn.close()
+
+    def handle_send_email_code(self, body: dict[str, Any]) -> None:
+        email = str(body.get("email", "")).strip().lower()
+        purpose = str(body.get("purpose", "reset")).strip().lower()
+        if purpose not in {"reset", "verify"}:
+            purpose = "reset"
+        ok, err = validate_email(email)
+        if not ok:
+            self.send_json(400, {"error": "invalid_email", "message": err})
+            return
+        now_ts = int(time.time())
+        with _DB_LOCK:
+            conn = get_conn()
+            try:
+                if purpose == "reset":
+                    user = conn.execute("SELECT uid FROM users WHERE provider_key = ?", (f"account:{email}",)).fetchone()
+                    if user is None:
+                        self.send_json(404, {"error": "account_not_found", "message": "该邮箱尚未注册。"})
+                        return
+                existing = conn.execute(
+                    "SELECT created_at FROM email_codes WHERE email = ? AND purpose = ?",
+                    (email, purpose),
+                ).fetchone()
+                if existing is not None and (now_ts - int(existing["created_at"])) < 60:
+                    self.send_json(429, {"error": "rate_limited", "message": "发送过于频繁，请 60 秒后再试。"})
+                    return
+                code = f"{secrets.randbelow(900_000) + 100_000:06d}"
+                sent, send_err = send_smtp_code(email, code, purpose)
+                if not sent:
+                    self.send_json(503, {"error": "smtp_not_configured", "message": send_err})
+                    return
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO email_codes (email, purpose, code_hash, expires_at, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (email, purpose, hash_password(code), now_ts + 600, now_ts),
+                )
+                conn.commit()
+                self.send_json(200, {"ok": True, "message": "验证码已发送至您的邮箱，10 分钟内有效。"})
+            finally:
+                conn.close()
+
+    def handle_verify_email_code(self, body: dict[str, Any]) -> None:
+        email = str(body.get("email", "")).strip().lower()
+        code = str(body.get("code", "")).strip()
+        purpose = str(body.get("purpose", "reset")).strip().lower()
+        if purpose not in {"reset", "verify"}:
+            purpose = "reset"
+        ok, err = validate_email(email)
+        if not ok:
+            self.send_json(400, {"error": "invalid_email", "message": err})
+            return
+        if not code or len(code) != 6 or not code.isdigit():
+            self.send_json(400, {"error": "invalid_code", "message": "请输入 6 位邮箱验证码。"})
+            return
+        now_ts = int(time.time())
+        with _DB_LOCK:
+            conn = get_conn()
+            try:
+                rec = conn.execute(
+                    "SELECT code_hash, expires_at FROM email_codes WHERE email = ? AND purpose = ?",
+                    (email, purpose),
+                ).fetchone()
+                if rec is None or now_ts > int(rec["expires_at"]) or not verify_password(code, rec["code_hash"]):
+                    self.send_json(400, {"error": "invalid_code", "message": "验证码错误或已过期，请重新输入。"})
+                    return
+                self.send_json(200, {"ok": True, "message": "验证码验证通过。"})
+            finally:
+                conn.close()
+
+    def handle_reset_password(self, body: dict[str, Any]) -> None:
+        email = str(body.get("email", "")).strip().lower()
+        code = str(body.get("code", "")).strip()
+        new_pw = str(body.get("new_password", "")).strip()
+        ok, err = validate_email(email)
+        if not ok:
+            self.send_json(400, {"error": "invalid_email", "message": err})
+            return
+        if not code or len(code) != 6 or not code.isdigit():
+            self.send_json(400, {"error": "invalid_code", "message": "请输入 6 位邮箱验证码。"})
+            return
+        pw_ok, pw_err = validate_password(new_pw)
+        if not pw_ok:
+            self.send_json(400, {"error": "weak_password", "message": pw_err})
+            return
+
+        now_ts = int(time.time())
+        with _DB_LOCK:
+            conn = get_conn()
+            try:
+                rec = conn.execute(
+                    "SELECT code_hash, expires_at FROM email_codes WHERE email = ? AND purpose = 'reset'",
+                    (email,),
+                ).fetchone()
+                if rec is None or now_ts > int(rec["expires_at"]) or not verify_password(code, rec["code_hash"]):
+                    self.send_json(400, {"error": "invalid_code", "message": "验证码无效或已过期，请重新获取。"})
+                    return
+                updated = conn.execute(
+                    "UPDATE users SET password_hash = ?, updated_at = ? WHERE provider_key = ?",
+                    (hash_password(new_pw), utc_now_iso(), f"account:{email}"),
+                ).rowcount
+                conn.execute("DELETE FROM email_codes WHERE email = ? AND purpose = 'reset'", (email,))
+                conn.commit()
+                if updated == 0:
+                    self.send_json(404, {"error": "account_not_found", "message": "该邮箱尚未注册。"})
+                    return
+                self.send_json(200, {"ok": True, "message": "密码已重置，请使用新密码登录。"})
             finally:
                 conn.close()
 

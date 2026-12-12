@@ -1582,6 +1582,23 @@
         }
       }
     },
+    "保存新密码": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save New Password"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存新密码"
+          }
+        }
+      }
+    },
     "保存草稿并关闭": {
       "extractionState": "manual",
       "localizations": {
@@ -1595,6 +1612,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "保存草稿并关闭"
+          }
+        }
+      }
+    },
+    "修改密码": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Password"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改密码"
           }
         }
       }
@@ -3231,6 +3265,23 @@
         }
       }
     },
+    "去登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去登录"
+          }
+        }
+      }
+    },
     "去选择国家": {
       "extractionState": "manual",
       "localizations": {
@@ -4489,6 +4540,40 @@
         }
       }
     },
+    "密码已修改": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password Updated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码已修改"
+          }
+        }
+      }
+    },
+    "密码已重置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password Reset"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码已重置"
+          }
+        }
+      }
+    },
     "密钥仅保存在本机钥匙串中，留空使用默认内置配置。": {
       "extractionState": "manual",
       "localizations": {
@@ -5628,6 +5713,23 @@
         }
       }
     },
+    "忘记密码？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forgot Password?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忘记密码？"
+          }
+        }
+      }
+    },
     "快捷登录": {
       "extractionState": "manual",
       "localizations": {
@@ -5828,6 +5930,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开通知设置"
+          }
+        }
+      }
+    },
+    "找回密码": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Password"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找回密码"
           }
         }
       }
@@ -7647,6 +7766,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "标题"
+          }
+        }
+      }
+    },
+    "校验中…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "校验中…"
           }
         }
       }
@@ -10966,6 +11102,23 @@
         }
       }
     },
+    "请使用新密码重新登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please sign in with your new password."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请使用新密码重新登录。"
+          }
+        }
+      }
+    },
     "请先阅读并勾选同意 Vouser 隐私与条款及高德底图授权后继续": {
       "extractionState": "manual",
       "localizations": {
@@ -12292,6 +12445,23 @@
         }
       }
     },
+    "通过 Apple 登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Apple"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 Apple 登录"
+          }
+        }
+      }
+    },
     "通过 Apple 账户登录": {
       "extractionState": "manual",
       "localizations": {
@@ -12305,6 +12475,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "通过 Apple 账户登录"
+          }
+        }
+      }
+    },
+    "邮箱验证码": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verification Code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邮箱验证码"
           }
         }
       }
@@ -12458,6 +12645,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重游"
+          }
+        }
+      }
+    },
+    "重置密码": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Password"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置密码"
           }
         }
       }
@@ -12951,6 +13155,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "餐厅"
+          }
+        }
+      }
+    },
+    "验证成功": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证成功"
           }
         }
       }

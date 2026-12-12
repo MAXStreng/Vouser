@@ -13,6 +13,38 @@ enum VouserServerConfig {
     static let maxDevicesPerUID = 3
 }
 
+enum EmailValidator {
+    private static let pattern = #"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"#
+
+    static func validate(_ raw: String) -> String? {
+        let clean = raw.trimmed.lowercased()
+        guard !clean.isEmpty else {
+            return L("请输入邮箱地址。", "Please enter your email address.")
+        }
+        guard clean.count <= 120,
+              clean.range(of: pattern, options: .regularExpression) != nil else {
+            return L("请输入有效的邮箱地址（例如 name@example.com）。", "Please enter a valid email address.")
+        }
+        return nil
+    }
+}
+
+enum PasswordValidator {
+    static let minLength = 6
+
+    static func validateNew(_ raw: String) -> String? {
+        let clean = raw.trimmed
+        guard !clean.isEmpty else { return L("请输入密码。", "Please enter a password.") }
+        guard clean.count >= minLength else {
+            return L("密码长度至少需要 6 位。", "Password must be at least 6 characters.")
+        }
+        guard clean.count <= 128 else {
+            return L("密码长度不能超过 128 位。", "Password must be 128 characters or fewer.")
+        }
+        return nil
+    }
+}
+
 enum UsernameValidator {
     static let maxLength = 8
 
@@ -284,6 +316,7 @@ final class VouserAccountStore {
             let jwt = credential.identityToken.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             appleRealUserID = appleID
             _ = Self.writeKeychain(appleID, account: Self.appleUserIDAccount)
+            DeveloperLog.shared.record("Apple登录", "系统授权成功 user=\(appleID.prefix(8)) jwtLen=\(jwt.count)")
             let ok = await signIn(
                 provider: "apple",
                 providerUserID: appleID,
@@ -295,20 +328,34 @@ final class VouserAccountStore {
             return .failed(authError ?? L("Apple 登录失败，请重试。", "Apple Sign In failed."))
 
         case .failure(let error):
-            if let asError = error as? ASAuthorizationError {
-                switch asError.code {
-                case .canceled:
-                    return .canceled
-                case .unknown, .failed, .invalidResponse, .notInteractive, .notHandled:
-                    return .needsDemoFallback(
-                        L("当前安装包未附带有效的 Sign in with Apple 签名权限（未签名 IPA 常见现象）。你可以改用已开启 Apple 登录能力的证书重签，或点击下方使用演示 Apple 登录体验完整功能。",
-                          "Real Sign in with Apple requires signing this IPA with an Apple Sign In provisioning profile. You can continue with Demo Apple Sign In for previewing.")
-                    )
-                default:
-                    return .failed(asError.localizedDescription)
-                }
+            let ns = error as NSError
+            let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+            let underlyingText = underlying.map { " / \($0.domain)(\($0.code))" } ?? ""
+            let diag = AppleSignInDiagnostics.inspectProvisioning()
+            DeveloperLog.shared.record("Apple登录", "授权失败 \(ns.domain)(\(ns.code))\(underlyingText) | \(diag.logLine)")
+
+            if let asError = error as? ASAuthorizationError, asError.code == .canceled {
+                return .canceled
             }
-            return .failed(error.localizedDescription)
+
+            let reasonHint: String
+            if diag.isWildcardAppID {
+                reasonHint = L(
+                    "检测到当前签名描述文件为通配符 App ID（\(diag.appIdentifier)），Apple 不允许通配符描述文件使用「通过 Apple 登录」，即使证书本身支持也需要为该 Bundle ID 创建显式 App ID 并勾选 Sign in with Apple。",
+                    "Detected wildcard App ID (\(diag.appIdentifier)) in embedded.mobileprovision. Apple forbids Sign in with Apple on wildcard profiles—use an explicit App ID with Sign in with Apple enabled."
+                )
+            } else if diag.hasProvisioningProfile && !diag.hasAppleSignInEntitlement {
+                reasonHint = L(
+                    "检测到当前签名描述文件（\(diag.appIdentifier)）中未包含 com.apple.developer.applesignin 权限，请在证书签名工具中启用该权限或更换带 Sign in with Apple 的描述文件。",
+                    "The embedded.mobileprovision (\(diag.appIdentifier)) does not include com.apple.developer.applesignin."
+                )
+            } else {
+                reasonHint = L(
+                    "系统返回错误：\(ns.domain) (\(ns.code))\(underlyingText)。请确认：① 重签工具已将 com.apple.developer.applesignin 写入二进制签名；② 本机「设置」已登录开启双重认证的 Apple ID；③ Bundle ID 与描述文件完全一致（当前：\(diag.bundleID)）。",
+                    "System returned \(ns.domain) (\(ns.code))\(underlyingText). Ensure re-signing injected com.apple.developer.applesignin into the binary, an Apple ID with 2FA is signed in on this iPhone, and Bundle ID (\(diag.bundleID)) matches the provisioning profile."
+                )
+            }
+            return .needsDemoFallback(reasonHint)
         }
     }
 
@@ -320,15 +367,21 @@ final class VouserAccountStore {
         authError = nil
         defer { isBusy = false }
 
-        let trimmedAccount = account.trimmed
+        let trimmedAccount = account.trimmed.lowercased()
         let trimmedPassword = password.trimmed
-        if (provider == "account" || provider == "register") && trimmedAccount.isEmpty {
-            authError = L("请输入账号或邮箱。", "Please enter an account or email.")
-            return false
-        }
-        if provider == "register" && trimmedPassword.count < 4 {
-            authError = L("请设置至少 4 位登录密码。", "Please choose a password of at least 4 characters.")
-            return false
+        if provider == "account" || provider == "register" {
+            if let emailErr = EmailValidator.validate(trimmedAccount) {
+                authError = emailErr
+                return false
+            }
+            if trimmedPassword.isEmpty {
+                authError = L("请输入登录密码。", "Please enter your password.")
+                return false
+            }
+            if provider == "register", let pwErr = PasswordValidator.validateNew(trimmedPassword) {
+                authError = pwErr
+                return false
+            }
         }
 
         let resolvedProviderUserID: String = {
@@ -343,6 +396,7 @@ final class VouserAccountStore {
             "account": trimmedAccount,
             "password": trimmedPassword,
             "demo_fallback": demoFallback,
+            "bundle_id": Bundle.main.bundleIdentifier ?? "",
             "device_id": deviceID,
             "device_name": UIDevice.current.name,
             "device_model": UIDevice.current.model,
@@ -510,6 +564,124 @@ final class VouserAccountStore {
         membershipGateReason = nil
     }
 
+    func changePassword(currentPassword: String, newPassword: String) async -> String? {
+        guard let user = currentUser, isAuthenticated else {
+            return L("请先登录。", "Please sign in first.")
+        }
+        guard user.providerKind == .account else {
+            return L("Apple ID 登录账号无需在此修改密码。", "Apple ID accounts do not use a local password.")
+        }
+        let cleanCurrent = currentPassword.trimmed
+        let cleanNew = newPassword.trimmed
+        guard !cleanCurrent.isEmpty else {
+            return L("请输入当前密码。", "Please enter your current password.")
+        }
+        if let err = PasswordValidator.validateNew(cleanNew) {
+            return err
+        }
+
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            let (status, json) = try await post(
+                path: "/api/v1/user/password",
+                body: ["current_password": cleanCurrent, "new_password": cleanNew],
+                auth: true
+            )
+            usingOfflineFallback = false
+            if status == 200 {
+                DeveloperLog.shared.record("账户", "账号密码已修改")
+                return nil
+            }
+            return (json["message"] as? String) ?? L("修改密码失败，请重试。", "Couldn't update password.")
+        } catch {
+            usingOfflineFallback = true
+            var reg = loadLocalRegistry()
+            guard let key = reg.usersByKey.first(where: { $0.value.uid == user.uid })?.key else {
+                return L("未找到本机账号记录。", "Local account record not found.")
+            }
+            guard let storedPW = reg.passwordsByKey[key], storedPW == cleanCurrent else {
+                return L("当前密码不正确。", "Current password is incorrect.")
+            }
+            reg.passwordsByKey[key] = cleanNew
+            saveLocalRegistry(reg)
+            DeveloperLog.shared.record("账户", "账号密码已修改（本机离线）")
+            return nil
+        }
+    }
+
+    func sendEmailCode(email: String, purpose: String = "reset") async -> (Bool, String) {
+        let cleanEmail = email.trimmed.lowercased()
+        if let err = EmailValidator.validate(cleanEmail) {
+            return (false, err)
+        }
+        do {
+            let (status, json) = try await post(
+                path: "/api/v1/auth/email/send-code",
+                body: ["email": cleanEmail, "purpose": purpose],
+                auth: false
+            )
+            let message = (json["message"] as? String)
+                ?? (status == 200 ? L("验证码已发送至邮箱。", "Verification code sent.") : L("发送验证码失败。", "Failed to send verification code."))
+            return (status == 200, message)
+        } catch {
+            return (false, L("无法连接服务器发送验证码，请检查服务器状态。", "Couldn't reach server to send verification code."))
+        }
+    }
+
+    func verifyEmailCode(email: String, code: String, purpose: String = "reset") async -> (Bool, String) {
+        let cleanEmail = email.trimmed.lowercased()
+        let cleanCode = code.trimmed
+        if let err = EmailValidator.validate(cleanEmail) {
+            return (false, err)
+        }
+        guard cleanCode.count == 6, cleanCode.allSatisfy(\.isNumber) else {
+            return (false, L("请输入 6 位邮箱验证码。", "Please enter the 6-digit verification code."))
+        }
+        do {
+            let (status, json) = try await post(
+                path: "/api/v1/auth/email/verify-code",
+                body: ["email": cleanEmail, "code": cleanCode, "purpose": purpose],
+                auth: false
+            )
+            let message = (json["message"] as? String)
+                ?? (status == 200 ? L("验证码验证通过。", "Code verified.") : L("验证码错误或已过期。", "Invalid or expired code."))
+            return (status == 200, message)
+        } catch {
+            return (false, L("无法连接服务器校验验证码。", "Couldn't reach server to verify code."))
+        }
+    }
+
+    func resetPassword(email: String, code: String, newPassword: String) async -> (Bool, String) {
+        let cleanEmail = email.trimmed.lowercased()
+        let cleanCode = code.trimmed
+        let cleanNew = newPassword.trimmed
+        if let err = EmailValidator.validate(cleanEmail) {
+            return (false, err)
+        }
+        guard cleanCode.count == 6, cleanCode.allSatisfy(\.isNumber) else {
+            return (false, L("请输入 6 位邮箱验证码。", "Please enter the 6-digit verification code."))
+        }
+        if let err = PasswordValidator.validateNew(cleanNew) {
+            return (false, err)
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let (status, json) = try await post(
+                path: "/api/v1/auth/password/reset",
+                body: ["email": cleanEmail, "code": cleanCode, "new_password": cleanNew],
+                auth: false
+            )
+            let message = (json["message"] as? String)
+                ?? (status == 200 ? L("密码已重置，请使用新密码登录。", "Password reset. Sign in with your new password.") : L("重置密码失败。", "Password reset failed."))
+            return (status == 200, message)
+        } catch {
+            return (false, L("无法连接服务器重置密码，请稍后重试。", "Couldn't reach server to reset password."))
+        }
+    }
+
     func signOut() async {
         if isAuthenticated {
             _ = try? await post(path: "/api/v1/auth/logout", body: [:], auth: true)
@@ -667,16 +839,21 @@ final class VouserAccountStore {
         var user: VouserUserAccount
 
         if provider == "register", reg.usersByKey[key] != nil {
-            authError = L("该账号已注册，请直接登录。", "This account already exists. Please sign in.")
+            authError = L("该邮箱已注册，请直接登录。", "This email is already registered. Please sign in.")
             return false
         }
 
-        if let existing = reg.usersByKey[key] {
-            if provider == "account", let expectedPW = reg.passwordsByKey[key], !expectedPW.isEmpty,
-               !password.isEmpty, expectedPW != password {
-                authError = L("账号或密码不正确。", "Incorrect account or password.")
+        if provider == "account" {
+            guard let existing = reg.usersByKey[key] else {
+                authError = L("该邮箱尚未注册，请先注册新账号。", "This email isn't registered yet. Please register first.")
                 return false
             }
+            guard let expectedPW = reg.passwordsByKey[key], !expectedPW.isEmpty, expectedPW == password else {
+                authError = L("邮箱或密码不正确。", "Incorrect email or password.")
+                return false
+            }
+            user = existing
+        } else if let existing = reg.usersByKey[key] {
             user = existing
         } else {
             let existingUIDs = Set(reg.usersByKey.values.map(\.uid))
@@ -857,6 +1034,98 @@ final class VouserAccountStore {
     }
 }
 
+// MARK: - Explicit ASAuthorizationController Coordinator & Provisioning Diagnostics
+
+struct AppleSignInDiagnostics {
+    let bundleID: String
+    let hasProvisioningProfile: Bool
+    let appIdentifier: String
+    let isWildcardAppID: Bool
+    let hasAppleSignInEntitlement: Bool
+
+    var logLine: String {
+        "bundle=\(bundleID) profile=\(hasProvisioningProfile) appID=\(appIdentifier) wildcard=\(isWildcardAppID) appleSignIn=\(hasAppleSignInEntitlement)"
+    }
+
+    static func inspectProvisioning() -> AppleSignInDiagnostics {
+        let bundleID = Bundle.main.bundleIdentifier ?? "unknown"
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let raw = try? Data(contentsOf: url),
+              let startRange = raw.range(of: Data("<plist".utf8)),
+              let endRange = raw.range(of: Data("</plist>".utf8), in: startRange.lowerBound..<raw.endIndex) else {
+            return AppleSignInDiagnostics(
+                bundleID: bundleID,
+                hasProvisioningProfile: false,
+                appIdentifier: "none",
+                isWildcardAppID: false,
+                hasAppleSignInEntitlement: false
+            )
+        }
+        let plistData = raw.subdata(in: startRange.lowerBound..<endRange.upperBound)
+        let dict = (try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil)) as? [String: Any]
+        let entitlements = dict?["Entitlements"] as? [String: Any]
+        let appID = (entitlements?["application-identifier"] as? String) ?? "unknown"
+        let hasApple = entitlements?["com.apple.developer.applesignin"] != nil
+        return AppleSignInDiagnostics(
+            bundleID: bundleID,
+            hasProvisioningProfile: true,
+            appIdentifier: appID,
+            isWildcardAppID: appID.hasSuffix(".*") || appID == "*",
+            hasAppleSignInEntitlement: hasApple
+        )
+    }
+}
+
+@MainActor
+final class AppleSignInCoordinator: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    static let shared = AppleSignInCoordinator()
+
+    private var continuation: CheckedContinuation<Result<ASAuthorization, Error>, Never>?
+    private var activeController: ASAuthorizationController?
+
+    func authorize() async -> Result<ASAuthorization, Error> {
+        let provider = ASAuthorizationAppleIDProvider()
+        let request = provider.createRequest()
+        request.requestedScopes = [.fullName, .email]
+
+        return await withCheckedContinuation { cont in
+            self.continuation = cont
+            let controller = ASAuthorizationController(authorizationRequests: [request])
+            controller.delegate = self
+            controller.presentationContextProvider = self
+            self.activeController = controller
+            controller.performRequests()
+        }
+    }
+
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        if let keyWindow = activeScene?.windows.first(where: \.isKeyWindow) ?? activeScene?.windows.first {
+            return keyWindow
+        }
+        return ASPresentationAnchor()
+    }
+
+    nonisolated func authorizationController(controller: ASAuthorizationController,
+                                             didCompleteWithAuthorization authorization: ASAuthorization) {
+        Task { @MainActor in
+            self.activeController = nil
+            self.continuation?.resume(returning: .success(authorization))
+            self.continuation = nil
+        }
+    }
+
+    nonisolated func authorizationController(controller: ASAuthorizationController,
+                                             didCompleteWithError error: Error) {
+        Task { @MainActor in
+            self.activeController = nil
+            self.continuation?.resume(returning: .failure(error))
+            self.continuation = nil
+        }
+    }
+}
+
 // MARK: - Auth Gate (Login / Register / Native Apple ID + Device Limit Kick)
 
 struct AuthGateView: View {
@@ -870,6 +1139,7 @@ struct AuthGateView: View {
     @State private var confirmPasswordInput = ""
     @State private var localValidationError: String?
     @State private var appleFallbackMessage: String?
+    @State private var showingForgotPassword = false
 
     var body: some View {
         let _ = LanguageManager.shared.current
@@ -913,6 +1183,9 @@ struct AuthGateView: View {
                 }
             } message: {
                 Text(appleFallbackMessage ?? "")
+            }
+            .sheet(isPresented: $showingForgotPassword) {
+                ForgotPasswordSheet(initialEmail: accountInput)
             }
             .sheet(item: $store.pendingDeviceLimit) { challenge in
                 DeviceLimitKickSheet(challenge: challenge) { kickedDeviceID in
@@ -984,7 +1257,7 @@ struct AuthGateView: View {
     private var accountFormCard: some View {
         VStack(spacing: 12) {
             FloatingLabelField(
-                title: L("邮箱或账号", "Email or Account"),
+                title: L("邮箱", "Email"),
                 text: $accountInput,
                 keyboard: .emailAddress,
                 autocapitalization: .never,
@@ -1010,6 +1283,16 @@ struct AuthGateView: View {
                     submitLabel: .go,
                     onSubmit: submitAccountAuth
                 )
+            } else {
+                HStack {
+                    Spacer()
+                    Button("忘记密码？") {
+                        showingForgotPassword = true
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Palette.accent)
+                }
+                .padding(.horizontal, 2)
             }
 
             if let message = localValidationError ?? store.authError {
@@ -1052,12 +1335,9 @@ struct AuthGateView: View {
     }
 
     private var providerButtons: some View {
-        SignInWithAppleButton(.signIn) { request in
-            let nonce = store.generateAppleNonce()
-            request.requestedScopes = [.fullName, .email]
-            request.nonce = nonce.sha256
-        } onCompletion: { result in
+        Button {
             Task { @MainActor in
+                let result = await AppleSignInCoordinator.shared.authorize()
                 let outcome = await store.handleAppleAuthorization(result)
                 switch outcome {
                 case .signedIn:
@@ -1070,28 +1350,40 @@ struct AuthGateView: View {
                     localValidationError = msg
                 }
             }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "apple.logo")
+                    .font(.title3.weight(.semibold))
+                Text("通过 Apple 登录")
+                    .font(.headline.weight(.semibold))
+            }
+            .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(colorScheme == .dark ? Color.white : Color.black, in: .capsule)
         }
-        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-        .frame(height: 50)
-        .clipShape(.capsule)
+        .buttonStyle(.plain)
         .disabled(store.isBusy)
     }
 
     private func submitAccountAuth() {
         localValidationError = nil
+        if let emailErr = EmailValidator.validate(accountInput) {
+            localValidationError = emailErr
+            return
+        }
         if isRegisterMode {
-            guard !accountInput.trimmed.isEmpty else {
-                localValidationError = L("请输入注册账号或邮箱。", "Enter an account or email to register.")
-                return
-            }
-            guard passwordInput.trimmed.count >= 4 else {
-                localValidationError = L("密码至少需要 4 位。", "Password must be at least 4 characters.")
+            if let pwErr = PasswordValidator.validateNew(passwordInput) {
+                localValidationError = pwErr
                 return
             }
             guard passwordInput == confirmPasswordInput else {
                 localValidationError = L("两次输入的密码不一致。", "Passwords do not match.")
                 return
             }
+        } else if passwordInput.trimmed.isEmpty {
+            localValidationError = L("请输入登录密码。", "Please enter your password.")
+            return
         }
         Task {
             let ok = await store.signIn(
@@ -1100,6 +1392,289 @@ struct AuthGateView: View {
                 password: passwordInput
             )
             if ok && allowsDismiss { dismiss() }
+        }
+    }
+}
+
+// MARK: - Forgot Password & Change Password Sheets
+
+private struct ForgotPasswordSheet: View {
+    var initialEmail: String = ""
+    @Environment(\.dismiss) private var dismiss
+    @State private var store = VouserAccountStore.shared
+    @State private var email = ""
+    @State private var code = ""
+    @State private var otpState: VerificationCodeState = .idle
+    @State private var newPassword = ""
+    @State private var confirmPassword = ""
+    @State private var cooldown = 0
+    @State private var sendingCode = false
+    @State private var feedbackMessage: String?
+    @State private var feedbackIsError = false
+    @State private var resetSucceeded = false
+
+    var body: some View {
+        let _ = LanguageManager.shared.current
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    HStack(spacing: 10) {
+                        FloatingLabelField(
+                            title: L("注册邮箱", "Registered Email"),
+                            text: $email,
+                            keyboard: .emailAddress,
+                            autocapitalization: .never,
+                            disableAutocorrection: true
+                        )
+                        Button {
+                            Task { await sendCode() }
+                        } label: {
+                            Text(cooldown > 0 ? "\(cooldown)s" : L("获取验证码", "Send Code"))
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minWidth: 92)
+                                .frame(height: 58)
+                        }
+                        .buttonStyle(.glass)
+                        .disabled(sendingCode || cooldown > 0 || email.trimmed.isEmpty)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("邮箱验证码")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Palette.muted)
+                            Spacer()
+                            if otpState == .verifying {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.mini)
+                                    Text("校验中…")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(Palette.amber)
+                                }
+                            } else if otpState == .success {
+                                Text("验证成功")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Palette.success)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+
+                        VerificationCodeBoxesView(code: $code, state: $otpState) { entered in
+                            Task { await verifyEnteredCode(entered) }
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    FloatingLabelField(
+                        title: L("新密码（至少 6 位）", "New Password (min 6)"),
+                        text: $newPassword,
+                        isSecure: true,
+                        autocapitalization: .never,
+                        disableAutocorrection: true
+                    )
+
+                    FloatingLabelField(
+                        title: L("确认新密码", "Confirm New Password"),
+                        text: $confirmPassword,
+                        isSecure: true,
+                        autocapitalization: .never,
+                        disableAutocorrection: true
+                    )
+
+                    if let feedbackMessage {
+                        Text(feedbackMessage)
+                            .font(.caption)
+                            .foregroundStyle(feedbackIsError ? Palette.danger : Palette.success)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
+
+                    Button {
+                        Task { await submitReset() }
+                    } label: {
+                        Text("重置密码")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Palette.buttonFill)
+                    .disabled(store.isBusy)
+                }
+                .padding(20)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background { TravelBackground() }
+            .navigationTitle("找回密码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .onAppear {
+                if email.isEmpty { email = initialEmail.trimmed }
+            }
+            .alert("密码已重置", isPresented: $resetSucceeded) {
+                Button("去登录") { dismiss() }
+            } message: {
+                Text("请使用新密码重新登录。")
+            }
+        }
+    }
+
+    private func sendCode() async {
+        sendingCode = true
+        feedbackMessage = nil
+        otpState = .idle
+        code = ""
+        let (ok, msg) = await store.sendEmailCode(email: email, purpose: "reset")
+        sendingCode = false
+        feedbackIsError = !ok
+        feedbackMessage = msg
+        if ok {
+            cooldown = 60
+            Task { @MainActor in
+                while cooldown > 0 {
+                    try? await Task.sleep(for: .seconds(1))
+                    cooldown -= 1
+                }
+            }
+        }
+    }
+
+    private func verifyEnteredCode(_ entered: String) async {
+        guard entered.count == 6 else { return }
+        feedbackMessage = nil
+        otpState = .verifying
+        let (ok, msg) = await store.verifyEmailCode(email: email, code: entered, purpose: "reset")
+        feedbackIsError = !ok
+        feedbackMessage = msg
+        otpState = ok ? .success : .error
+    }
+
+    private func submitReset() async {
+        feedbackMessage = nil
+        if let err = PasswordValidator.validateNew(newPassword) {
+            feedbackIsError = true
+            feedbackMessage = err
+            return
+        }
+        guard newPassword == confirmPassword else {
+            feedbackIsError = true
+            feedbackMessage = L("两次输入的新密码不一致。", "Passwords do not match.")
+            return
+        }
+        let (ok, msg) = await store.resetPassword(email: email, code: code, newPassword: newPassword)
+        feedbackIsError = !ok
+        feedbackMessage = msg
+        if ok {
+            if otpState != .success { otpState = .success }
+            try? await Task.sleep(for: .milliseconds(900))
+            resetSucceeded = true
+        } else if msg.contains("验证码") || msg.lowercased().contains("code") {
+            otpState = .error
+        }
+    }
+}
+
+struct ChangePasswordSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var store = VouserAccountStore.shared
+    @State private var currentPassword = ""
+    @State private var newPassword = ""
+    @State private var confirmPassword = ""
+    @State private var errorMessage: String?
+    @State private var succeeded = false
+
+    var body: some View {
+        let _ = LanguageManager.shared.current
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    FloatingLabelField(
+                        title: L("当前密码", "Current Password"),
+                        text: $currentPassword,
+                        isSecure: true,
+                        autocapitalization: .never,
+                        disableAutocorrection: true
+                    )
+                    FloatingLabelField(
+                        title: L("新密码（至少 6 位）", "New Password (min 6)"),
+                        text: $newPassword,
+                        isSecure: true,
+                        autocapitalization: .never,
+                        disableAutocorrection: true
+                    )
+                    FloatingLabelField(
+                        title: L("确认新密码", "Confirm New Password"),
+                        text: $confirmPassword,
+                        isSecure: true,
+                        autocapitalization: .never,
+                        disableAutocorrection: true
+                    )
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(Palette.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
+
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        Text("保存新密码")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Palette.buttonFill)
+                    .disabled(store.isBusy)
+                }
+                .padding(20)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background { TravelBackground() }
+            .navigationTitle("修改密码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .alert("密码已修改", isPresented: $succeeded) {
+                Button("好") { dismiss() }
+            }
+        }
+    }
+
+    private func submit() async {
+        errorMessage = nil
+        guard !currentPassword.trimmed.isEmpty else {
+            errorMessage = L("请输入当前密码。", "Please enter your current password.")
+            return
+        }
+        if let err = PasswordValidator.validateNew(newPassword) {
+            errorMessage = err
+            return
+        }
+        guard newPassword == confirmPassword else {
+            errorMessage = L("两次输入的新密码不一致。", "Passwords do not match.")
+            return
+        }
+        if let err = await store.changePassword(currentPassword: currentPassword, newPassword: newPassword) {
+            errorMessage = err
+        } else {
+            succeeded = true
         }
     }
 }

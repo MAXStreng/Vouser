@@ -118,6 +118,7 @@ struct VouserSettingsPage: View {
 private struct AccountSettingsPage: View {
     @State private var account = VouserAccountStore.shared
     @State private var confirmingSignOut = false
+    @State private var showingChangePassword = false
     @State private var deviceToKick: LoggedInDevice?
     @State private var actionError: String?
 
@@ -191,6 +192,11 @@ private struct AccountSettingsPage: View {
                 }
 
                 Section {
+                    if user.providerKind == .account {
+                        Button("修改密码", systemImage: "key.fill") {
+                            showingChangePassword = true
+                        }
+                    }
                     Button("退出登录", role: .destructive) {
                         confirmingSignOut = true
                     }
@@ -227,6 +233,9 @@ private struct AccountSettingsPage: View {
         }
         .settingsPage("账户信息")
         .task { await account.refreshSession() }
+        .sheet(isPresented: $showingChangePassword) {
+            ChangePasswordSheet()
+        }
         .alert("踢出该设备？", isPresented: Binding(
             get: { deviceToKick != nil },
             set: { if !$0 { deviceToKick = nil } }

@@ -32,6 +32,10 @@ struct FloatingLabelField: View {
         return Palette.edge
     }
 
+    private var trailingContentInset: CGFloat {
+        isSecure ? 44 : 13
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             ZStack(alignment: .topLeading) {
@@ -57,42 +61,45 @@ struct FloatingLabelField: View {
                             .foregroundStyle(text.count > maxLength ? Palette.danger : Palette.muted)
                     }
                 }
-                .padding(.horizontal, 13)
-                .padding(.top, isFloated ? 7 : 17)
+                .padding(.leading, 13)
+                .padding(.trailing, trailingContentInset)
+                .padding(.top, isFloated ? 8 : 19)
                 .allowsHitTesting(false)
 
-                // Input control
-                HStack(alignment: axis == .vertical ? .top : .center, spacing: 8) {
-                    inputControl
-                        .font(.body)
-                        .foregroundStyle(isDisabled ? Palette.muted : Palette.ink)
-                        .focused($isFocused)
-                        .keyboardType(keyboard)
-                        .textInputAutocapitalization(autocapitalization)
-                        .autocorrectionDisabled(disableAutocorrection)
-                        .submitLabel(submitLabel)
-                        .disabled(isDisabled)
-                        .onSubmit { onSubmit?() }
-
-                    if isSecure {
-                        Button {
-                            revealSecret.toggle()
-                        } label: {
-                            Image(systemName: revealSecret ? "eye.slash" : "eye")
-                                .font(.subheadline)
-                                .foregroundStyle(Palette.muted)
-                                .frame(width: 28, height: 28)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(revealSecret ? L("隐藏内容", "Hide text") : L("显示内容", "Show text"))
-                    }
-                }
-                .padding(.horizontal, 13)
-                .padding(.top, 23)
-                .padding(.bottom, 10)
+                // Input control (uniform vertical placement for both plain and secure fields)
+                inputControl
+                    .font(.body)
+                    .foregroundStyle(isDisabled ? Palette.muted : Palette.ink)
+                    .focused($isFocused)
+                    .keyboardType(keyboard)
+                    .textInputAutocapitalization(autocapitalization)
+                    .autocorrectionDisabled(disableAutocorrection)
+                    .submitLabel(submitLabel)
+                    .disabled(isDisabled)
+                    .onSubmit { onSubmit?() }
+                    .frame(minHeight: 22, alignment: .leading)
+                    .padding(.leading, 13)
+                    .padding(.trailing, trailingContentInset)
+                    .padding(.top, 24)
+                    .padding(.bottom, 10)
             }
-            .frame(minHeight: axis == .vertical ? 82 : 54)
+            .frame(height: axis == .vertical ? nil : 58)
+            .frame(minHeight: axis == .vertical ? 88 : 58)
+            .overlay(alignment: .trailing) {
+                if isSecure {
+                    Button {
+                        revealSecret.toggle()
+                    } label: {
+                        Image(systemName: revealSecret ? "eye.slash" : "eye")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 40, height: 58)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(revealSecret ? L("隐藏内容", "Hide text") : L("显示内容", "Show text"))
+                }
+            }
             .contentShape(.rect(cornerRadius: 14))
             .onTapGesture {
                 guard !isDisabled else { return }
@@ -412,6 +419,365 @@ private extension UIImage {
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { _ in
             draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+}
+
+// MARK: - 3D Glowing 6-Digit Verification Code Input
+
+enum VerificationCodeState: Equatable {
+    case idle
+    case verifying
+    case success
+    case error
+}
+
+private struct HorizontalShakeEffect: GeometryEffect {
+    var shakes: CGFloat
+    var amplitude: CGFloat = 10
+
+    var animatableData: CGFloat {
+        get { shakes }
+        set { shakes = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let phase = shakes.truncatingRemainder(dividingBy: 1)
+        let damper = max(0, 1 - phase)
+        let dx = sin(phase * .pi * 6) * amplitude * damper
+        return ProjectionTransform(CGAffineTransform(translationX: dx, y: 0))
+    }
+}
+
+private struct AnimatedCheckmarkShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.23, y: rect.minY + rect.height * 0.52))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.43, y: rect.minY + rect.height * 0.72))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.78, y: rect.minY + rect.height * 0.30))
+        return path
+    }
+}
+
+/// 6-digit tactile 3D OTP input with:
+/// - Flowing golden-yellow shimmer border around every entered digit box
+/// - Success transition: yellow -> green border, 6 boxes converge into one, morphing into a glowing circular checkmark
+/// - Error transition: yellow -> red border, fluid damped horizontal shake, then clears digits automatically
+struct VerificationCodeBoxesView: View {
+    @Binding var code: String
+    @Binding var state: VerificationCodeState
+    var onComplete: ((String) -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isFocused: Bool
+
+    @State private var shakeTrigger: CGFloat = 0
+    @State private var converged = false
+    @State private var morphedToCircle = false
+    @State private var checkmarkTrim: CGFloat = 0
+    @State private var successHapticCount = 0
+    @State private var errorHapticCount = 0
+    @State private var animationTask: Task<Void, Never>?
+
+    private let digitCount = 6
+
+    private var digits: [String] {
+        Array(code.prefix(digitCount)).map { String($0) }
+    }
+
+    private var needsFlowAnimation: Bool {
+        guard !reduceMotion, !morphedToCircle else { return false }
+        return !digits.isEmpty || state == .verifying || state == .success || state == .error
+    }
+
+    private var activeBorderColor: Color {
+        switch state {
+        case .idle, .verifying: Palette.amber
+        case .success: Palette.success
+        case .error: Palette.danger
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            // Hidden numeric TextField backing with native iOS one-time-code autofill
+            TextField("", text: Binding(
+                get: { code },
+                set: { raw in
+                    guard state != .success else { return }
+                    let cleaned = String(raw.filter(\.isNumber).prefix(digitCount))
+                    if cleaned != code {
+                        code = cleaned
+                        if state == .error { state = .idle }
+                        if cleaned.count == digitCount {
+                            onComplete?(cleaned)
+                        }
+                    }
+                }
+            ))
+            .keyboardType(.numberPad)
+            .textContentType(.oneTimeCode)
+            .focused($isFocused)
+            .frame(width: 1, height: 1)
+            .opacity(0.01)
+            .allowsHitTesting(false)
+
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !needsFlowAnimation)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                let speed: Double = (state == .verifying) ? 260 : 145
+                let baseAngle = (t * speed).truncatingRemainder(dividingBy: 360)
+
+                ZStack {
+                    if !morphedToCircle {
+                        GeometryReader { geo in
+                            let spacing: CGFloat = 8
+                            let totalSpacing = spacing * CGFloat(digitCount - 1)
+                            let boxWidth = max(40, min(52, (geo.size.width - totalSpacing) / CGFloat(digitCount)))
+                            let step = boxWidth + spacing
+                            let centerIndex = CGFloat(digitCount - 1) / 2.0
+
+                            HStack(spacing: spacing) {
+                                ForEach(0..<digitCount, id: \.self) { idx in
+                                    let digit = idx < digits.count ? digits[idx] : ""
+                                    let filled = !digit.isEmpty
+                                    let isCurrentCursor = isFocused && idx == min(digits.count, digitCount - 1) && state == .idle
+                                    let convergeDX = converged ? (centerIndex - CGFloat(idx)) * step : 0
+
+                                    digitBox(
+                                        index: idx,
+                                        digit: digit,
+                                        filled: filled,
+                                        isCursor: isCurrentCursor,
+                                        angle: baseAngle + Double(idx) * 42,
+                                        width: boxWidth
+                                    )
+                                    .offset(x: convergeDX)
+                                    .scaleEffect(converged ? (idx == 2 || idx == 3 ? 1.04 : 0.90) : 1.0)
+                                    .opacity(converged && idx != 2 ? 0.0 : 1.0)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        }
+                        .frame(height: 68)
+                        .modifier(HorizontalShakeEffect(shakes: shakeTrigger, amplitude: 11))
+                    }
+
+                    if morphedToCircle {
+                        successBadgeView
+                            .transition(.scale(scale: 0.72).combined(with: .opacity))
+                    }
+                }
+                .frame(height: 74)
+            }
+        }
+        .contentShape(.rect)
+        .onTapGesture {
+            guard state != .success else { return }
+            isFocused = true
+        }
+        .onChange(of: state) { _, newState in
+            handleStateTransition(newState)
+        }
+        .onDisappear {
+            animationTask?.cancel()
+        }
+        .sensoryFeedback(.success, trigger: successHapticCount)
+        .sensoryFeedback(.error, trigger: errorHapticCount)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("6 位邮箱验证码，已输入 \(digits.count) 位", "6-digit verification code, \(digits.count) digits entered"))
+    }
+
+    @ViewBuilder
+    private func digitBox(index: Int, digit: String, filled: Bool, isCursor: Bool,
+                          angle: Double, width: CGFloat) -> some View {
+        let height: CGFloat = 58
+        let corner: CGFloat = 14
+        let showFlowBorder = filled || state == .success || state == .error || state == .verifying
+        let glowColor = activeBorderColor
+
+        ZStack {
+            // 3D lower extruded bevel / drop shadow layer
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(colorScheme == .dark ? Color.black.opacity(0.65) : Palette.ink.opacity(0.14))
+                .offset(y: filled ? 4.5 : 3)
+                .blur(radius: filled ? 2.5 : 1.5)
+
+            // Raised 3D keycap body with top-to-bottom depth gradient
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Palette.surface,
+                            colorScheme == .dark ? Palette.panel : Palette.background
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .shadow(
+                    color: showFlowBorder ? glowColor.opacity(colorScheme == .dark ? 0.34 : 0.24) : Palette.ink.opacity(0.08),
+                    radius: showFlowBorder ? 8 : 5,
+                    x: 0,
+                    y: showFlowBorder ? 4 : 3
+                )
+
+            // Inner top specular rim for crisp 3D depth
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(colorScheme == .dark ? 0.24 : 0.92),
+                            Color.clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1.2
+                )
+
+            // Neutral base border
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(
+                    isCursor ? Palette.accent.opacity(0.65) : Palette.edge.opacity(0.85),
+                    lineWidth: isCursor ? 1.3 : 0.9
+                )
+
+            // Flowing luminous ring (amber when entered -> smoothly shifts to green on success / red on error)
+            if showFlowBorder {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(
+                        AngularGradient(
+                            gradient: Gradient(stops: [
+                                .init(color: glowColor.opacity(0.28), location: 0.0),
+                                .init(color: glowColor.opacity(0.55), location: 0.22),
+                                .init(color: glowColor, location: 0.44),
+                                .init(color: Color.white.opacity(0.92), location: 0.50),
+                                .init(color: glowColor, location: 0.56),
+                                .init(color: glowColor.opacity(0.32), location: 0.80),
+                                .init(color: glowColor.opacity(0.28), location: 1.0)
+                            ]),
+                            center: .center,
+                            angle: .degrees(angle)
+                        ),
+                        lineWidth: 2.3
+                    )
+                    .transition(.opacity)
+            }
+
+            // Digit glyph or subtle cursor pulse
+            if filled {
+                Text(digit)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(state == .error ? Palette.danger : (state == .success ? Palette.success : Palette.ink))
+                    .transition(.scale(scale: 0.55).combined(with: .opacity))
+            } else if isCursor {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Palette.accent)
+                    .frame(width: 2.2, height: 22)
+            }
+        }
+        .frame(width: width, height: height)
+        .offset(y: filled && !converged ? -1.5 : 0)
+        .scaleEffect(filled && !converged ? 1.03 : 1.0)
+        .animation(.spring(response: 0.26, dampingFraction: 0.72), value: filled)
+        .animation(.easeInOut(duration: 0.28), value: state)
+    }
+
+    private var successBadgeView: some View {
+        ZStack {
+            // Soft outer emerald halo
+            Circle()
+                .fill(Palette.success.opacity(colorScheme == .dark ? 0.24 : 0.16))
+                .frame(width: 72, height: 72)
+                .blur(radius: 6)
+
+            // 3D raised circular badge
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [Palette.success, Palette.success.opacity(0.84)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: 60, height: 60)
+                .overlay {
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.65), Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1.5
+                        )
+                }
+                .shadow(color: Palette.success.opacity(0.40), radius: 12, x: 0, y: 5)
+
+            AnimatedCheckmarkShape()
+                .trim(from: 0, to: checkmarkTrim)
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 3.6, lineCap: .round, lineJoin: .round))
+                .frame(width: 34, height: 34)
+        }
+    }
+
+    private func handleStateTransition(_ newState: VerificationCodeState) {
+        animationTask?.cancel()
+        switch newState {
+        case .idle, .verifying:
+            withAnimation(.snappy(duration: 0.25)) {
+                converged = false
+                morphedToCircle = false
+                checkmarkTrim = 0
+            }
+
+        case .success:
+            isFocused = false
+            successHapticCount += 1
+            animationTask = Task { @MainActor in
+                // 1. Hold green glowing border on all 6 boxes briefly so the yellow->green shift is unmistakable
+                try? await Task.sleep(for: .milliseconds(320))
+                guard !Task.isCancelled, state == .success else { return }
+
+                // 2. Converge all 6 3D cards into one unified center card
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.78)) {
+                    converged = true
+                }
+                try? await Task.sleep(for: .milliseconds(330))
+                guard !Task.isCancelled, state == .success else { return }
+
+                // 3. Morph converged card into circular green checkmark badge
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) {
+                    morphedToCircle = true
+                }
+                try? await Task.sleep(for: .milliseconds(110))
+                guard !Task.isCancelled, state == .success else { return }
+                withAnimation(.easeOut(duration: 0.34)) {
+                    checkmarkTrim = 1.0
+                }
+            }
+
+        case .error:
+            errorHapticCount += 1
+            animationTask = Task { @MainActor in
+                // 1. Border transitions yellow -> red immediately, then damped horizontal shake across all 6 boxes
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled, state == .error else { return }
+                withAnimation(.linear(duration: 0.48)) {
+                    shakeTrigger += 1
+                }
+                try? await Task.sleep(for: .milliseconds(520))
+                guard !Task.isCancelled, state == .error else { return }
+
+                // 2. Clear code smoothly and restore ready state for re-entry
+                withAnimation(.snappy(duration: 0.24)) {
+                    code = ""
+                    state = .idle
+                }
+                isFocused = true
+            }
         }
     }
 }

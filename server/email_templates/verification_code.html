@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="supported-color-schemes" content="light dark" />
+  <title>{{SUBJECT}}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F3F5FD;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','PingFang SC','Hiragino Sans GB','Microsoft YaHei',Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <!-- Preheader (hidden preview snippet in inbox list) -->
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">
+    您的 Vouser 验证码为 {{CODE}}，10 分钟内有效，请勿向他人泄露。
+  </div>
+
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F3F5FD;background-image:linear-gradient(155deg,#EEF3FF 0%,#F6F2FF 48%,#FDF3F8 100%);padding:36px 16px;">
+    <tr>
+      <td align="center">
+        <!-- Main Card -->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;background-color:#FFFFFF;border-radius:26px;border:1px solid #E3E7F7;box-shadow:0 16px 40px rgba(42,48,112,0.08);overflow:hidden;">
+          <!-- Top Gradient Accent Bar -->
+          <tr>
+            <td style="height:5px;background:linear-gradient(90deg,#4045BA 0%,#6E64E8 52%,#F27D52 100%);font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+
+          <!-- Brand Header -->
+          <tr>
+            <td style="padding:30px 32px 10px 32px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td width="40" height="40" align="center" valign="middle" style="width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#FA7252 0%,#E33D7A 100%);color:#FFFFFF;font-size:21px;font-weight:800;line-height:40px;letter-spacing:-0.5px;">
+                          V
+                        </td>
+                        <td style="padding-left:12px;">
+                          <div style="font-size:19px;font-weight:800;color:#16192A;letter-spacing:-0.3px;line-height:1.1;">Vouser</div>
+                          <div style="font-size:11px;font-weight:500;color:#6E7591;margin-top:2px;">Your Journey, Thoughtfully Arranged</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:5px 11px;border-radius:999px;background-color:#EEF0FF;color:#4045BA;font-size:11px;font-weight:700;letter-spacing:0.2px;">
+                      {{BADGE_TEXT}}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Title & Message -->
+          <tr>
+            <td style="padding:18px 32px 8px 32px;">
+              <h1 style="margin:0 0 10px 0;font-size:23px;font-weight:800;color:#16192A;letter-spacing:-0.3px;line-height:1.3;">
+                {{HEADLINE}}
+              </h1>
+              <p style="margin:0;font-size:14px;color:#5A607A;line-height:1.68;">
+                {{DESCRIPTION}}
+              </p>
+            </td>
+          </tr>
+
+          <!-- 6-Digit 3D Code Panel -->
+          <tr>
+            <td style="padding:22px 28px 18px 28px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F7F8FE;border-radius:20px;border:1px solid #E6EAF8;padding:22px 12px 18px 12px;">
+                <tr>
+                  <td align="center" style="padding-bottom:14px;">
+                    <span style="font-size:11px;font-weight:700;color:#6E7591;letter-spacing:1.2px;text-transform:uppercase;">
+                      6 位一次性验证码 · ONE-TIME CODE
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center">
+                    <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
+                      <tr>
+                        {{DIGIT_CELLS}}
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding-top:16px;">
+                    <span style="display:inline-block;padding:5px 14px;border-radius:999px;background-color:#FFF7E6;border:1px solid #F6DC9D;color:#B56F0B;font-size:12px;font-weight:600;">
+                      有效期 {{EXPIRE_MINUTES}} 分钟 · 仅限本次操作使用
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Copy-friendly Plain Code Line -->
+          <tr>
+            <td align="center" style="padding:0 32px 16px 32px;">
+              <div style="font-size:12px;color:#7C839E;line-height:1.6;">
+                也可直接长按复制完整验证码：
+                <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700;color:#6E44E8;background-color:#F3EEFF;padding:2px 8px;border-radius:6px;letter-spacing:1.5px;">{{CODE}}</span>
+              </div>
+            </td>
+          </tr>
+
+          <!-- Security Notice -->
+          <tr>
+            <td style="padding:6px 32px 26px 32px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top:1px solid #ECEFF9;padding-top:18px;">
+                <tr>
+                  <td style="font-size:12px;color:#7C839E;line-height:1.7;">
+                    <strong style="color:#464C66;">安全提示：</strong>Vouser 官方人员绝不会向您索要此验证码。如果您本人未发起此次请求，请忽略此邮件，您的账号安全不会受到影响。
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+
+        <!-- Footer -->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;">
+          <tr>
+            <td align="center" style="padding:20px 16px 6px 16px;font-size:11px;color:#8D94AD;line-height:1.6;">
+              此邮件由 Vouser 系统自动发送，请勿直接回复 · 发送时间 {{SENT_TIME}}
+              <br />
+              &copy; {{YEAR}} Vouser. All rights reserved.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

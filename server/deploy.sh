@@ -7,6 +7,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "==> Installing Vouser API into ${APP_DIR}"
 sudo mkdir -p "${APP_DIR}"
 sudo cp "${SCRIPT_DIR}/vouser_server.py" "${APP_DIR}/vouser_server.py"
+if [ -d "${SCRIPT_DIR}/email_templates" ]; then
+  sudo rm -rf "${APP_DIR}/email_templates"
+  sudo cp -r "${SCRIPT_DIR}/email_templates" "${APP_DIR}/email_templates"
+fi
 if [ -f "${SCRIPT_DIR}/vouser_secrets.env" ]; then
   sudo cp "${SCRIPT_DIR}/vouser_secrets.env" "${APP_DIR}/vouser_secrets.env"
   sudo chown ubuntu:ubuntu "${APP_DIR}/vouser_secrets.env"
