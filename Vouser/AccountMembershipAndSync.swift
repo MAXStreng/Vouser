@@ -813,7 +813,12 @@ struct AuthGateView: View {
 
     private var heroHeader: some View {
         VStack(spacing: 10) {
-            BrandMark(size: 66, cornerRadius: 18)
+            Image("VouserBrand")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 68, height: 68)
+                .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                .accessibilityHidden(true)
             Text(isRegisterMode ? L("创建 Vouser 账号", "Create Vouser Account") : L("欢迎来到 Vouser", "Welcome to Vouser"))
                 .font(.title.bold())
                 .foregroundStyle(Palette.ink)
