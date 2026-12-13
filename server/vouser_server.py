@@ -736,8 +736,8 @@ class VouserHandler(BaseHTTPRequestHandler):
             })
             return
 
-        if path == "/admin":
-            self.handle_admin_page()
+        if path == "/admin" or path.startswith("/admin/"):
+            self.handle_admin_static(path)
             return
 
         if path == "/api/v1/admin/overview":
@@ -1407,17 +1407,39 @@ class VouserHandler(BaseHTTPRequestHandler):
 
     # MARK: - Admin Web Console & Management API
 
-    def handle_admin_page(self) -> None:
-        index_path = os.path.join(ADMIN_DIR, "index.html")
-        if not os.path.isfile(index_path):
-            self.send_json(404, {"error": "admin_ui_missing", "message": "管理后台前端文件未部署。"})
+    def handle_admin_static(self, path: str) -> None:
+        rel = path[len("/admin"):].lstrip("/")
+        if not rel:
+            rel = "index.html"
+        admin_root = os.path.realpath(ADMIN_DIR)
+        target = os.path.realpath(os.path.join(admin_root, rel))
+        if not (target == admin_root or target.startswith(admin_root + os.sep)):
+            self.send_json(403, {"error": "forbidden"})
             return
-        with open(index_path, "rb") as f:
+        if not os.path.isfile(target):
+            target = os.path.join(admin_root, "index.html")
+            if not os.path.isfile(target):
+                self.send_json(404, {"error": "admin_ui_missing", "message": "管理后台前端文件未部署。"})
+                return
+        ext = os.path.splitext(target)[1].lower()
+        ctype_map = {
+            ".html": "text/html; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".mjs": "application/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".svg": "image/svg+xml",
+            ".png": "image/png",
+            ".ico": "image/x-icon",
+            ".json": "application/json; charset=utf-8",
+            ".woff2": "font/woff2",
+        }
+        ctype = ctype_map.get(ext, "application/octet-stream")
+        with open(target, "rb") as f:
             raw = f.read()
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store" if ext == ".html" else "public, max-age=31536000, immutable")
         self.end_headers()
         self.wfile.write(raw)
 

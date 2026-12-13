@@ -10,3 +10,4 @@ server/vouser_secrets.env
 server/*.db
 server/*.db-shm
 server/*.db-wal
+server/admin-web/node_modules/
