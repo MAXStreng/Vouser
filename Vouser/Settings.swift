@@ -143,12 +143,15 @@ private struct AccountSettingsPage: View {
                                 .foregroundStyle(Palette.muted)
                         }
                     }
-                    if !user.isMember {
+                    if !user.isLifetimeMember {
                         Button {
                             account.presentMembershipGate(nil)
                         } label: {
-                            Label("升级 Vouser Pro（三天免费试用）", systemImage: "crown.fill")
-                                .foregroundStyle(Palette.accent)
+                            Label(
+                                user.isMember ? L("管理或升级会员计划", "Manage or Upgrade Plan") : L("查看 Vouser Pro 会员计划", "View Vouser Pro Plans"),
+                                systemImage: "crown.fill"
+                            )
+                            .foregroundStyle(Palette.accent)
                         }
                     }
                 }

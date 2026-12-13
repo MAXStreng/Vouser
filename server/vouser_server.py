@@ -198,6 +198,7 @@ def init_db() -> None:
                     last_username_change_month TEXT,
                     is_member INTEGER NOT NULL DEFAULT 0,
                     trial_used INTEGER NOT NULL DEFAULT 0,
+                    membership_plan TEXT NOT NULL DEFAULT 'free',
                     membership_expires_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -228,6 +229,10 @@ def init_db() -> None:
                 );
                 """
             )
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+            if "membership_plan" not in cols:
+                conn.execute("ALTER TABLE users ADD COLUMN membership_plan TEXT NOT NULL DEFAULT 'free'")
+                conn.execute("UPDATE users SET membership_plan = 'trial' WHERE is_member = 1 AND membership_plan = 'free'")
             conn.commit()
         finally:
             conn.close()
@@ -291,7 +296,25 @@ def serialize_devices(conn: sqlite3.Connection, uid: str, current_device_id: str
     ]
 
 
+def is_user_member_active(user: sqlite3.Row) -> tuple[bool, str]:
+    plan = str(user["membership_plan"] or "free").strip().lower() if "membership_plan" in user.keys() else "free"
+    if not bool(user["is_member"]):
+        return False, "free"
+    if plan == "lifetime":
+        return True, "lifetime"
+    exp = user["membership_expires_at"]
+    if exp:
+        try:
+            parsed = datetime.strptime(exp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) >= parsed:
+                return False, "free"
+        except Exception:
+            pass
+    return True, (plan if plan != "free" else "trial")
+
+
 def serialize_user(conn: sqlite3.Connection, user: sqlite3.Row, current_device_id: str | None = None) -> dict[str, Any]:
+    active, plan = is_user_member_active(user)
     return {
         "uid": user["uid"],
         "provider": user["provider"],
@@ -299,9 +322,11 @@ def serialize_user(conn: sqlite3.Connection, user: sqlite3.Row, current_device_i
         "bio": user["bio"],
         "last_username_change_month": user["last_username_change_month"],
         "current_month": current_calendar_month(),
-        "is_member": bool(user["is_member"]),
+        "is_member": active,
+        "membership_plan": plan,
+        "is_lifetime": (active and plan == "lifetime"),
         "trial_used": bool(user["trial_used"]),
-        "membership_expires_at": user["membership_expires_at"],
+        "membership_expires_at": None if plan == "lifetime" else (user["membership_expires_at"] if active else None),
         "max_devices": MAX_DEVICES_PER_UID,
         "devices": serialize_devices(conn, user["uid"], current_device_id),
     }
@@ -1055,8 +1080,26 @@ class VouserHandler(BaseHTTPRequestHandler):
                 conn.close()
 
     def handle_activate_membership(self, body: dict[str, Any]) -> None:
-        days = int(body.get("days", 3) or 3)
-        days = max(1, min(days, 3650))
+        raw_plan = str(body.get("plan", "")).strip().lower()
+        plan_days_map = {
+            "trial": 3,
+            "monthly": 30,
+            "yearly": 365,
+            "lifetime": 0,
+        }
+        if raw_plan in plan_days_map:
+            plan = raw_plan
+            days = plan_days_map[plan]
+        else:
+            days = int(body.get("days", 3) or 3)
+            days = max(1, min(days, 3650))
+            if days <= 7:
+                plan = "trial"
+            elif days <= 60:
+                plan = "monthly"
+            else:
+                plan = "yearly"
+
         with _DB_LOCK:
             conn = get_conn()
             try:
@@ -1064,24 +1107,48 @@ class VouserHandler(BaseHTTPRequestHandler):
                 if user is None or session is None:
                     self.send_json(401, {"error": "session_revoked", "message": "登录状态已失效，请重新登录。"})
                     return
-                base_time = datetime.now(timezone.utc)
-                existing_exp = user["membership_expires_at"]
-                if bool(user["is_member"]) and existing_exp:
-                    try:
-                        parsed_exp = datetime.strptime(existing_exp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-                        if parsed_exp > base_time:
-                            base_time = parsed_exp
-                    except Exception:
-                        pass
-                expires = (base_time + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-                conn.execute(
-                    """
-                    UPDATE users
-                    SET is_member = 1, trial_used = 1, membership_expires_at = ?, updated_at = ?
-                    WHERE uid = ?
-                    """,
-                    (expires, utc_now_iso(), user["uid"]),
-                )
+
+                active_now, current_plan = is_user_member_active(user)
+                if active_now and current_plan == "lifetime":
+                    self.send_json(200, {"ok": True, "user": serialize_user(conn, user, session["device_id"])})
+                    return
+
+                if plan == "trial" and bool(user["trial_used"]):
+                    self.send_json(409, {"error": "trial_already_used", "message": "每个账号仅可免费试用一次，请选择会员计划。"})
+                    return
+
+                now_iso = utc_now_iso()
+                if plan == "lifetime":
+                    conn.execute(
+                        """
+                        UPDATE users
+                        SET is_member = 1, trial_used = 1, membership_plan = 'lifetime',
+                            membership_expires_at = NULL, updated_at = ?
+                        WHERE uid = ?
+                        """,
+                        (now_iso, user["uid"]),
+                    )
+                else:
+                    base_time = datetime.now(timezone.utc)
+                    existing_exp = user["membership_expires_at"]
+                    if active_now and existing_exp:
+                        try:
+                            parsed_exp = datetime.strptime(existing_exp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                            if parsed_exp > base_time:
+                                base_time = parsed_exp
+                        except Exception:
+                            pass
+                    expires = (base_time + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    new_trial_used = 1 if (plan == "trial" or bool(user["trial_used"])) else 0
+                    conn.execute(
+                        """
+                        UPDATE users
+                        SET is_member = 1, trial_used = ?, membership_plan = ?,
+                            membership_expires_at = ?, updated_at = ?
+                        WHERE uid = ?
+                        """,
+                        (new_trial_used, plan, expires, now_iso, user["uid"]),
+                    )
                 conn.commit()
                 updated = conn.execute("SELECT * FROM users WHERE uid = ?", (user["uid"],)).fetchone()
                 self.send_json(200, {"ok": True, "user": serialize_user(conn, updated, session["device_id"])})
@@ -1096,7 +1163,8 @@ class VouserHandler(BaseHTTPRequestHandler):
                 if user is None or session is None:
                     self.send_json(401, {"error": "session_revoked", "message": "登录状态已失效，请重新登录。"})
                     return
-                if not bool(user["is_member"]):
+                active_member, _ = is_user_member_active(user)
+                if not active_member:
                     self.send_json(403, {"error": "membership_required", "message": "Vouser 配置为会员专属功能。"})
                     return
                 conn.commit()

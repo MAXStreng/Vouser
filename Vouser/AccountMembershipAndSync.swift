@@ -126,6 +126,57 @@ struct LoggedInDevice: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+enum MembershipPlanKind: String, CaseIterable, Identifiable, Sendable {
+    case monthly
+    case yearly
+    case lifetime
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .monthly: L("一个月", "1 Month")
+        case .yearly: L("一年", "1 Year")
+        case .lifetime: L("终身", "Lifetime")
+        }
+    }
+
+    var priceText: String {
+        switch self {
+        case .monthly: "¥9"
+        case .yearly: "¥45"
+        case .lifetime: "¥90"
+        }
+    }
+
+    var unitText: String {
+        switch self {
+        case .monthly: L("30 天", "30 days")
+        case .yearly: L("365 天", "365 days")
+        case .lifetime: L("终身有效", "Forever")
+        }
+    }
+
+    var badge: String? {
+        switch self {
+        case .monthly: nil
+        case .yearly: L("省 58%", "Save 58%")
+        case .lifetime: L("永久", "Lifetime")
+        }
+    }
+
+    func actionTitle(isExistingMember: Bool) -> String {
+        switch self {
+        case .monthly:
+            isExistingMember ? L("续费一个月 · ¥9", "Extend 1 Month · ¥9") : L("开通一个月 · ¥9", "Subscribe 1 Month · ¥9")
+        case .yearly:
+            isExistingMember ? L("续费一年 · ¥45", "Extend 1 Year · ¥45") : L("开通一年 · ¥45", "Subscribe 1 Year · ¥45")
+        case .lifetime:
+            isExistingMember ? L("升级终身会员 · ¥90", "Upgrade Lifetime · ¥90") : L("开通终身会员 · ¥90", "Get Lifetime · ¥90")
+        }
+    }
+}
+
 struct VouserUserAccount: Codable, Equatable, Sendable {
     var uid: String
     var provider: String
@@ -134,6 +185,8 @@ struct VouserUserAccount: Codable, Equatable, Sendable {
     var lastUsernameChangeMonth: String?
     var currentMonth: String
     var isMember: Bool
+    var membershipPlan: String? = nil
+    var isLifetime: Bool? = nil
     var trialUsed: Bool
     var membershipExpiresAt: String?
     var maxDevices: Int
@@ -141,6 +194,10 @@ struct VouserUserAccount: Codable, Equatable, Sendable {
 
     var providerKind: AuthProviderKind {
         AuthProviderKind(rawValue: provider.lowercased()) ?? .account
+    }
+
+    var isLifetimeMember: Bool {
+        isMember && (isLifetime == true || membershipPlan?.lowercased() == "lifetime")
     }
 
     var canEditUsernameThisMonth: Bool {
@@ -159,6 +216,9 @@ struct VouserUserAccount: Codable, Equatable, Sendable {
 
     var membershipRemainingText: String? {
         guard isMember else { return nil }
+        if isLifetimeMember {
+            return L("终身有效", "Lifetime")
+        }
         guard let exp = membershipExpiresDate else {
             return L("会员生效中", "Active")
         }
@@ -183,6 +243,8 @@ struct VouserUserAccount: Codable, Equatable, Sendable {
         case lastUsernameChangeMonth = "last_username_change_month"
         case currentMonth = "current_month"
         case isMember = "is_member"
+        case membershipPlan = "membership_plan"
+        case isLifetime = "is_lifetime"
         case trialUsed = "trial_used"
         case membershipExpiresAt = "membership_expires_at"
         case maxDevices = "max_devices"
@@ -608,7 +670,7 @@ final class VouserAccountStore {
         }
     }
 
-    func activateMembership(days: Int = 3) async -> String? {
+    func activateMembership(plan: String = "trial") async -> String? {
         guard isAuthenticated else {
             showingAuthSheet = true
             return L("请先登录。", "Please sign in first.")
@@ -619,7 +681,7 @@ final class VouserAccountStore {
         do {
             let (status, json) = try await post(
                 path: "/api/v1/user/membership/activate",
-                body: ["days": days],
+                body: ["plan": plan],
                 auth: true
             )
             usingOfflineFallback = false
@@ -633,7 +695,7 @@ final class VouserAccountStore {
                 MapProviderSettings.shared.applyVouserProDefaults()
                 showingMembershipPromo = false
                 membershipGateReason = nil
-                DeveloperLog.shared.record("会员", "Vouser Pro 会员已激活（试用 \(days) 天），地图已切换为 Vouser 配置")
+                DeveloperLog.shared.record("会员", "Vouser Pro 会员已激活（计划：\(plan)），地图已切换为 Vouser 配置")
                 return nil
             }
             return (json["message"] as? String) ?? L("开通会员失败，请稍后重试。", "Couldn't activate membership.")
@@ -1956,6 +2018,7 @@ private struct DeviceLimitKickSheet: View {
 struct MembershipPromoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var account = VouserAccountStore.shared
+    @State private var selectedPlan: MembershipPlanKind = .yearly
     @State private var actionError: String?
 
     private let benefits: [(icon: String, color: Color, title: String)] = [
@@ -1964,6 +2027,14 @@ struct MembershipPromoSheet: View {
         ("icloud.and.arrow.up.fill", Palette.success, "iCloud 自动同步与恢复"),
         ("paintbrush.fill", Palette.violet, "全部主题色与 App 图标")
     ]
+
+    private var isLifetime: Bool {
+        account.currentUser?.isLifetimeMember == true
+    }
+
+    private var canStartTrial: Bool {
+        !account.isMember && account.currentUser?.trialUsed != true
+    }
 
     var body: some View {
         let _ = LanguageManager.shared.current
@@ -1975,7 +2046,7 @@ struct MembershipPromoSheet: View {
                             Image(systemName: "crown.fill")
                             Text(account.isMember
                                  ? (account.currentUser?.membershipRemainingText ?? L("会员生效中", "Active"))
-                                 : L("三天免费试用", "3-Day Free Trial"))
+                                 : (canStartTrial ? L("三天免费试用", "3-Day Free Trial") : L("Vouser Pro", "Vouser Pro")))
                         }
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Palette.amber)
@@ -1996,14 +2067,14 @@ struct MembershipPromoSheet: View {
                     }
                     .padding(.top, 8)
 
-                    VStack(spacing: 14) {
+                    VStack(spacing: 13) {
                         ForEach(Array(benefits.enumerated()), id: \.offset) { _, perk in
                             HStack(spacing: 13) {
                                 Image(systemName: perk.icon)
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(perk.color)
-                                    .frame(width: 38, height: 38)
-                                    .background(perk.color.opacity(0.14), in: .rect(cornerRadius: 12))
+                                    .frame(width: 36, height: 36)
+                                    .background(perk.color.opacity(0.14), in: .rect(cornerRadius: 11))
                                 Text(LocalizedStringKey(perk.title))
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(Palette.ink)
@@ -2011,8 +2082,12 @@ struct MembershipPromoSheet: View {
                             }
                         }
                     }
-                    .padding(18)
+                    .padding(16)
                     .travelPanel(radius: 24)
+
+                    if !isLifetime {
+                        planSelectorGrid
+                    }
 
                     if let actionError {
                         Text(actionError)
@@ -2023,23 +2098,51 @@ struct MembershipPromoSheet: View {
                     }
 
                     VStack(spacing: 10) {
-                        Button {
-                            Task {
-                                actionError = await account.activateMembership(days: 3)
-                            }
-                        } label: {
+                        if isLifetime {
                             HStack(spacing: 8) {
-                                if account.isBusy { ProgressView().tint(.white) }
-                                Text(account.isMember ? L("已是 Vouser Pro 会员", "Vouser Pro Active") : L("开启 3 天免费试用", "Start 3-Day Free Trial"))
+                                Image(systemName: "checkmark.seal.fill")
+                                Text("已是 Vouser Pro 终身会员")
                                     .font(.headline)
-                                    .foregroundStyle(.white)
                             }
+                            .foregroundStyle(Palette.amber)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
+                            .background(Palette.amber.opacity(0.14), in: .capsule)
+                        } else {
+                            Button {
+                                Task {
+                                    actionError = await account.activateMembership(plan: selectedPlan.rawValue)
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if account.isBusy { ProgressView().tint(.white) }
+                                    Text(selectedPlan.actionTitle(isExistingMember: account.isMember))
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .tint(Palette.buttonFill)
+                            .disabled(account.isBusy)
+
+                            if canStartTrial {
+                                Button {
+                                    Task {
+                                        actionError = await account.activateMembership(plan: "trial")
+                                    }
+                                } label: {
+                                    Text("开启 3 天免费试用")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Palette.accent)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 12)
+                                }
+                                .buttonStyle(.glass)
+                                .disabled(account.isBusy)
+                            }
                         }
-                        .buttonStyle(.glassProminent)
-                        .tint(Palette.buttonFill)
-                        .disabled(account.isBusy || account.isMember)
 
                         if !account.isMember {
                             Button("暂不开通") {
@@ -2067,6 +2170,56 @@ struct MembershipPromoSheet: View {
                     }
                     .labelStyle(.iconOnly)
                 }
+            }
+        }
+    }
+
+    private var planSelectorGrid: some View {
+        HStack(spacing: 10) {
+            ForEach(MembershipPlanKind.allCases) { plan in
+                let isSelected = selectedPlan == plan
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        selectedPlan = plan
+                    }
+                } label: {
+                    VStack(spacing: 6) {
+                        if let badge = plan.badge {
+                            Text(badge)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(isSelected ? .white : Palette.amber)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(isSelected ? Palette.accent : Palette.amber.opacity(0.16), in: .capsule)
+                        } else {
+                            Color.clear.frame(height: 18)
+                        }
+
+                        Text(plan.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.ink)
+
+                        Text(plan.priceText)
+                            .font(.title2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(isSelected ? Palette.accent : Palette.ink)
+
+                        Text(plan.unitText)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Palette.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(isSelected ? Palette.accent.opacity(0.12) : Palette.surface.opacity(0.72))
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(isSelected ? Palette.accent : Palette.edge, lineWidth: isSelected ? 1.8 : 0.8)
+                    }
+                }
+                .buttonStyle(.plain)
             }
         }
     }
