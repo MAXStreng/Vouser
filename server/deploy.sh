@@ -11,6 +11,10 @@ if [ -d "${SCRIPT_DIR}/email_templates" ]; then
   sudo rm -rf "${APP_DIR}/email_templates"
   sudo cp -r "${SCRIPT_DIR}/email_templates" "${APP_DIR}/email_templates"
 fi
+if [ -d "${SCRIPT_DIR}/admin" ]; then
+  sudo rm -rf "${APP_DIR}/admin"
+  sudo cp -r "${SCRIPT_DIR}/admin" "${APP_DIR}/admin"
+fi
 if [ -f "${SCRIPT_DIR}/vouser_secrets.env" ]; then
   sudo cp "${SCRIPT_DIR}/vouser_secrets.env" "${APP_DIR}/vouser_secrets.env"
   sudo chown ubuntu:ubuntu "${APP_DIR}/vouser_secrets.env"

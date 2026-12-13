@@ -50,6 +50,11 @@ UPDATE_MESSAGE = (
 UPDATE_URL = os.environ.get("VOUSER_UPDATE_URL", "").strip()
 CLIENT_BUILD_UA_REGEX = re.compile(r"\bVouser/(\d+)\b", re.IGNORECASE)
 
+ADMIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin")
+ADMIN_TOKEN_TTL = 86_400
+_ADMIN_TOKENS: dict[str, float] = {}
+_RUNTIME_POLICY_CACHE: dict[str, Any] = {}
+
 _DB_LOCK = threading.Lock()
 _APPLE_JWKS_CACHE: dict[str, Any] = {"fetched_at": 0.0, "keys": []}
 
@@ -236,6 +241,12 @@ def init_db() -> None:
                     created_at INTEGER NOT NULL,
                     PRIMARY KEY (email, purpose)
                 );
+
+                CREATE TABLE IF NOT EXISTS server_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
@@ -245,6 +256,65 @@ def init_db() -> None:
             conn.commit()
         finally:
             conn.close()
+    _refresh_runtime_policy_cache()
+
+
+def _refresh_runtime_policy_cache() -> dict[str, Any]:
+    global _RUNTIME_POLICY_CACHE
+    policy = {
+        "min_build": MIN_CLIENT_BUILD,
+        "min_version": MIN_CLIENT_VERSION,
+        "update_message": UPDATE_MESSAGE,
+        "update_url": UPDATE_URL,
+    }
+    try:
+        with _DB_LOCK:
+            conn = get_conn()
+            try:
+                rows = conn.execute("SELECT key, value FROM server_settings").fetchall()
+                stored = {r["key"]: r["value"] for r in rows}
+            finally:
+                conn.close()
+        if "min_build" in stored and str(stored["min_build"]).isdigit():
+            policy["min_build"] = int(stored["min_build"])
+        if "min_version" in stored and stored["min_version"].strip():
+            policy["min_version"] = stored["min_version"].strip()
+        if "update_message" in stored and stored["update_message"].strip():
+            policy["update_message"] = stored["update_message"].strip()
+        if "update_url" in stored:
+            policy["update_url"] = stored["update_url"].strip()
+    except Exception:
+        pass
+    _RUNTIME_POLICY_CACHE = policy
+    return policy
+
+
+def get_runtime_version_policy() -> dict[str, Any]:
+    if not _RUNTIME_POLICY_CACHE:
+        return _refresh_runtime_policy_cache()
+    return dict(_RUNTIME_POLICY_CACHE)
+
+
+def save_runtime_version_policy(min_build: int, min_version: str, update_message: str, update_url: str) -> dict[str, Any]:
+    now = utc_now_iso()
+    items = [
+        ("min_build", str(max(0, min_build))),
+        ("min_version", min_version.strip() or MIN_CLIENT_VERSION),
+        ("update_message", update_message.strip() or f"当前版本已停用，请更新至 Vouser {min_version.strip() or MIN_CLIENT_VERSION} 及以上版本后继续使用。"),
+        ("update_url", update_url.strip()),
+    ]
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            for k, v in items:
+                conn.execute(
+                    "INSERT OR REPLACE INTO server_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (k, v, now),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    return _refresh_runtime_policy_cache()
 
 
 def hash_password(raw: str) -> str:
@@ -567,7 +637,7 @@ class VouserHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Admin-Token, X-Vouser-Build, X-Vouser-Version")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.end_headers()
         self.wfile.write(raw)
@@ -617,46 +687,72 @@ class VouserHandler(BaseHTTPRequestHandler):
         return None
 
     def reject_if_outdated_client(self, path: str) -> bool:
-        if MIN_CLIENT_BUILD <= 0:
+        policy = get_runtime_version_policy()
+        min_build = int(policy.get("min_build", 0) or 0)
+        if min_build <= 0:
             return False
         client_build = self.extract_client_build()
-        if client_build is None or client_build >= MIN_CLIENT_BUILD:
+        if client_build is None or client_build >= min_build:
             return False
         payload = {
             "error": "version_unsupported",
-            "min_build": MIN_CLIENT_BUILD,
-            "min_version": MIN_CLIENT_VERSION,
-            "update_url": UPDATE_URL,
-            "message": UPDATE_MESSAGE,
+            "min_build": min_build,
+            "min_version": policy["min_version"],
+            "update_url": policy["update_url"],
+            "message": policy["update_message"],
         }
         # Legacy Beta builds (< 44) force-logout immediately when /api/v1/user/me returns 401.
         status = 401 if (path == "/api/v1/user/me" and client_build < 44) else 426
         self.send_json(status, payload)
         return True
 
+    def is_admin_authenticated(self) -> bool:
+        token = (self.headers.get("X-Admin-Token") or "").strip()
+        if not token:
+            token = self.bearer_token() or ""
+        if not token:
+            return False
+        now_ts = time.time()
+        exp = _ADMIN_TOKENS.get(token)
+        if exp is None or exp < now_ts:
+            _ADMIN_TOKENS.pop(token, None)
+            return False
+        return True
+
     def do_OPTIONS(self) -> None:
         self.send_json(200, {"ok": True})
 
     def do_GET(self) -> None:
-        path = urlparse(self.path).path.rstrip("/")
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/")
         if path == "/health" or path == "":
+            policy = get_runtime_version_policy()
             self.send_json(200, {
                 "ok": True,
                 "service": "vouser-api",
-                "min_build": MIN_CLIENT_BUILD,
-                "min_version": MIN_CLIENT_VERSION,
+                "min_build": policy["min_build"],
+                "min_version": policy["min_version"],
                 "time": utc_now_iso(),
             })
             return
 
+        if path == "/admin":
+            self.handle_admin_page()
+            return
+
+        if path == "/api/v1/admin/overview":
+            self.handle_admin_overview(parsed)
+            return
+
         if path == "/api/v1/auth/config":
+            policy = get_runtime_version_policy()
             self.send_json(200, {
                 "ok": True,
                 "apple_strict_verify": APPLE_STRICT_VERIFY,
-                "min_build": MIN_CLIENT_BUILD,
-                "min_version": MIN_CLIENT_VERSION,
-                "update_message": UPDATE_MESSAGE,
-                "update_url": UPDATE_URL,
+                "min_build": policy["min_build"],
+                "min_version": policy["min_version"],
+                "update_message": policy["update_message"],
+                "update_url": policy["update_url"],
             })
             return
 
@@ -678,13 +774,17 @@ class VouserHandler(BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/v1/maps/"):
-            self.handle_map_proxy(urlparse(self.path))
+            self.handle_map_proxy(parsed)
             return
 
         self.send_json(404, {"error": "not_found"})
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path.rstrip("/")
+        if path.startswith("/api/v1/admin/"):
+            body = self.read_json()
+            self.handle_admin_post(path, body)
+            return
         if self.reject_if_outdated_client(path):
             return
         body = self.read_json()
@@ -1304,6 +1404,294 @@ class VouserHandler(BaseHTTPRequestHandler):
                 finally:
                     conn.close()
         self.send_json(200, {"ok": True})
+
+    # MARK: - Admin Web Console & Management API
+
+    def handle_admin_page(self) -> None:
+        index_path = os.path.join(ADMIN_DIR, "index.html")
+        if not os.path.isfile(index_path):
+            self.send_json(404, {"error": "admin_ui_missing", "message": "管理后台前端文件未部署。"})
+            return
+        with open(index_path, "rb") as f:
+            raw = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def handle_admin_overview(self, parsed: Any) -> None:
+        if not self.is_admin_authenticated():
+            self.send_json(401, {"error": "admin_unauthorized", "message": "请先登录管理后台。"})
+            return
+        qs = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        query = qs.get("q", "").strip().lower()
+        filter_mode = qs.get("filter", "all").strip().lower()
+
+        with _DB_LOCK:
+            conn = get_conn()
+            try:
+                user_rows = conn.execute("SELECT * FROM users ORDER BY created_at DESC").fetchall()
+                session_rows = conn.execute(
+                    "SELECT uid, device_id, device_name, device_model, os_version, created_at, last_active_at FROM sessions ORDER BY last_active_at DESC"
+                ).fetchall()
+            finally:
+                conn.close()
+
+        devices_by_uid: dict[str, list[dict[str, Any]]] = {}
+        for r in session_rows:
+            devices_by_uid.setdefault(r["uid"], []).append({
+                "device_id": r["device_id"],
+                "device_name": r["device_name"],
+                "device_model": r["device_model"],
+                "os_version": r["os_version"],
+                "created_at": r["created_at"],
+                "last_active_at": r["last_active_at"],
+            })
+
+        total_users = len(user_rows)
+        active_members = 0
+        lifetime_members = 0
+        filtered_users: list[dict[str, Any]] = []
+
+        for u in user_rows:
+            active, plan = is_user_member_active(u)
+            is_life = active and plan == "lifetime"
+            if active:
+                active_members += 1
+            if is_life:
+                lifetime_members += 1
+            if filter_mode == "members" and not active:
+                continue
+            if filter_mode == "free" and active:
+                continue
+            if query:
+                hay = f"{u['uid']} {u['username']} {u['account_identifier'] or ''} {u['provider']}".lower()
+                if query not in hay:
+                    continue
+            filtered_users.append({
+                "uid": u["uid"],
+                "provider": u["provider"],
+                "account_identifier": u["account_identifier"] or "",
+                "username": u["username"],
+                "bio": u["bio"] or "",
+                "is_member": active,
+                "membership_plan": plan,
+                "is_lifetime": is_life,
+                "membership_expires_at": None if is_life else (u["membership_expires_at"] if active else None),
+                "trial_used": bool(u["trial_used"]),
+                "last_username_change_month": u["last_username_change_month"],
+                "created_at": u["created_at"],
+                "updated_at": u["updated_at"],
+                "devices": devices_by_uid.get(u["uid"], []),
+            })
+
+        self.send_json(200, {
+            "ok": True,
+            "stats": {
+                "total_users": total_users,
+                "active_members": active_members,
+                "lifetime_members": lifetime_members,
+                "online_sessions": len(session_rows),
+            },
+            "version_policy": get_runtime_version_policy(),
+            "users": filtered_users,
+        })
+
+    def handle_admin_post(self, path: str, body: dict[str, Any]) -> None:
+        if path == "/api/v1/admin/login":
+            expected = os.environ.get("VOUSER_ADMIN_PASSWORD", "").strip()
+            if not expected:
+                self.send_json(503, {"error": "admin_not_configured", "message": "服务端尚未设置 VOUSER_ADMIN_PASSWORD，请在 vouser_secrets.env 中配置后重启。"})
+                return
+            supplied = str(body.get("password", "")).strip()
+            if not supplied or not secrets.compare_digest(supplied, expected):
+                self.send_json(401, {"error": "invalid_admin_password", "message": "管理员密码错误。"})
+                return
+            # Prune expired admin tokens
+            now_ts = time.time()
+            for tok, exp in list(_ADMIN_TOKENS.items()):
+                if exp < now_ts:
+                    _ADMIN_TOKENS.pop(tok, None)
+            new_tok = secrets.token_urlsafe(32)
+            _ADMIN_TOKENS[new_tok] = now_ts + ADMIN_TOKEN_TTL
+            self.send_json(200, {"ok": True, "token": new_tok, "expires_in": ADMIN_TOKEN_TTL})
+            return
+
+        if path == "/api/v1/admin/logout":
+            tok = (self.headers.get("X-Admin-Token") or "").strip() or (self.bearer_token() or "")
+            if tok:
+                _ADMIN_TOKENS.pop(tok, None)
+            self.send_json(200, {"ok": True})
+            return
+
+        if not self.is_admin_authenticated():
+            self.send_json(401, {"error": "admin_unauthorized", "message": "管理员登录已过期，请重新登录。"})
+            return
+
+        if path == "/api/v1/admin/user/membership":
+            uid = str(body.get("uid", "")).strip()
+            action = str(body.get("action", "")).strip().lower()
+            reset_trial = bool(body.get("reset_trial", False))
+            if not uid:
+                self.send_json(400, {"error": "missing_uid", "message": "缺少目标 UID。"})
+                return
+            now_iso = utc_now_iso()
+            with _DB_LOCK:
+                conn = get_conn()
+                try:
+                    user = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+                    if user is None:
+                        self.send_json(404, {"error": "user_not_found", "message": "未找到该 UID 用户。"})
+                        return
+                    if action == "free":
+                        conn.execute(
+                            """
+                            UPDATE users
+                            SET is_member = 0, membership_plan = 'free', membership_expires_at = NULL,
+                                trial_used = ?, updated_at = ?
+                            WHERE uid = ?
+                            """,
+                            (0 if reset_trial else int(user["trial_used"]), now_iso, uid),
+                        )
+                    elif action == "lifetime":
+                        conn.execute(
+                            """
+                            UPDATE users
+                            SET is_member = 1, trial_used = 1, membership_plan = 'lifetime',
+                                membership_expires_at = NULL, updated_at = ?
+                            WHERE uid = ?
+                            """,
+                            (now_iso, uid),
+                        )
+                    else:
+                        days_map = {"trial": 3, "monthly": 30, "yearly": 365}
+                        if action in days_map:
+                            plan = action
+                            days = days_map[action]
+                        elif action == "custom_days":
+                            days = max(1, min(int(body.get("days", 30) or 30), 3650))
+                            plan = "yearly" if days >= 365 else ("monthly" if days >= 28 else "trial")
+                        else:
+                            self.send_json(400, {"error": "invalid_action", "message": "无效的会员操作。"})
+                            return
+                        stack = bool(body.get("stack", True))
+                        base_time = datetime.now(timezone.utc)
+                        active_now, cur_plan = is_user_member_active(user)
+                        if stack and active_now and cur_plan != "lifetime" and user["membership_expires_at"]:
+                            try:
+                                parsed_exp = datetime.strptime(user["membership_expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                                if parsed_exp > base_time:
+                                    base_time = parsed_exp
+                            except Exception:
+                                pass
+                        expires = (base_time + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        trial_flag = 0 if reset_trial else (1 if (plan == "trial" or bool(user["trial_used"])) else 0)
+                        conn.execute(
+                            """
+                            UPDATE users
+                            SET is_member = 1, trial_used = ?, membership_plan = ?,
+                                membership_expires_at = ?, updated_at = ?
+                            WHERE uid = ?
+                            """,
+                            (trial_flag, plan, expires, now_iso, uid),
+                        )
+                    conn.commit()
+                    updated = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+                    self.send_json(200, {"ok": True, "user": serialize_user(conn, updated)})
+                finally:
+                    conn.close()
+            return
+
+        if path == "/api/v1/admin/user/kick":
+            uid = str(body.get("uid", "")).strip()
+            device_id = str(body.get("device_id", "")).strip()
+            kick_all = bool(body.get("kick_all", False))
+            if not uid:
+                self.send_json(400, {"error": "missing_uid", "message": "缺少目标 UID。"})
+                return
+            with _DB_LOCK:
+                conn = get_conn()
+                try:
+                    if kick_all:
+                        removed = conn.execute("DELETE FROM sessions WHERE uid = ?", (uid,)).rowcount
+                    elif device_id:
+                        removed = conn.execute("DELETE FROM sessions WHERE uid = ? AND device_id = ?", (uid, device_id)).rowcount
+                    else:
+                        self.send_json(400, {"error": "missing_device_id", "message": "请指定设备或选择踢出全部。"})
+                        return
+                    conn.commit()
+                    self.send_json(200, {"ok": True, "removed": removed})
+                finally:
+                    conn.close()
+            return
+
+        if path == "/api/v1/admin/user/profile":
+            uid = str(body.get("uid", "")).strip()
+            if not uid:
+                self.send_json(400, {"error": "missing_uid", "message": "缺少目标 UID。"})
+                return
+            with _DB_LOCK:
+                conn = get_conn()
+                try:
+                    user = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+                    if user is None:
+                        self.send_json(404, {"error": "user_not_found", "message": "未找到该用户。"})
+                        return
+                    new_name = str(body.get("username", user["username"])).strip()
+                    new_bio = str(body.get("bio", user["bio"])).strip()[:160]
+                    reset_month = bool(body.get("reset_username_month", False))
+                    if new_name != user["username"]:
+                        ok, err = validate_username(new_name)
+                        if not ok:
+                            self.send_json(400, {"error": "invalid_username", "message": err})
+                            return
+                        clash = conn.execute(
+                            "SELECT uid FROM users WHERE username = ? COLLATE NOCASE AND uid != ?",
+                            (new_name, uid),
+                        ).fetchone()
+                        if clash is not None:
+                            self.send_json(409, {"error": "username_taken", "message": "该用户名已被占用。"})
+                            return
+                    last_month = None if reset_month else user["last_username_change_month"]
+                    conn.execute(
+                        "UPDATE users SET username = ?, bio = ?, last_username_change_month = ?, updated_at = ? WHERE uid = ?",
+                        (new_name, new_bio, last_month, utc_now_iso(), uid),
+                    )
+                    conn.commit()
+                    updated = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+                    self.send_json(200, {"ok": True, "user": serialize_user(conn, updated)})
+                finally:
+                    conn.close()
+            return
+
+        if path == "/api/v1/admin/user/delete":
+            uid = str(body.get("uid", "")).strip()
+            if not uid:
+                self.send_json(400, {"error": "missing_uid", "message": "缺少目标 UID。"})
+                return
+            with _DB_LOCK:
+                conn = get_conn()
+                try:
+                    conn.execute("DELETE FROM sessions WHERE uid = ?", (uid,))
+                    deleted = conn.execute("DELETE FROM users WHERE uid = ?", (uid,)).rowcount
+                    conn.commit()
+                    self.send_json(200, {"ok": True, "deleted": deleted})
+                finally:
+                    conn.close()
+            return
+
+        if path == "/api/v1/admin/settings/version":
+            min_build = int(body.get("min_build", 0) or 0)
+            min_version = str(body.get("min_version", "1.0.0")).strip() or "1.0.0"
+            update_message = str(body.get("update_message", "")).strip()
+            update_url = str(body.get("update_url", "")).strip()
+            policy = save_runtime_version_policy(min_build, min_version, update_message, update_url)
+            self.send_json(200, {"ok": True, "version_policy": policy})
+            return
+
+        self.send_json(404, {"error": "not_found"})
 
 
 def run_server(host: str = HOST, port: int = PORT) -> None:
