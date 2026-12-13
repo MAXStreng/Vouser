@@ -357,7 +357,6 @@ private struct MapCapabilitySettingsPage: View {
     private enum Route: Hashable {
         case credentials(MapCredentialProvider)
         case report(MapCredentialProvider)
-        case hereTransit
     }
 
     let region: MapRegion
@@ -381,31 +380,6 @@ private struct MapCapabilitySettingsPage: View {
             } header: {
                 Label("\(region.title) · \(capability.title)", systemImage: capability.icon)
             }
-            if region == .global && capability == .route {
-                Section {
-                    Button {
-                        route = .hereTransit
-                    } label: {
-                        LabeledContent {
-                            if !settings.keys.hereTransit.trimmed.isEmpty {
-                                Text(L("自定义密钥", "Custom Key"))
-                                    .foregroundStyle(Palette.success)
-                            } else if account.isMember && settings.sources.vouserGlobalRoute {
-                                Text(L("Vouser 配置", "Vouser Config"))
-                                    .foregroundStyle(Palette.success)
-                            } else {
-                                Text(L("未配置", "Not Set"))
-                                    .foregroundStyle(Palette.muted)
-                            }
-                        } label: {
-                            Label("HERE 公交路线", systemImage: "tram.fill")
-                                .foregroundStyle(Palette.ink)
-                        }
-                    }
-                } header: {
-                    Text("海外精准公共交通")
-                }
-            }
             if capability == .baseMap && amapSelected {
                 Section {
                     AmapPrivacyRows()
@@ -423,8 +397,6 @@ private struct MapCapabilitySettingsPage: View {
                 MapCredentialEditor(provider: provider, capability: capability)
             case .report(let provider):
                 MapAvailabilityDetailPage(provider: provider, capability: capability)
-            case .hereTransit:
-                HereTransitKeyEditor()
             }
         }
         .navigationTitle(capability.title)
@@ -788,7 +760,7 @@ private struct MapCredentialEditor: View {
     }
 }
 
-private struct HereTransitKeyEditor: View {
+struct HereTransitKeyEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var settings = MapProviderSettings.shared
     @State private var hereKey = ""

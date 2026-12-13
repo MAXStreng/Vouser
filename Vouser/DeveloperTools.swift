@@ -268,6 +268,26 @@ private struct DeveloperToolsPage: View {
                 } label: {
                     Label("地图服务验证", systemImage: "map")
                 }
+                NavigationLink {
+                    HereTransitKeyEditor()
+                } label: {
+                    LabeledContent {
+                        let keys = MapProviderSettings.shared.keys
+                        let sources = MapProviderSettings.shared.effectiveSources
+                        if !keys.hereTransit.trimmed.isEmpty {
+                            Text(L("自定义密钥", "Custom Key"))
+                                .foregroundStyle(Palette.success)
+                        } else if VouserAccountStore.shared.isMember && sources.vouserGlobalRoute {
+                            Text(L("Vouser 配置", "Vouser Config"))
+                                .foregroundStyle(Palette.success)
+                        } else {
+                            Text(L("未配置", "Not Set"))
+                                .foregroundStyle(Palette.muted)
+                        }
+                    } label: {
+                        Label("海外精准公共交通", systemImage: "tram.fill")
+                    }
+                }
             }
             Section("当前状态") {
                 LabeledContent("版本", value: VouserVersion.label)
@@ -404,7 +424,7 @@ private struct DeveloperMapVerificationPage: View {
     @State private var lastCheckedAt: Date?
 
     private var effectiveSources: MapSourceOptions {
-        account.isMember ? settings.sources : MapSourceOptions.appleOnly
+        settings.effectiveSources
     }
 
     var body: some View {
@@ -412,7 +432,7 @@ private struct DeveloperMapVerificationPage: View {
         Form {
             Section("当前生效配置") {
                 LabeledContent("会员权限") {
-                    Text(account.isMember ? L("Vouser Pro（完整数据源）", "Vouser Pro") : L("非会员（仅 Apple 地图）", "Free (Apple Maps Only)"))
+                    Text(account.isMember ? L("Vouser Pro", "Vouser Pro") : L("免费版", "Free"))
                         .foregroundStyle(account.isMember ? Palette.success : Palette.muted)
                 }
                 LabeledContent("中国大陆底图", value: enabledLabel(region: .mainland, capability: .baseMap))
@@ -420,14 +440,12 @@ private struct DeveloperMapVerificationPage: View {
                 LabeledContent("全球底图", value: enabledLabel(region: .global, capability: .baseMap))
                 LabeledContent("全球路线", value: enabledLabel(region: .global, capability: .route))
                 LabeledContent("海外 HERE 公交") {
-                    if !account.isMember {
-                        Text("未启用（仅会员）").foregroundStyle(Palette.muted)
-                    } else if !settings.keys.hereTransit.trimmed.isEmpty {
+                    if !settings.keys.hereTransit.trimmed.isEmpty {
                         Text("自定义密钥").foregroundStyle(Palette.success)
-                    } else if effectiveSources.vouserGlobalRoute {
+                    } else if account.isMember && effectiveSources.vouserGlobalRoute {
                         Text("Vouser 配置").foregroundStyle(Palette.success)
                     } else {
-                        Text("未启用").foregroundStyle(Palette.muted)
+                        Text("未配置").foregroundStyle(Palette.muted)
                     }
                 }
             }

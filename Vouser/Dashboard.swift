@@ -2237,13 +2237,13 @@ private struct TripAlbumPage: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomLeading) {
                 if let lead = group.photos.first {
-                    TripAlbumThumb(item: lead, maxPixel: 520)
+                    TripAlbumThumb(item: lead, maxPixel: 520, square: false)
                         .frame(height: 136)
                         .frame(maxWidth: .infinity)
-                        .clipped()
                 } else {
                     group.tint.opacity(0.18)
                         .frame(height: 136)
+                        .frame(maxWidth: .infinity)
                 }
 
                 LinearGradient(colors: [.clear, Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
@@ -2296,9 +2296,8 @@ private struct TripAlbumPage: View {
                     }
                 } label: {
                     ZStack(alignment: .topTrailing) {
-                        TripAlbumThumb(item: item, maxPixel: 360)
-                            .aspectRatio(1, contentMode: .fill)
-                            .clipShape(.rect(cornerRadius: 12))
+                        TripAlbumThumb(item: item, maxPixel: 360, square: true)
+                            .clipShape(.rect(cornerRadius: 12, style: .continuous))
                         if isSelecting {
                             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                 .font(.title3.weight(.semibold))
@@ -2315,7 +2314,7 @@ private struct TripAlbumPage: View {
                     }
                     .overlay {
                         if isSelecting && selected {
-                            RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.accent, lineWidth: 2.5)
+                            RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.accent, lineWidth: 2.5)
                         }
                     }
                 }
@@ -2388,25 +2387,15 @@ private struct TripAlbumPage: View {
     }
 
     private var emptyAlbumState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "photo.on.rectangle.angled")
-                .font(.system(size: 38, weight: .medium))
-                .foregroundStyle(Palette.accent)
-                .frame(width: 72, height: 72)
-                .background(Palette.accent.opacity(isDark ? 0.22 : 0.12), in: .rect(cornerRadius: 22))
-            VStack(spacing: 6) {
-                Text("还没有旅行照片")
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(Palette.ink)
-                Text("支持批量导入相册照片或现场拍摄，系统会根据照片 GPS 位置自动匹配对应行程地点并分类归档。")
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center)
-            }
+        EmptyTravelState(icon: "photo.on.rectangle.angled",
+                         message: "还没有旅行照片",
+                         actionTitle: "拍摄照片",
+                         actionIcon: "camera") {
+            CameraPermission.requestAndPresent(
+                onReady: { showingCamera = true },
+                onIssue: { cameraIssue = $0 }
+            )
         }
-        .padding(24)
-        .frame(maxWidth: .infinity)
-        .travelPanel(radius: 24)
     }
 
     @MainActor
@@ -2525,7 +2514,7 @@ private struct TripAlbumGroupDetailPage: View {
                             )
                         }
                     } else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                             ForEach(photos) { item in
                                 let selected = selectedIDs.contains(item.id)
                                 Button {
@@ -2536,15 +2525,20 @@ private struct TripAlbumGroupDetailPage: View {
                                     }
                                 } label: {
                                     ZStack(alignment: .topTrailing) {
-                                        TripAlbumThumb(item: item, maxPixel: 360)
-                                            .aspectRatio(1, contentMode: .fill)
-                                            .clipShape(.rect(cornerRadius: 12))
+                                        TripAlbumThumb(item: item, maxPixel: 360, square: true)
+                                            .clipShape(.rect(cornerRadius: 12, style: .continuous))
                                         if isSelecting {
                                             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                                 .font(.title3.weight(.semibold))
                                                 .foregroundStyle(selected ? Palette.accent : .white)
                                                 .shadow(radius: 2)
                                                 .padding(6)
+                                        }
+                                    }
+                                    .overlay {
+                                        if isSelecting && selected {
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .strokeBorder(Palette.accent, lineWidth: 2.5)
                                         }
                                     }
                                 }
@@ -2663,19 +2657,32 @@ private struct TripAlbumGroupDetailPage: View {
 private struct TripAlbumThumb: View {
     let item: TripPhotoItem
     var maxPixel: Int = 360
+    var square: Bool = true
     @State private var albumStore = TripAlbumStore.shared
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
+        Group {
+            if square {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .overlay {
             if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+                    .allowsHitTesting(false)
             } else {
                 Palette.muted.opacity(0.12)
             }
         }
+        .clipped()
+        .contentShape(.rect)
         .task(id: item.id) {
             image = albumStore.thumbnail(for: item, maxPixel: maxPixel)
         }

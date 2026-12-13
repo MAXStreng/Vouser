@@ -133,11 +133,6 @@ struct FloatingLabelField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Palette.surface.opacity(isDisabled ? 0.45 : 0.78))
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: isFocused ? 1.35 : 0.8)
-
                 // Floating label header row
                 HStack(spacing: 6) {
                     Text(LocalizedStringKey(title))
@@ -171,14 +166,21 @@ struct FloatingLabelField: View {
                     .submitLabel(submitLabel)
                     .disabled(isDisabled)
                     .onSubmit { onSubmit?() }
-                    .frame(minHeight: 22, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                     .padding(.leading, 13)
                     .padding(.trailing, trailingContentInset)
                     .padding(.top, 24)
                     .padding(.bottom, 10)
             }
-            .frame(height: axis == .vertical ? nil : 58)
-            .frame(minHeight: axis == .vertical ? 88 : 58)
+            .frame(maxWidth: .infinity, minHeight: axis == .vertical ? 92 : 58, maxHeight: axis == .vertical ? nil : 58, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Palette.surface.opacity(isDisabled ? 0.45 : 0.82))
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: isFocused ? 1.4 : 1.0)
+            }
             .overlay(alignment: .trailing) {
                 if isSecure {
                     Button {
@@ -211,9 +213,12 @@ struct FloatingLabelField: View {
                     .padding(.horizontal, 4)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 2)
+        .padding(.horizontal, 1)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+        .listRowInsets(EdgeInsets(top: 6, leading: 2, bottom: 6, trailing: 2))
     }
 
     @ViewBuilder
