@@ -1403,6 +1403,27 @@ struct AuthGateView: View {
             } message: {
                 Text(store.kickedOutNotice ?? "")
             }
+            .alert(
+                (registerFeedback != nil && !registerFeedbackIsError) ? L("验证码已发送", "Code Sent") : L("提示", "Notice"),
+                isPresented: Binding(
+                    get: { (localValidationError ?? store.authError ?? registerFeedback) != nil },
+                    set: {
+                        if !$0 {
+                            localValidationError = nil
+                            store.authError = nil
+                            registerFeedback = nil
+                        }
+                    }
+                )
+            ) {
+                Button("好", role: .cancel) {
+                    localValidationError = nil
+                    store.authError = nil
+                    registerFeedback = nil
+                }
+            } message: {
+                Text(localValidationError ?? store.authError ?? registerFeedback ?? "")
+            }
             .sheet(isPresented: $showingForgotPassword) {
                 ForgotPasswordSheet(initialEmail: accountInput)
             }
@@ -1475,42 +1496,29 @@ struct AuthGateView: View {
 
     private var accountFormCard: some View {
         VStack(spacing: 12) {
-            if isRegisterMode {
-                HStack(spacing: 10) {
-                    FloatingLabelField(
-                        title: L("邮箱", "Email"),
-                        text: $accountInput,
-                        keyboard: .emailAddress,
-                        autocapitalization: .never,
-                        disableAutocorrection: true,
-                        submitLabel: .next
-                    )
-                    Button {
-                        Task { await sendRegisterCode() }
-                    } label: {
-                        Text(registerCooldown > 0 ? "\(registerCooldown)s" : L("获取验证码", "Send Code"))
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minWidth: 92)
-                            .frame(height: 58)
-                    }
-                    .buttonStyle(.glass)
-                    .disabled(sendingRegisterCode || registerCooldown > 0 || accountInput.trimmed.isEmpty)
+            FloatingLabelField(
+                title: L("邮箱", "Email"),
+                text: $accountInput,
+                keyboard: .emailAddress,
+                autocapitalization: .never,
+                disableAutocorrection: true,
+                submitLabel: .next
+            )
+            .onChange(of: accountInput) { _, _ in
+                if isRegisterMode && (registerOtpState != .idle || !registerCode.isEmpty) {
+                    registerOtpState = .idle
+                    registerCode = ""
                 }
-                .onChange(of: accountInput) { _, _ in
-                    if registerOtpState != .idle || !registerCode.isEmpty {
-                        registerOtpState = .idle
-                        registerCode = ""
-                    }
-                }
+            }
 
+            if isRegisterMode {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text("邮箱验证码")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Palette.muted)
-                        Spacer()
                         if registerOtpState == .verifying {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 4) {
                                 ProgressView().controlSize(.mini)
                                 Text("校验中…")
                                     .font(.caption2.weight(.medium))
@@ -1521,31 +1529,38 @@ struct AuthGateView: View {
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Palette.success)
                         }
+                        Spacer(minLength: 4)
+                        let sendDisabled = sendingRegisterCode || registerCooldown > 0 || accountInput.trimmed.isEmpty
+                        Button {
+                            Task { await sendRegisterCode() }
+                        } label: {
+                            Text(registerCooldown > 0 ? "\(registerCooldown)s" : L("获取验证码", "Send Code"))
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(sendDisabled ? Palette.muted : Palette.accent)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(
+                                    (sendDisabled ? Palette.surface.opacity(0.6) : Palette.accent.opacity(0.14)),
+                                    in: .capsule
+                                )
+                                .overlay {
+                                    Capsule().strokeBorder(
+                                        sendDisabled ? Palette.edge : Palette.accent.opacity(0.35),
+                                        lineWidth: 0.8
+                                    )
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(sendDisabled)
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 2)
 
                     VerificationCodeBoxesView(code: $registerCode, state: $registerOtpState) { entered in
                         Task { await verifyRegisterCode(entered) }
                     }
                 }
                 .padding(.vertical, 2)
-
-                if let registerFeedback {
-                    Text(registerFeedback)
-                        .font(.caption)
-                        .foregroundStyle(registerFeedbackIsError ? Palette.danger : Palette.success)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
-                }
-            } else {
-                FloatingLabelField(
-                    title: L("邮箱", "Email"),
-                    text: $accountInput,
-                    keyboard: .emailAddress,
-                    autocapitalization: .never,
-                    disableAutocorrection: true,
-                    submitLabel: .next
-                )
             }
 
             FloatingLabelField(
@@ -1577,14 +1592,6 @@ struct AuthGateView: View {
                     .foregroundStyle(Palette.accent)
                 }
                 .padding(.horizontal, 2)
-            }
-
-            if let message = localValidationError ?? store.authError {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(Palette.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
             }
 
             Button {
@@ -1678,9 +1685,11 @@ struct AuthGateView: View {
         localValidationError = nil
         registerOtpState = .verifying
         let (ok, msg) = await store.verifyEmailCode(email: accountInput, code: entered, purpose: "register")
-        registerFeedbackIsError = !ok
-        registerFeedback = msg
         registerOtpState = ok ? .success : .error
+        if !ok {
+            registerFeedbackIsError = true
+            registerFeedback = msg
+        }
     }
 
     private func submitAccountAuth() {
@@ -1744,34 +1753,21 @@ private struct ForgotPasswordSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    HStack(spacing: 10) {
-                        FloatingLabelField(
-                            title: L("注册邮箱", "Registered Email"),
-                            text: $email,
-                            keyboard: .emailAddress,
-                            autocapitalization: .never,
-                            disableAutocorrection: true
-                        )
-                        Button {
-                            Task { await sendCode() }
-                        } label: {
-                            Text(cooldown > 0 ? "\(cooldown)s" : L("获取验证码", "Send Code"))
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minWidth: 92)
-                                .frame(height: 58)
-                        }
-                        .buttonStyle(.glass)
-                        .disabled(sendingCode || cooldown > 0 || email.trimmed.isEmpty)
-                    }
+                    FloatingLabelField(
+                        title: L("注册邮箱", "Registered Email"),
+                        text: $email,
+                        keyboard: .emailAddress,
+                        autocapitalization: .never,
+                        disableAutocorrection: true
+                    )
 
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack {
+                        HStack(spacing: 8) {
                             Text("邮箱验证码")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(Palette.muted)
-                            Spacer()
                             if otpState == .verifying {
-                                HStack(spacing: 6) {
+                                HStack(spacing: 4) {
                                     ProgressView().controlSize(.mini)
                                     Text("校验中…")
                                         .font(.caption2.weight(.medium))
@@ -1782,8 +1778,32 @@ private struct ForgotPasswordSheet: View {
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(Palette.success)
                             }
+                            Spacer(minLength: 4)
+                            let sendDisabled = sendingCode || cooldown > 0 || email.trimmed.isEmpty
+                            Button {
+                                Task { await sendCode() }
+                            } label: {
+                                Text(cooldown > 0 ? "\(cooldown)s" : L("获取验证码", "Send Code"))
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(sendDisabled ? Palette.muted : Palette.accent)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        (sendDisabled ? Palette.surface.opacity(0.6) : Palette.accent.opacity(0.14)),
+                                        in: .capsule
+                                    )
+                                    .overlay {
+                                        Capsule().strokeBorder(
+                                            sendDisabled ? Palette.edge : Palette.accent.opacity(0.35),
+                                            lineWidth: 0.8
+                                        )
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(sendDisabled)
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 2)
 
                         VerificationCodeBoxesView(code: $code, state: $otpState) { entered in
                             Task { await verifyEnteredCode(entered) }
@@ -1806,14 +1826,6 @@ private struct ForgotPasswordSheet: View {
                         autocapitalization: .never,
                         disableAutocorrection: true
                     )
-
-                    if let feedbackMessage {
-                        Text(feedbackMessage)
-                            .font(.caption)
-                            .foregroundStyle(feedbackIsError ? Palette.danger : Palette.success)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
-                    }
 
                     Button {
                         Task { await submitReset() }
@@ -1843,6 +1855,14 @@ private struct ForgotPasswordSheet: View {
             }
             .onAppear {
                 if email.isEmpty { email = initialEmail.trimmed }
+            }
+            .alert(feedbackIsError ? L("提示", "Notice") : L("验证码已发送", "Code Sent"), isPresented: Binding(
+                get: { feedbackMessage != nil },
+                set: { if !$0 { feedbackMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { feedbackMessage = nil }
+            } message: {
+                Text(feedbackMessage ?? "")
             }
             .alert("密码已重置", isPresented: $resetSucceeded) {
                 Button("去登录") { dismiss() }
@@ -1877,9 +1897,11 @@ private struct ForgotPasswordSheet: View {
         feedbackMessage = nil
         otpState = .verifying
         let (ok, msg) = await store.verifyEmailCode(email: email, code: entered, purpose: "reset")
-        feedbackIsError = !ok
-        feedbackMessage = msg
         otpState = ok ? .success : .error
+        if !ok {
+            feedbackIsError = true
+            feedbackMessage = msg
+        }
     }
 
     private func submitReset() async {
@@ -1895,14 +1917,16 @@ private struct ForgotPasswordSheet: View {
             return
         }
         let (ok, msg) = await store.resetPassword(email: email, code: code, newPassword: newPassword)
-        feedbackIsError = !ok
-        feedbackMessage = msg
         if ok {
             if otpState != .success { otpState = .success }
             try? await Task.sleep(for: .milliseconds(900))
             resetSucceeded = true
-        } else if msg.contains("验证码") || msg.lowercased().contains("code") {
-            otpState = .error
+        } else {
+            feedbackIsError = true
+            feedbackMessage = msg
+            if msg.contains("验证码") || msg.lowercased().contains("code") {
+                otpState = .error
+            }
         }
     }
 }
@@ -1943,14 +1967,6 @@ struct ChangePasswordSheet: View {
                         disableAutocorrection: true
                     )
 
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(Palette.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
-                    }
-
                     Button {
                         Task { await submit() }
                     } label: {
@@ -1976,6 +1992,14 @@ struct ChangePasswordSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
+            }
+            .alert("提示", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
             }
             .alert("密码已修改", isPresented: $succeeded) {
                 Button("好") { dismiss() }
@@ -2142,14 +2166,6 @@ struct MembershipPromoSheet: View {
                         planSelectorGrid
                     }
 
-                    if let actionError {
-                        Text(actionError)
-                            .font(.caption)
-                            .foregroundStyle(Palette.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
-                    }
-
                     VStack(spacing: 10) {
                         if isLifetime {
                             HStack(spacing: 8) {
@@ -2223,6 +2239,14 @@ struct MembershipPromoSheet: View {
                     }
                     .labelStyle(.iconOnly)
                 }
+            }
+            .alert("提示", isPresented: Binding(
+                get: { actionError != nil },
+                set: { if !$0 { actionError = nil } }
+            )) {
+                Button("好", role: .cancel) { actionError = nil }
+            } message: {
+                Text(actionError ?? "")
             }
         }
     }

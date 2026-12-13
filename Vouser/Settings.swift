@@ -230,14 +230,6 @@ private struct AccountSettingsPage: View {
                     .padding(.vertical, 6)
                 }
             }
-
-            if let actionError {
-                Section {
-                    Text(actionError)
-                        .font(.footnote)
-                        .foregroundStyle(Palette.danger)
-                }
-            }
         }
         .settingsPage("账户信息")
         .refreshable { await account.refreshSession() }
@@ -270,6 +262,14 @@ private struct AccountSettingsPage: View {
             if let target = deviceToKick {
                 Text("「\(target.deviceName)」将立即下线，需要重新登录才能使用。")
             }
+        }
+        .alert("提示", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("好", role: .cancel) { actionError = nil }
+        } message: {
+            Text(actionError ?? "")
         }
         .alert("退出当前账号？", isPresented: $confirmingSignOut) {
             Button("取消", role: .cancel) {}
@@ -2115,22 +2115,37 @@ struct VouserOnboardingView: View {
             .allowsHitTesting(false)
             .animation(motion, value: step)
 
-            ScrollView {
-                VStack(spacing: 20) {
-                    stepContent(gate: gate)
-                        .id(step)
-                        .transition(.travelStep(direction: direction, reduceMotion: reduceMotion))
+            VStack(spacing: 0) {
+                topBar
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 20) {
+                            Color.clear
+                                .frame(height: 0)
+                                .id("onboardingTop")
+
+                            stepContent(gate: gate)
+                                .id(step)
+                                .transition(.travelStep(direction: direction, reduceMotion: reduceMotion))
+
+                            bottomActionBar(gate: gate)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 10)
+                        .padding(.bottom, 34)
+                        .frame(maxWidth: 640)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: step) { _, _ in
+                        withAnimation(.snappy(duration: 0.25)) {
+                            proxy.scrollTo("onboardingTop", anchor: .top)
+                        }
+                    }
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 28)
-                .frame(maxWidth: 640)
-                .frame(maxWidth: .infinity)
             }
-            .scrollIndicators(.hidden)
         }
-        .safeAreaInset(edge: .top) { topBar }
-        .safeAreaInset(edge: .bottom) { bottomActionBar(gate: gate) }
         .sensoryFeedback(.selection, trigger: hapticTick)
         .sensoryFeedback(.success, trigger: successTick)
         .task {
@@ -2773,38 +2788,26 @@ struct VouserOnboardingView: View {
     }
 
     private func bottomActionBar(gate: OnboardingPermissionGate) -> some View {
-        VStack(spacing: 8) {
-            if !canProceedCurrentStep {
-                Text(LocalizedStringKey(step == .welcome ? "请先阅读并勾选同意 Vouser 隐私与条款及高德底图授权后继续" : "需先开启当前步骤所需权限后才能进入下一步"))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center)
-            }
-
-            Button {
-                handlePrimaryButton(gate: gate)
-            } label: {
-                HStack(spacing: 8) {
-                    Text(primaryButtonTitle(gate: gate))
-                        .font(.headline)
-                    if canProceedCurrentStep && step != .ready {
-                        Image(systemName: "arrow.right")
-                            .font(.subheadline.weight(.bold))
-                    }
+        Button {
+            handlePrimaryButton(gate: gate)
+        } label: {
+            HStack(spacing: 8) {
+                Text(primaryButtonTitle(gate: gate))
+                    .font(.headline)
+                if canProceedCurrentStep && step != .ready {
+                    Image(systemName: "arrow.right")
+                        .font(.subheadline.weight(.bold))
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
             }
-            .buttonStyle(.glassProminent)
-            .tint(Palette.buttonFill)
-            .disabled(permissions.requesting || (!isReplay && step == .welcome && !(gate.termsAccepted && gate.amapConsentGranted)))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
-        .frame(maxWidth: 640)
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.glassProminent)
+        .tint(Palette.buttonFill)
+        .disabled(permissions.requesting || (!isReplay && step == .welcome && !(gate.termsAccepted && gate.amapConsentGranted)))
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     private func primaryButtonTitle(gate: OnboardingPermissionGate) -> String {

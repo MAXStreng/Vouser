@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        Task { @MainActor in GlobalKeyboardDismissManager.shared.install() }
         return true
     }
 
@@ -83,6 +84,7 @@ struct VouserApp: App {
                 AuthGateView(allowsDismiss: true)
             }
             .task {
+                GlobalKeyboardDismissManager.shared.install()
                 DeveloperModeSession.shared.lock()
                 account.enforceNonMemberDefaults()
                 await account.loadAuthConfig()

@@ -317,14 +317,6 @@ struct ProfileEditor: View {
                 } else {
                     displayCard
                 }
-
-                if let saveError {
-                    Text(saveError)
-                        .font(.footnote)
-                        .foregroundStyle(Palette.danger)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
-                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 30)
@@ -405,6 +397,14 @@ struct ProfileEditor: View {
                     }
                 }
             )
+        }
+        .alert("提示", isPresented: Binding(
+            get: { saveError != nil },
+            set: { if !$0 { saveError = nil } }
+        )) {
+            Button("好", role: .cancel) { saveError = nil }
+        } message: {
+            Text(saveError ?? "")
         }
         .alert("无法读取这张照片", isPresented: $photoFailed) {
             Button("好", role: .cancel) {}

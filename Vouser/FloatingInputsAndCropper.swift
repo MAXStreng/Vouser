@@ -1,6 +1,100 @@
 import SwiftUI
 import UIKit
 
+/// Coordinates tap-outside-to-dismiss-keyboard across every window & sheet in the app
+/// without interfering with buttons, toggles, scroll views, or text inputs.
+@MainActor
+final class GlobalKeyboardDismissManager: NSObject, UIGestureRecognizerDelegate {
+    static let shared = GlobalKeyboardDismissManager()
+
+    private var installed = false
+    private var suppressUntil: TimeInterval = 0
+    private var attachedWindows = NSHashTable<UIWindow>.weakObjects()
+
+    func suppressBriefly(_ duration: TimeInterval = 0.20) {
+        suppressUntil = max(suppressUntil, ProcessInfo.processInfo.systemUptime + duration)
+    }
+
+    func install() {
+        attachToCurrentWindows()
+        guard !installed else { return }
+        installed = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidActivate(_:)),
+            name: UIWindow.didBecomeVisibleNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidActivate(_:)),
+            name: UIWindow.didBecomeKeyNotification,
+            object: nil
+        )
+    }
+
+    @objc private func windowDidActivate(_ note: Notification) {
+        if let window = note.object as? UIWindow {
+            attach(to: window)
+        } else {
+            attachToCurrentWindows()
+        }
+    }
+
+    private func attachToCurrentWindows() {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                attach(to: window)
+            }
+        }
+    }
+
+    private func attach(to window: UIWindow) {
+        guard !attachedWindows.contains(window) else { return }
+        // Skip system keyboard / remote keyboard windows
+        let className = String(describing: type(of: window))
+        if className.contains("RemoteKeyboard") || className.contains("TextEffects") {
+            return
+        }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleBackgroundTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        window.addGestureRecognizer(tap)
+        attachedWindows.add(window)
+    }
+
+    @objc private func handleBackgroundTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        guard ProcessInfo.processInfo.systemUptime >= suppressUntil else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        MainActor.assumeIsolated {
+            var current = touch.view
+            while let view = current {
+                if view is UITextField || view is UITextView || view is UISearchBar {
+                    return false
+                }
+                let typeName = String(describing: type(of: view))
+                if typeName.contains("UIText") || typeName.contains("Keyboard") {
+                    return false
+                }
+                current = view.superview
+            }
+            return true
+        }
+    }
+
+    nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                                       shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+
 /// Floating-label text/secure input field.
 /// When empty and unfocused, the label rests inside the box; once focused or non-empty,
 /// it smoothly shrinks to the top edge of the box and stays visible permanently.
@@ -88,6 +182,7 @@ struct FloatingLabelField: View {
             .overlay(alignment: .trailing) {
                 if isSecure {
                     Button {
+                        GlobalKeyboardDismissManager.shared.suppressBriefly()
                         revealSecret.toggle()
                     } label: {
                         Image(systemName: revealSecret ? "eye.slash" : "eye")
@@ -103,6 +198,7 @@ struct FloatingLabelField: View {
             .contentShape(.rect(cornerRadius: 14))
             .onTapGesture {
                 guard !isDisabled else { return }
+                GlobalKeyboardDismissManager.shared.suppressBriefly()
                 isFocused = true
             }
             .animation(.snappy(duration: 0.22, extraBounce: 0), value: isFloated)
@@ -580,6 +676,7 @@ struct VerificationCodeBoxesView: View {
         .contentShape(.rect)
         .onTapGesture {
             guard state != .success else { return }
+            GlobalKeyboardDismissManager.shared.suppressBriefly()
             isFocused = true
         }
         .onChange(of: state) { _, newState in
