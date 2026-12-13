@@ -11,6 +11,14 @@ import UIKit
 enum VouserServerConfig {
     static let baseURL = URL(string: "http://95.40.221.63:8080")!
     static let maxDevicesPerUID = 3
+
+    static var currentBuild: Int {
+        Int((Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "0") ?? 0
+    }
+
+    static var currentVersion: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.0"
+    }
 }
 
 enum EmailValidator {
@@ -291,6 +299,10 @@ final class VouserAccountStore {
     private static let tokenFallbackKey = "vouserSessionTokenFallbackV1"
     private static let initialLoginDoneKey = "vouserHasCompletedInitialLoginV1"
     private static let localRegistryKey = "vouserLocalAccountRegistryV1"
+    private static let minBuildKey = "vouserMinRequiredBuildV1"
+    private static let minVersionKey = "vouserMinRequiredVersionV1"
+    private static let updateMessageKey = "vouserForceUpdateMessageV1"
+    private static let updateURLKey = "vouserForceUpdateURLV1"
 
     private(set) var deviceID: String
     private(set) var sessionToken: String
@@ -300,6 +312,10 @@ final class VouserAccountStore {
     private(set) var serverCapabilities = AuthServerCapabilities()
     private(set) var isBusy = false
     private(set) var usingOfflineFallback = false
+    private(set) var minRequiredBuild: Int
+    private(set) var minRequiredVersion: String
+    private(set) var forceUpdateMessage: String
+    private(set) var forceUpdateURL: String
 
     var authError: String?
     var kickedOutNotice: String?
@@ -311,6 +327,9 @@ final class VouserAccountStore {
     private var isRefreshingSession = false
     private var heartbeatTask: Task<Void, Never>?
 
+    var requiresForceUpdate: Bool {
+        minRequiredBuild > 0 && VouserServerConfig.currentBuild > 0 && minRequiredBuild > VouserServerConfig.currentBuild
+    }
     var isAuthenticated: Bool { currentUser != nil && !sessionToken.isEmpty }
     var isMember: Bool { currentUser?.isMember == true }
     var uid: String { currentUser?.uid ?? "" }
@@ -344,6 +363,10 @@ final class VouserAccountStore {
         }
         appleRealUserID = Self.readKeychain(Self.appleUserIDAccount)
         hasCompletedInitialLogin = UserDefaults.standard.bool(forKey: Self.initialLoginDoneKey)
+        minRequiredBuild = UserDefaults.standard.integer(forKey: Self.minBuildKey)
+        minRequiredVersion = UserDefaults.standard.string(forKey: Self.minVersionKey) ?? ""
+        forceUpdateMessage = UserDefaults.standard.string(forKey: Self.updateMessageKey) ?? ""
+        forceUpdateURL = UserDefaults.standard.string(forKey: Self.updateURLKey) ?? ""
         if let data = UserDefaults.standard.data(forKey: Self.userDefaultsKey),
            let decoded = try? JSONDecoder().decode(VouserUserAccount.self, from: data) {
             currentUser = decoded
@@ -415,9 +438,29 @@ final class VouserAccountStore {
             serverCapabilities = AuthServerCapabilities(
                 appleStrictVerify: (json["apple_strict_verify"] as? Bool) ?? false
             )
+            applyVersionPolicy(from: json)
         } catch {
-            // Keep default capabilities when offline
+            // Keep persisted version policy & capabilities when offline
         }
+    }
+
+    private func applyVersionPolicy(from json: [String: Any]) {
+        guard let serverMin = json["min_build"] as? Int, serverMin > 0 else { return }
+        let serverVersion = (json["min_version"] as? String)?.trimmed ?? ""
+        let message = (json["update_message"] as? String)?.trimmed
+            ?? (json["message"] as? String)?.trimmed
+            ?? ""
+        let url = (json["update_url"] as? String)?.trimmed ?? ""
+
+        minRequiredBuild = serverMin
+        minRequiredVersion = serverVersion
+        if !message.isEmpty { forceUpdateMessage = message }
+        forceUpdateURL = url
+
+        UserDefaults.standard.set(serverMin, forKey: Self.minBuildKey)
+        UserDefaults.standard.set(serverVersion, forKey: Self.minVersionKey)
+        UserDefaults.standard.set(forceUpdateMessage, forKey: Self.updateMessageKey)
+        UserDefaults.standard.set(url, forKey: Self.updateURLKey)
     }
 
     func generateAppleNonce() -> (raw: String, sha256: String) {
@@ -856,12 +899,17 @@ final class VouserAccountStore {
         var req = URLRequest(url: VouserServerConfig.baseURL.appendingPathComponent(path))
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(String(VouserServerConfig.currentBuild), forHTTPHeaderField: "X-Vouser-Build")
+        req.setValue(VouserServerConfig.currentVersion, forHTTPHeaderField: "X-Vouser-Version")
         if auth && !sessionToken.isEmpty {
             req.setValue("Bearer \(sessionToken)", forHTTPHeaderField: "Authorization")
         }
         let (data, response) = try await urlSession.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if code == 426 || (obj["error"] as? String) == "version_unsupported" {
+            applyVersionPolicy(from: obj)
+        }
         return (code, obj)
     }
 
@@ -870,6 +918,8 @@ final class VouserAccountStore {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(String(VouserServerConfig.currentBuild), forHTTPHeaderField: "X-Vouser-Build")
+        req.setValue(VouserServerConfig.currentVersion, forHTTPHeaderField: "X-Vouser-Version")
         if auth && !sessionToken.isEmpty {
             req.setValue("Bearer \(sessionToken)", forHTTPHeaderField: "Authorization")
         }
@@ -877,6 +927,9 @@ final class VouserAccountStore {
         let (data, response) = try await urlSession.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if code == 426 || (obj["error"] as? String) == "version_unsupported" {
+            applyVersionPolicy(from: obj)
+        }
         return (code, obj)
     }
 
@@ -2222,6 +2275,105 @@ struct MembershipPromoSheet: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+}
+
+// MARK: - Full-Screen Unclosable Force Update Gate
+
+struct ForceUpdateBlockingView: View {
+    @Environment(\.openURL) private var openURL
+    @State private var account = VouserAccountStore.shared
+    @State private var checking = false
+
+    private var messageText: String {
+        if !account.forceUpdateMessage.trimmed.isEmpty {
+            return account.forceUpdateMessage
+        }
+        let target = account.minRequiredVersion.trimmed.isEmpty ? "1.0.0" : account.minRequiredVersion
+        return L("当前版本已停用，请更新至 Vouser \(target) 及以上版本后继续使用。",
+                 "This version is no longer supported. Please update to Vouser \(target) or later to continue.")
+    }
+
+    var body: some View {
+        let _ = LanguageManager.shared.current
+        VStack(spacing: 22) {
+            Spacer()
+
+            Image("VouserBrand")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 72, height: 72)
+                .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                .accessibilityHidden(true)
+
+            VStack(spacing: 10) {
+                Text("需要更新版本")
+                    .font(.title.bold())
+                    .foregroundStyle(Palette.ink)
+                Text(messageText)
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+            }
+
+            VStack(spacing: 8) {
+                LabeledContent("当前版本") {
+                    Text("\(VouserServerConfig.currentVersion) (\(VouserServerConfig.currentBuild))")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(Palette.muted)
+                }
+                LabeledContent("最低要求") {
+                    let ver = account.minRequiredVersion.trimmed.isEmpty ? "1.0.0" : account.minRequiredVersion
+                    Text("\(ver) (\(account.minRequiredBuild))")
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(Palette.accent)
+                }
+            }
+            .padding(16)
+            .travelPanel(radius: 20)
+
+            VStack(spacing: 10) {
+                if let url = URL(string: account.forceUpdateURL), !account.forceUpdateURL.trimmed.isEmpty {
+                    Button {
+                        openURL(url)
+                    } label: {
+                        Text("前往更新")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Palette.buttonFill)
+                }
+
+                Button {
+                    Task {
+                        checking = true
+                        await account.loadAuthConfig()
+                        checking = false
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if checking { ProgressView().controlSize(.small) }
+                        Text("重新检查")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.glass)
+                .disabled(checking)
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 26)
+        .frame(maxWidth: 460)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { TravelBackground() }
+        .interactiveDismissDisabled(true)
     }
 }
 

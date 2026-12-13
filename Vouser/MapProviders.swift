@@ -60,8 +60,12 @@ enum VouserMapProxy {
         guard let url = address.url else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 12)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if usesProxy && !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if usesProxy {
+            req.setValue(String(VouserServerConfig.currentBuild), forHTTPHeaderField: "X-Vouser-Build")
+            req.setValue(VouserServerConfig.currentVersion, forHTTPHeaderField: "X-Vouser-Version")
+            if !token.isEmpty {
+                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
         }
         return req
     }

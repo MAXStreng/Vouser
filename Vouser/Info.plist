@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>VouserReleaseChannel</key>
-    <string>Beta</string>
+    <string></string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>在行程地图中查看你当前所在的位置。</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

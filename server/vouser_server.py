@@ -41,6 +41,15 @@ MIN_PASSWORD_LEN = 6
 APPLE_CLIENT_ID = os.environ.get("VOUSER_APPLE_CLIENT_ID", "com.albertmc.vouser").strip() or "com.albertmc.vouser"
 APPLE_STRICT_VERIFY = os.environ.get("VOUSER_APPLE_STRICT_VERIFY", "0").strip() == "1"
 
+MIN_CLIENT_BUILD = int(os.environ.get("VOUSER_MIN_BUILD", "44") or "44")
+MIN_CLIENT_VERSION = os.environ.get("VOUSER_MIN_VERSION", "1.0.0").strip() or "1.0.0"
+UPDATE_MESSAGE = (
+    os.environ.get("VOUSER_UPDATE_MESSAGE", "").strip()
+    or f"当前版本已停用，请更新至 Vouser {MIN_CLIENT_VERSION} 及以上版本后继续使用。"
+)
+UPDATE_URL = os.environ.get("VOUSER_UPDATE_URL", "").strip()
+CLIENT_BUILD_UA_REGEX = re.compile(r"\bVouser/(\d+)\b", re.IGNORECASE)
+
 _DB_LOCK = threading.Lock()
 _APPLE_JWKS_CACHE: dict[str, Any] = {"fetched_at": 0.0, "keys": []}
 
@@ -594,20 +603,64 @@ class VouserHandler(BaseHTTPRequestHandler):
         conn.execute("UPDATE sessions SET last_active_at = ? WHERE token = ?", (utc_now_iso(), token))
         return user, session
 
+    def extract_client_build(self) -> int | None:
+        raw_header = (self.headers.get("X-Vouser-Build") or "").strip()
+        if raw_header.isdigit():
+            return int(raw_header)
+        ua = self.headers.get("User-Agent") or ""
+        match = CLIENT_BUILD_UA_REGEX.search(ua)
+        if match:
+            try:
+                return int(match.group(1))
+            except ValueError:
+                return None
+        return None
+
+    def reject_if_outdated_client(self, path: str) -> bool:
+        if MIN_CLIENT_BUILD <= 0:
+            return False
+        client_build = self.extract_client_build()
+        if client_build is None or client_build >= MIN_CLIENT_BUILD:
+            return False
+        payload = {
+            "error": "version_unsupported",
+            "min_build": MIN_CLIENT_BUILD,
+            "min_version": MIN_CLIENT_VERSION,
+            "update_url": UPDATE_URL,
+            "message": UPDATE_MESSAGE,
+        }
+        # Legacy Beta builds (< 44) force-logout immediately when /api/v1/user/me returns 401.
+        status = 401 if (path == "/api/v1/user/me" and client_build < 44) else 426
+        self.send_json(status, payload)
+        return True
+
     def do_OPTIONS(self) -> None:
         self.send_json(200, {"ok": True})
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path.rstrip("/")
         if path == "/health" or path == "":
-            self.send_json(200, {"ok": True, "service": "vouser-api", "time": utc_now_iso()})
+            self.send_json(200, {
+                "ok": True,
+                "service": "vouser-api",
+                "min_build": MIN_CLIENT_BUILD,
+                "min_version": MIN_CLIENT_VERSION,
+                "time": utc_now_iso(),
+            })
             return
 
         if path == "/api/v1/auth/config":
             self.send_json(200, {
                 "ok": True,
                 "apple_strict_verify": APPLE_STRICT_VERIFY,
+                "min_build": MIN_CLIENT_BUILD,
+                "min_version": MIN_CLIENT_VERSION,
+                "update_message": UPDATE_MESSAGE,
+                "update_url": UPDATE_URL,
             })
+            return
+
+        if self.reject_if_outdated_client(path):
             return
 
         if path == "/api/v1/user/me":
@@ -632,6 +685,8 @@ class VouserHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path.rstrip("/")
+        if self.reject_if_outdated_client(path):
+            return
         body = self.read_json()
 
         if path == "/api/v1/auth/login":

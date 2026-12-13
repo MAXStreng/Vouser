@@ -50,7 +50,10 @@ struct VouserApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                if !hasCompletedOnboarding {
+                if account.requiresForceUpdate {
+                    ForceUpdateBlockingView()
+                        .transition(.opacity)
+                } else if !hasCompletedOnboarding {
                     VouserOnboardingView(isReplay: false) {
                         DeveloperLog.shared.record("引导", "初次使用引导已完成")
                         withAnimation(.smooth(duration: 0.45)) {
@@ -66,6 +69,7 @@ struct VouserApp: App {
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
+            .animation(.smooth(duration: 0.45), value: account.requiresForceUpdate)
             .animation(.smooth(duration: 0.45), value: hasCompletedOnboarding)
             .animation(.smooth(duration: 0.45), value: account.hasCompletedInitialLogin)
             .environment(store)
@@ -81,6 +85,7 @@ struct VouserApp: App {
             .task {
                 DeveloperModeSession.shared.lock()
                 account.enforceNonMemberDefaults()
+                await account.loadAuthConfig()
                 await account.refreshSession()
                 await iCloudSync.syncOnLaunchIfEnabled(tripStore: store)
             }
@@ -109,7 +114,10 @@ struct VouserApp: App {
                 if phase == .active {
                     DeveloperLog.shared.record("应用", "Vouser 进入前台")
                     account.startSessionHeartbeat()
-                    Task { await account.refreshSession() }
+                    Task {
+                        await account.loadAuthConfig()
+                        await account.refreshSession()
+                    }
                 } else if phase == .background {
                     account.stopSessionHeartbeat()
                     DeveloperModeSession.shared.lock()

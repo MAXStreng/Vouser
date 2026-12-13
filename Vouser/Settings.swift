@@ -1417,8 +1417,8 @@ private enum VouserLegalDocument {
         L("Vouser 隐私与政策 & 使用条款与声明", "Vouser Privacy Policy & Terms of Use")
     }
     static var versionMeta: String {
-        L("适用版本：Vouser iOS（Beta） · 更新日期：2026 年 12 月",
-          "Applies to: Vouser iOS (Beta) · Updated: December 2026")
+        L("适用版本：Vouser iOS 1.0.0 · 更新日期：2026 年 12 月",
+          "Applies to: Vouser iOS 1.0.0 · Updated: December 2026")
     }
     static var intro: String {
         L("感谢使用 Vouser（旅途规划、日程管理与票券证件整理工具）。我们重视您的个人隐私与数据自主控制权。在开启使用前，请仔细阅读以下隐私政策、使用条款与重要声明。",
