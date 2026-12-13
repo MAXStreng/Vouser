@@ -1189,8 +1189,7 @@ struct PlaceSearchSheet: View {
                 handleMapSelection(selection)
             }
         } else {
-            ContentUnavailableView("地图预览不可用", systemImage: "map",
-                                   description: Text("可在地图数据来源中启用中国大陆底图。"))
+            ContentUnavailableView("地图预览不可用", systemImage: "map")
                 .background { TravelBackground() }
         }
     }

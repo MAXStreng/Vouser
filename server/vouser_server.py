@@ -337,6 +337,12 @@ def build_verification_template_data(code: str, purpose: str) -> tuple[str, str,
         headline = "重置你的 Vouser 密码"
         desc = "你正在申请重置 Vouser 账号密码。请在 App 验证页面依次输入下方 6 位数字验证码以继续操作。"
         plain = f"您正在重置 Vouser 账号密码，验证码为：{code}（10 分钟内有效）。如非本人操作请忽略此邮件。"
+    elif purpose == "register":
+        subject = "Vouser 注册验证码"
+        badge = "新账号注册"
+        headline = "验证你的注册邮箱"
+        desc = "欢迎加入 Vouser。请在 App 注册页面依次输入下方 6 位数字验证码，完成邮箱验证。"
+        plain = f"您正在注册 Vouser 账号，验证码为：{code}（10 分钟内有效）。如非本人操作请忽略此邮件。"
     else:
         subject = "Vouser 邮箱验证码"
         badge = "安全验证"
@@ -640,6 +646,7 @@ class VouserHandler(BaseHTTPRequestHandler):
         demo_fallback = bool(body.get("demo_fallback", False))
         account = str(body.get("account", "")).strip()
         password = str(body.get("password", "")).strip()
+        verification_code = str(body.get("code", "")).strip()
         device_id = str(body.get("device_id", "")).strip()
         device_name = str(body.get("device_name", "iPhone")).strip()[:64] or "iPhone"
         device_model = str(body.get("device_model", "iPhone")).strip()[:64] or "iPhone"
@@ -697,6 +704,17 @@ class VouserHandler(BaseHTTPRequestHandler):
                     if user is not None:
                         self.send_json(409, {"error": "account_exists", "message": "该邮箱已注册，请直接登录。"})
                         return
+                    if not verification_code or len(verification_code) != 6 or not verification_code.isdigit():
+                        self.send_json(400, {"error": "invalid_code", "message": "请输入 6 位邮箱验证码。"})
+                        return
+                    now_ts = int(time.time())
+                    code_rec = conn.execute(
+                        "SELECT code_hash, expires_at FROM email_codes WHERE email = ? AND purpose = 'register'",
+                        (account,),
+                    ).fetchone()
+                    if code_rec is None or now_ts > int(code_rec["expires_at"]) or not verify_password(verification_code, code_rec["code_hash"]):
+                        self.send_json(400, {"error": "invalid_code", "message": "邮箱验证码无效或已过期，请重新获取。"})
+                        return
                     uid = generate_unique_uid(conn)
                     username = generate_unique_default_username(conn)
                     pw_hash = hash_password(password)
@@ -707,6 +725,7 @@ class VouserHandler(BaseHTTPRequestHandler):
                         """,
                         (uid, provider_key, account, pw_hash, username, now, now),
                     )
+                    conn.execute("DELETE FROM email_codes WHERE email = ? AND purpose = 'register'", (account,))
                     user = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
                     is_new_user = True
                 elif provider == "account":
@@ -826,15 +845,20 @@ class VouserHandler(BaseHTTPRequestHandler):
                     "UPDATE users SET password_hash = ?, updated_at = ? WHERE uid = ?",
                     (hash_password(new_pw), utc_now_iso(), user["uid"]),
                 )
+                conn.execute("DELETE FROM sessions WHERE uid = ?", (user["uid"],))
                 conn.commit()
-                self.send_json(200, {"ok": True, "message": "密码已更新。"})
+                self.send_json(200, {
+                    "ok": True,
+                    "signed_out_all": True,
+                    "message": "密码已修改，所有设备已安全登出，请使用新密码重新登录。",
+                })
             finally:
                 conn.close()
 
     def handle_send_email_code(self, body: dict[str, Any]) -> None:
         email = str(body.get("email", "")).strip().lower()
         purpose = str(body.get("purpose", "reset")).strip().lower()
-        if purpose not in {"reset", "verify"}:
+        if purpose not in {"reset", "verify", "register"}:
             purpose = "reset"
         ok, err = validate_email(email)
         if not ok:
@@ -848,6 +872,11 @@ class VouserHandler(BaseHTTPRequestHandler):
                     user = conn.execute("SELECT uid FROM users WHERE provider_key = ?", (f"account:{email}",)).fetchone()
                     if user is None:
                         self.send_json(404, {"error": "account_not_found", "message": "该邮箱尚未注册。"})
+                        return
+                elif purpose == "register":
+                    user = conn.execute("SELECT uid FROM users WHERE provider_key = ?", (f"account:{email}",)).fetchone()
+                    if user is not None:
+                        self.send_json(409, {"error": "account_exists", "message": "该邮箱已注册，请直接登录。"})
                         return
                 existing = conn.execute(
                     "SELECT created_at FROM email_codes WHERE email = ? AND purpose = ?",
@@ -877,7 +906,7 @@ class VouserHandler(BaseHTTPRequestHandler):
         email = str(body.get("email", "")).strip().lower()
         code = str(body.get("code", "")).strip()
         purpose = str(body.get("purpose", "reset")).strip().lower()
-        if purpose not in {"reset", "verify"}:
+        if purpose not in {"reset", "verify", "register"}:
             purpose = "reset"
         ok, err = validate_email(email)
         if not ok:
@@ -928,16 +957,21 @@ class VouserHandler(BaseHTTPRequestHandler):
                 if rec is None or now_ts > int(rec["expires_at"]) or not verify_password(code, rec["code_hash"]):
                     self.send_json(400, {"error": "invalid_code", "message": "验证码无效或已过期，请重新获取。"})
                     return
-                updated = conn.execute(
-                    "UPDATE users SET password_hash = ?, updated_at = ? WHERE provider_key = ?",
-                    (hash_password(new_pw), utc_now_iso(), f"account:{email}"),
-                ).rowcount
-                conn.execute("DELETE FROM email_codes WHERE email = ? AND purpose = 'reset'", (email,))
-                conn.commit()
-                if updated == 0:
+                target_user = conn.execute(
+                    "SELECT uid FROM users WHERE provider_key = ?",
+                    (f"account:{email}",),
+                ).fetchone()
+                if target_user is None:
                     self.send_json(404, {"error": "account_not_found", "message": "该邮箱尚未注册。"})
                     return
-                self.send_json(200, {"ok": True, "message": "密码已重置，请使用新密码登录。"})
+                conn.execute(
+                    "UPDATE users SET password_hash = ?, updated_at = ? WHERE uid = ?",
+                    (hash_password(new_pw), utc_now_iso(), target_user["uid"]),
+                )
+                conn.execute("DELETE FROM sessions WHERE uid = ?", (target_user["uid"],))
+                conn.execute("DELETE FROM email_codes WHERE email = ? AND purpose = 'reset'", (email,))
+                conn.commit()
+                self.send_json(200, {"ok": True, "signed_out_all": True, "message": "密码已重置，所有设备已登出，请使用新密码登录。"})
             finally:
                 conn.close()
 
@@ -1030,7 +1064,16 @@ class VouserHandler(BaseHTTPRequestHandler):
                 if user is None or session is None:
                     self.send_json(401, {"error": "session_revoked", "message": "登录状态已失效，请重新登录。"})
                     return
-                expires = (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                base_time = datetime.now(timezone.utc)
+                existing_exp = user["membership_expires_at"]
+                if bool(user["is_member"]) and existing_exp:
+                    try:
+                        parsed_exp = datetime.strptime(existing_exp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                        if parsed_exp > base_time:
+                            base_time = parsed_exp
+                    except Exception:
+                        pass
+                expires = (base_time + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 conn.execute(
                     """
                     UPDATE users

@@ -142,17 +142,27 @@ final class MapProviderSettings {
     }
 
     var effectiveSources: MapSourceOptions {
-        VouserAccountStore.shared.isMember ? sources : MapSourceOptions.appleOnly
+        VouserAccountStore.shared.isMember ? sources : sources.strippingVouserOnly()
     }
 
     func enforceAppleOnlyForNonMember() {
         guard !VouserAccountStore.shared.isMember else { return }
-        if sources != MapSourceOptions.appleOnly {
-            sources = MapSourceOptions.appleOnly
+        let stripped = sources.strippingVouserOnly()
+        if sources != stripped {
+            sources = stripped
             if let data = try? JSONEncoder().encode(sources) {
                 UserDefaults.standard.set(data, forKey: Self.sourcesKey)
             }
         }
+    }
+
+    func applyVouserProDefaults() {
+        let proDefaults = MapSourceOptions.vouserProAll
+        sources = proDefaults
+        if let data = try? JSONEncoder().encode(proDefaults) {
+            UserDefaults.standard.set(data, forKey: Self.sourcesKey)
+        }
+        DeveloperLog.shared.record("地图", "开通会员后已默认切换全部地图数据源为 Vouser 配置")
     }
 
     func setSource(_ option: WritableKeyPath<MapSourceOptions, Bool>, enabled: Bool) {
@@ -370,21 +380,13 @@ private struct MapCapabilitySettingsPage: View {
             if region == .global && capability == .route {
                 Section {
                     Button {
-                        if account.isMember {
-                            route = .hereTransit
-                        } else {
-                            account.presentMembershipGate(L("海外 HERE 公交路线与 Vouser 配置为会员专属功能。", "HERE Transit & Vouser Config require Vouser Pro."))
-                        }
+                        route = .hereTransit
                     } label: {
                         LabeledContent {
-                            if !account.isMember {
-                                Label("Pro", systemImage: "lock.fill")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(Palette.amber)
-                            } else if !settings.keys.hereTransit.trimmed.isEmpty {
+                            if !settings.keys.hereTransit.trimmed.isEmpty {
                                 Text(L("自定义密钥", "Custom Key"))
                                     .foregroundStyle(Palette.success)
-                            } else if settings.sources.vouserGlobalRoute {
+                            } else if account.isMember && settings.sources.vouserGlobalRoute {
                                 Text(L("Vouser 配置", "Vouser Config"))
                                     .foregroundStyle(Palette.success)
                             } else {
@@ -453,7 +455,7 @@ private struct MapCapabilitySettingsPage: View {
     }
 
     private func optionRow(_ option: MapSourceOption) -> some View {
-        let requiresMember = option.kind != .apple && !account.isMember
+        let requiresMember = option.kind == .vouser && !account.isMember
         return VStack(alignment: .leading, spacing: 12) {
             Toggle(isOn: binding(option)) {
                 HStack(spacing: 6) {
@@ -475,8 +477,7 @@ private struct MapCapabilitySettingsPage: View {
             }
             .disabled(option.kind == .apple && isOnlyEnabled(option))
             if settings.effectiveSources[keyPath: option.enabled] {
-                switch option.kind {
-                case .custom(let provider):
+                if case .custom(let provider) = option.kind {
                     VStack(alignment: .leading, spacing: 10) {
                         Button {
                             route = .credentials(provider)
@@ -500,16 +501,6 @@ private struct MapCapabilitySettingsPage: View {
                             .padding(.top, 2)
                     }
                     .padding(.top, 2)
-                case .apple:
-                    Text(capability == .baseMap ? "Apple 地图无需配置 Key。" : "Apple 地图与 OSRM 无需配置 Key。")
-                        .font(.caption)
-                        .foregroundStyle(Palette.muted)
-                        .padding(.leading, 30)
-                case .vouser:
-                    Text(capability == .baseMap ? "使用 Apple 地图作为底图，无需配置。" : "使用 Vouser 内置路线服务，无需配置。")
-                        .font(.caption)
-                        .foregroundStyle(Palette.muted)
-                        .padding(.leading, 30)
                 }
             }
         }
@@ -520,9 +511,9 @@ private struct MapCapabilitySettingsPage: View {
         Binding(
             get: { settings.effectiveSources[keyPath: option.enabled] },
             set: { isOn in
-                if option.kind != .apple && !account.isMember {
-                    account.presentMembershipGate(L("非会员默认仅使用 Apple 地图，升级 Vouser Pro 可解锁 Vouser 配置与更多地图数据源。",
-                                                    "Free users use Apple Maps only. Upgrade to Vouser Pro to unlock Vouser Config and additional map sources."))
+                if option.kind == .vouser && !account.isMember {
+                    account.presentMembershipGate(L("Vouser 配置为会员专属功能，升级 Vouser Pro 即可使用。",
+                                                    "Vouser Config requires Vouser Pro."))
                     return
                 }
                 if !isOn && enabledCount(excluding: option) == 0 {
@@ -719,8 +710,6 @@ private struct MapCredentialEditor: View {
                 }
             } header: {
                 Label(capability.title, systemImage: provider.icon(for: capability))
-            } footer: {
-                Text(credentialHelp)
             }
             if provider != .tomTom && capability == .baseMap {
                 Section {
@@ -807,8 +796,6 @@ private struct HereTransitKeyEditor: View {
                 FloatingLabelField(title: "自定义 HERE API Key（可选）", text: $hereKey, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
             } header: {
                 Label("HERE 公交路线", systemImage: "tram.fill")
-            } footer: {
-                Text("密钥仅保存在本机钥匙串中，留空使用默认内置配置。")
             }
         }
         .scrollContentBackground(.hidden)

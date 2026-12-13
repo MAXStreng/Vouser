@@ -108,8 +108,10 @@ struct VouserApp: App {
                 store.setForeground(phase == .active && hasCompletedOnboarding && account.hasCompletedInitialLogin)
                 if phase == .active {
                     DeveloperLog.shared.record("应用", "Vouser 进入前台")
+                    account.startSessionHeartbeat()
                     Task { await account.refreshSession() }
                 } else if phase == .background {
+                    account.stopSessionHeartbeat()
                     DeveloperModeSession.shared.lock()
                 }
             }

@@ -115,6 +115,9 @@ struct FloatingLabelField: View {
                     .padding(.horizontal, 4)
             }
         }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
     }
 
     @ViewBuilder
@@ -528,7 +531,7 @@ struct VerificationCodeBoxesView: View {
                 let speed: Double = (state == .verifying) ? 260 : 145
                 let baseAngle = (t * speed).truncatingRemainder(dividingBy: 360)
 
-                ZStack {
+                ZStack(alignment: .center) {
                     if !morphedToCircle {
                         GeometryReader { geo in
                             let spacing: CGFloat = 8
@@ -553,24 +556,27 @@ struct VerificationCodeBoxesView: View {
                                         width: boxWidth
                                     )
                                     .offset(x: convergeDX)
-                                    .scaleEffect(converged ? (idx == 2 || idx == 3 ? 1.04 : 0.90) : 1.0)
-                                    .opacity(converged && idx != 2 ? 0.0 : 1.0)
+                                    .scaleEffect(converged ? (idx == 2 || idx == 3 ? 1.04 : 0.88) : 1.0)
+                                    .opacity(converged && idx != 2 && idx != 3 ? 0.0 : (converged && idx == 3 ? 0.0 : 1.0))
                                 }
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
                         }
+                        .frame(maxWidth: .infinity)
                         .frame(height: 68)
                         .modifier(HorizontalShakeEffect(shakes: shakeTrigger, amplitude: 11))
                     }
 
                     if morphedToCircle {
                         successBadgeView
+                            .frame(maxWidth: .infinity, alignment: .center)
                             .transition(.scale(scale: 0.72).combined(with: .opacity))
                     }
                 }
-                .frame(height: 74)
+                .frame(maxWidth: .infinity, minHeight: 74, maxHeight: 74, alignment: .center)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
         .contentShape(.rect)
         .onTapGesture {
             guard state != .success else { return }

@@ -148,6 +148,36 @@ struct VouserUserAccount: Codable, Equatable, Sendable {
         return lastUsernameChangeMonth != month
     }
 
+    var membershipExpiresDate: Date? {
+        guard let raw = membershipExpiresAt?.trimmed, !raw.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        if let parsed = iso.date(from: raw) { return parsed }
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return iso.date(from: raw)
+    }
+
+    var membershipRemainingText: String? {
+        guard isMember else { return nil }
+        guard let exp = membershipExpiresDate else {
+            return L("会员生效中", "Active")
+        }
+        let remaining = exp.timeIntervalSinceNow
+        if remaining <= 0 {
+            return L("即将到期", "Expiring soon")
+        }
+        let totalHours = Int(ceil(remaining / 3600))
+        if totalHours >= 24 {
+            let days = Int(ceil(remaining / 86_400))
+            return L("剩余 \(days) 天", "\(days) days left")
+        }
+        if totalHours >= 1 {
+            return L("剩余 \(totalHours) 小时", "\(totalHours) hr left")
+        }
+        let mins = max(1, Int(ceil(remaining / 60)))
+        return L("剩余 \(mins) 分钟", "\(mins) min left")
+    }
+
     enum CodingKeys: String, CodingKey {
         case uid, provider, username, bio, devices
         case lastUsernameChangeMonth = "last_username_change_month"
@@ -196,6 +226,7 @@ final class VouserAccountStore {
     private static let sessionTokenAccount = "sessionToken"
     private static let appleUserIDAccount = "appleRealUserID"
     private static let userDefaultsKey = "vouserCurrentUserV1"
+    private static let tokenFallbackKey = "vouserSessionTokenFallbackV1"
     private static let initialLoginDoneKey = "vouserHasCompletedInitialLoginV1"
     private static let localRegistryKey = "vouserLocalAccountRegistryV1"
 
@@ -209,10 +240,14 @@ final class VouserAccountStore {
     private(set) var usingOfflineFallback = false
 
     var authError: String?
+    var kickedOutNotice: String?
     var pendingDeviceLimit: DeviceLimitChallenge?
     var showingMembershipPromo = false
     var showingAuthSheet = false
     var membershipGateReason: String?
+
+    private var isRefreshingSession = false
+    private var heartbeatTask: Task<Void, Never>?
 
     var isAuthenticated: Bool { currentUser != nil && !sessionToken.isEmpty }
     var isMember: Bool { currentUser?.isMember == true }
@@ -220,8 +255,8 @@ final class VouserAccountStore {
 
     private let urlSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 6
-        cfg.timeoutIntervalForResource = 10
+        cfg.timeoutIntervalForRequest = 12
+        cfg.timeoutIntervalForResource = 20
         cfg.httpShouldSetCookies = false
         return URLSession(configuration: cfg)
     }()
@@ -235,7 +270,16 @@ final class VouserAccountStore {
         } else {
             deviceID = savedDevice
         }
-        sessionToken = Self.readKeychain(Self.sessionTokenAccount)
+        let kcToken = Self.readKeychain(Self.sessionTokenAccount)
+        if !kcToken.isEmpty {
+            sessionToken = kcToken
+        } else {
+            let fallback = UserDefaults.standard.string(forKey: Self.tokenFallbackKey) ?? ""
+            sessionToken = fallback
+            if !fallback.isEmpty {
+                _ = Self.writeKeychain(fallback, account: Self.sessionTokenAccount)
+            }
+        }
         appleRealUserID = Self.readKeychain(Self.appleUserIDAccount)
         hasCompletedInitialLogin = UserDefaults.standard.bool(forKey: Self.initialLoginDoneKey)
         if let data = UserDefaults.standard.data(forKey: Self.userDefaultsKey),
@@ -243,6 +287,24 @@ final class VouserAccountStore {
             currentUser = decoded
         }
         syncProfileDefaults()
+    }
+
+    func startSessionHeartbeat() {
+        heartbeatTask?.cancel()
+        heartbeatTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled, let self else { break }
+                if self.isAuthenticated {
+                    await self.refreshSession()
+                }
+            }
+        }
+    }
+
+    func stopSessionHeartbeat() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
     }
 
     // MARK: Membership Feature Gates
@@ -360,6 +422,7 @@ final class VouserAccountStore {
     }
 
     func signIn(provider: String, account: String = "", password: String = "",
+                verificationCode: String = "",
                 providerUserID: String = "", identityToken: String = "",
                 demoFallback: Bool = false, kickDeviceID: String? = nil) async -> Bool {
         guard !isBusy else { return false }
@@ -369,6 +432,7 @@ final class VouserAccountStore {
 
         let trimmedAccount = account.trimmed.lowercased()
         let trimmedPassword = password.trimmed
+        let trimmedCode = verificationCode.trimmed
         if provider == "account" || provider == "register" {
             if let emailErr = EmailValidator.validate(trimmedAccount) {
                 authError = emailErr
@@ -378,9 +442,15 @@ final class VouserAccountStore {
                 authError = L("请输入登录密码。", "Please enter your password.")
                 return false
             }
-            if provider == "register", let pwErr = PasswordValidator.validateNew(trimmedPassword) {
-                authError = pwErr
-                return false
+            if provider == "register" {
+                if let pwErr = PasswordValidator.validateNew(trimmedPassword) {
+                    authError = pwErr
+                    return false
+                }
+                guard trimmedCode.count == 6, trimmedCode.allSatisfy(\.isNumber) else {
+                    authError = L("请输入 6 位邮箱验证码。", "Please enter the 6-digit verification code.")
+                    return false
+                }
             }
         }
 
@@ -402,6 +472,9 @@ final class VouserAccountStore {
             "device_model": UIDevice.current.model,
             "os_version": "iOS \(UIDevice.current.systemVersion)"
         ]
+        if !trimmedCode.isEmpty {
+            payload["code"] = trimmedCode
+        }
         if !identityToken.isEmpty {
             payload["identity_token"] = identityToken
         }
@@ -423,21 +496,18 @@ final class VouserAccountStore {
                 demoFallback: demoFallback
             )
         } catch {
-            // Server unreachable -> seamless local fallback so UID, 3-device limit & unique usernames remain functional
-            usingOfflineFallback = true
-            DeveloperLog.shared.record("账户", "服务器暂不可达，已切换本机离线账户引擎")
-            return localSignInFallback(
-                provider: provider,
-                providerUserID: resolvedProviderUserID,
-                account: trimmedAccount,
-                password: trimmedPassword,
-                kickDeviceID: kickDeviceID
-            )
+            usingOfflineFallback = false
+            authError = L("无法连接服务器，请检查网络后重试。", "Couldn't reach server. Please check your connection and try again.")
+            DeveloperLog.shared.failure("账户", "登录请求失败", error)
+            return false
         }
     }
 
     func refreshSession() async {
-        guard isAuthenticated else { return }
+        guard isAuthenticated, !isRefreshingSession else { return }
+        isRefreshingSession = true
+        defer { isRefreshingSession = false }
+
         if currentUser?.providerKind == .apple, !appleRealUserID.isEmpty {
             let state = await withCheckedContinuation { continuation in
                 ASAuthorizationAppleIDProvider().getCredentialState(forUserID: appleRealUserID) { state, _ in
@@ -445,8 +515,7 @@ final class VouserAccountStore {
                 }
             }
             if state == .revoked {
-                signOutLocal(clearInitialGate: false)
-                authError = L("你已在系统设置中撤销 Apple 登录授权，请重新登录。", "Apple Sign In was revoked in iOS Settings. Please sign in again.")
+                forceRemoteSignOut(reason: L("你已在系统设置中撤销 Apple 登录授权，请重新登录。", "Apple Sign In was revoked in iOS Settings. Please sign in again."))
                 DeveloperLog.shared.record("账户", "检测到系统已撤销 Apple ID 授权")
                 return
             }
@@ -455,9 +524,10 @@ final class VouserAccountStore {
             let (status, json) = try await get(path: "/api/v1/user/me", auth: true)
             usingOfflineFallback = false
             if status == 401 {
-                signOutLocal(clearInitialGate: false)
-                authError = L("当前设备已被其他设备踢出，请重新登录。", "This device was signed out remotely. Please sign in again.")
-                DeveloperLog.shared.record("账户", "当前设备会话已被远端踢出")
+                let reason = (json["message"] as? String)
+                    ?? L("当前设备已被移除登录或密码已更改，请重新登录。", "This device was signed out. Please sign in again.")
+                forceRemoteSignOut(reason: reason)
+                DeveloperLog.shared.record("账户", "当前设备会话已被远端失效/踢出")
                 return
             }
             if status == 200, let user = decodeUser(from: json["user"]) {
@@ -465,7 +535,7 @@ final class VouserAccountStore {
                 enforceNonMemberDefaults()
             }
         } catch {
-            // Offline: keep cached session cleanly
+            // Network timeout or transient outage: keep cached user & membership intact
         }
     }
 
@@ -518,9 +588,14 @@ final class VouserAccountStore {
                 auth: true
             )
             usingOfflineFallback = false
+            if status == 401 {
+                let reason = (json["message"] as? String) ?? L("登录状态已失效，请重新登录。", "Session expired. Please sign in again.")
+                forceRemoteSignOut(reason: reason)
+                return reason
+            }
             if status == 200, let updated = decodeUser(from: json["user"]) {
                 if targetDeviceID == deviceID {
-                    signOutLocal(clearInitialGate: false)
+                    forceRemoteSignOut(reason: L("当前设备已下线，请重新登录。", "This device has been signed out."))
                 } else {
                     applyUser(updated, token: sessionToken)
                 }
@@ -529,15 +604,14 @@ final class VouserAccountStore {
             }
             return (json["message"] as? String) ?? L("踢出设备失败。", "Couldn't remove device.")
         } catch {
-            usingOfflineFallback = true
-            return localKickDeviceFallback(targetDeviceID)
+            return L("无法连接服务器，未能踢出设备。", "Couldn't reach server to remove device.")
         }
     }
 
-    func activateMembership(days: Int = 3) async {
+    func activateMembership(days: Int = 3) async -> String? {
         guard isAuthenticated else {
             showingAuthSheet = true
-            return
+            return L("请先登录。", "Please sign in first.")
         }
         isBusy = true
         defer { isBusy = false }
@@ -549,19 +623,23 @@ final class VouserAccountStore {
                 auth: true
             )
             usingOfflineFallback = false
+            if status == 401 {
+                let reason = (json["message"] as? String) ?? L("登录状态已失效，请重新登录。", "Session expired. Please sign in again.")
+                forceRemoteSignOut(reason: reason)
+                return reason
+            }
             if status == 200, let updated = decodeUser(from: json["user"]) {
                 applyUser(updated, token: sessionToken)
+                MapProviderSettings.shared.applyVouserProDefaults()
                 showingMembershipPromo = false
                 membershipGateReason = nil
-                DeveloperLog.shared.record("会员", "Vouser Pro 会员已激活（试用 \(days) 天）")
-                return
+                DeveloperLog.shared.record("会员", "Vouser Pro 会员已激活（试用 \(days) 天），地图已切换为 Vouser 配置")
+                return nil
             }
+            return (json["message"] as? String) ?? L("开通会员失败，请稍后重试。", "Couldn't activate membership.")
         } catch {
-            usingOfflineFallback = true
+            return L("无法连接服务器，请检查网络后重试。", "Couldn't reach server. Please try again.")
         }
-        localActivateMembershipFallback(days: days)
-        showingMembershipPromo = false
-        membershipGateReason = nil
     }
 
     func changePassword(currentPassword: String, newPassword: String) async -> String? {
@@ -591,23 +669,20 @@ final class VouserAccountStore {
             )
             usingOfflineFallback = false
             if status == 200 {
-                DeveloperLog.shared.record("账户", "账号密码已修改")
+                let notice = (json["message"] as? String)
+                    ?? L("密码已修改，所有设备已安全登出，请使用新密码重新登录。", "Password updated. All devices were signed out. Please sign in again.")
+                DeveloperLog.shared.record("账户", "账号密码已修改，强制登出所有设备")
+                forceRemoteSignOut(reason: notice)
                 return nil
+            }
+            if status == 401 && (json["error"] as? String) == "session_revoked" {
+                let reason = (json["message"] as? String) ?? L("登录状态已失效，请重新登录。", "Session expired. Please sign in again.")
+                forceRemoteSignOut(reason: reason)
+                return reason
             }
             return (json["message"] as? String) ?? L("修改密码失败，请重试。", "Couldn't update password.")
         } catch {
-            usingOfflineFallback = true
-            var reg = loadLocalRegistry()
-            guard let key = reg.usersByKey.first(where: { $0.value.uid == user.uid })?.key else {
-                return L("未找到本机账号记录。", "Local account record not found.")
-            }
-            guard let storedPW = reg.passwordsByKey[key], storedPW == cleanCurrent else {
-                return L("当前密码不正确。", "Current password is incorrect.")
-            }
-            reg.passwordsByKey[key] = cleanNew
-            saveLocalRegistry(reg)
-            DeveloperLog.shared.record("账户", "账号密码已修改（本机离线）")
-            return nil
+            return L("无法连接服务器，未能修改密码。", "Couldn't reach server to update password.")
         }
     }
 
@@ -691,12 +766,20 @@ final class VouserAccountStore {
         DeveloperLog.shared.record("账户", "已退出当前账号，切换至游客态")
     }
 
+    private func forceRemoteSignOut(reason: String) {
+        signOutLocal(clearInitialGate: true)
+        showingMembershipPromo = false
+        showingAuthSheet = false
+        kickedOutNotice = reason
+    }
+
     private func signOutLocal(clearInitialGate: Bool) {
         currentUser = nil
         sessionToken = ""
         appleRealUserID = ""
         _ = Self.writeKeychain("", account: Self.sessionTokenAccount)
         _ = Self.writeKeychain("", account: Self.appleUserIDAccount)
+        UserDefaults.standard.removeObject(forKey: Self.tokenFallbackKey)
         UserDefaults.standard.removeObject(forKey: Self.userDefaultsKey)
         if clearInitialGate {
             hasCompletedInitialLogin = false
@@ -795,6 +878,7 @@ final class VouserAccountStore {
         currentUser = user
         sessionToken = token
         _ = Self.writeKeychain(token, account: Self.sessionTokenAccount)
+        UserDefaults.standard.set(token, forKey: Self.tokenFallbackKey)
         if let data = try? JSONEncoder().encode(user) {
             UserDefaults.standard.set(data, forKey: Self.userDefaultsKey)
         }
@@ -1024,12 +1108,18 @@ final class VouserAccountStore {
             return status == errSecSuccess || status == errSecItemNotFound
         }
         let data = Data(value.utf8)
-        let updated = SecItemUpdate(req as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let updated = SecItemUpdate(
+            req as CFDictionary,
+            [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            ] as CFDictionary
+        )
         if updated == errSecSuccess { return true }
         guard updated == errSecItemNotFound else { return false }
         var item = req
         item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 }
@@ -1137,6 +1227,12 @@ struct AuthGateView: View {
     @State private var accountInput = ""
     @State private var passwordInput = ""
     @State private var confirmPasswordInput = ""
+    @State private var registerCode = ""
+    @State private var registerOtpState: VerificationCodeState = .idle
+    @State private var registerCooldown = 0
+    @State private var sendingRegisterCode = false
+    @State private var registerFeedback: String?
+    @State private var registerFeedbackIsError = false
     @State private var localValidationError: String?
     @State private var appleFallbackMessage: String?
     @State private var showingForgotPassword = false
@@ -1183,6 +1279,14 @@ struct AuthGateView: View {
                 }
             } message: {
                 Text(appleFallbackMessage ?? "")
+            }
+            .alert("账号安全提示", isPresented: Binding(
+                get: { store.kickedOutNotice != nil },
+                set: { if !$0 { store.kickedOutNotice = nil } }
+            )) {
+                Button("好", role: .cancel) { store.kickedOutNotice = nil }
+            } message: {
+                Text(store.kickedOutNotice ?? "")
             }
             .sheet(isPresented: $showingForgotPassword) {
                 ForgotPasswordSheet(initialEmail: accountInput)
@@ -1256,14 +1360,79 @@ struct AuthGateView: View {
 
     private var accountFormCard: some View {
         VStack(spacing: 12) {
-            FloatingLabelField(
-                title: L("邮箱", "Email"),
-                text: $accountInput,
-                keyboard: .emailAddress,
-                autocapitalization: .never,
-                disableAutocorrection: true,
-                submitLabel: .next
-            )
+            if isRegisterMode {
+                HStack(spacing: 10) {
+                    FloatingLabelField(
+                        title: L("邮箱", "Email"),
+                        text: $accountInput,
+                        keyboard: .emailAddress,
+                        autocapitalization: .never,
+                        disableAutocorrection: true,
+                        submitLabel: .next
+                    )
+                    Button {
+                        Task { await sendRegisterCode() }
+                    } label: {
+                        Text(registerCooldown > 0 ? "\(registerCooldown)s" : L("获取验证码", "Send Code"))
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minWidth: 92)
+                            .frame(height: 58)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(sendingRegisterCode || registerCooldown > 0 || accountInput.trimmed.isEmpty)
+                }
+                .onChange(of: accountInput) { _, _ in
+                    if registerOtpState != .idle || !registerCode.isEmpty {
+                        registerOtpState = .idle
+                        registerCode = ""
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("邮箱验证码")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Palette.muted)
+                        Spacer()
+                        if registerOtpState == .verifying {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text("校验中…")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(Palette.amber)
+                            }
+                        } else if registerOtpState == .success {
+                            Text("验证成功")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Palette.success)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+
+                    VerificationCodeBoxesView(code: $registerCode, state: $registerOtpState) { entered in
+                        Task { await verifyRegisterCode(entered) }
+                    }
+                }
+                .padding(.vertical, 2)
+
+                if let registerFeedback {
+                    Text(registerFeedback)
+                        .font(.caption)
+                        .foregroundStyle(registerFeedbackIsError ? Palette.danger : Palette.success)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
+                }
+            } else {
+                FloatingLabelField(
+                    title: L("邮箱", "Email"),
+                    text: $accountInput,
+                    keyboard: .emailAddress,
+                    autocapitalization: .never,
+                    disableAutocorrection: true,
+                    submitLabel: .next
+                )
+            }
+
             FloatingLabelField(
                 title: L("密码", "Password"),
                 text: $passwordInput,
@@ -1366,6 +1535,39 @@ struct AuthGateView: View {
         .disabled(store.isBusy)
     }
 
+    private func sendRegisterCode() async {
+        sendingRegisterCode = true
+        registerFeedback = nil
+        localValidationError = nil
+        store.authError = nil
+        registerOtpState = .idle
+        registerCode = ""
+        let (ok, msg) = await store.sendEmailCode(email: accountInput, purpose: "register")
+        sendingRegisterCode = false
+        registerFeedbackIsError = !ok
+        registerFeedback = msg
+        if ok {
+            registerCooldown = 60
+            Task { @MainActor in
+                while registerCooldown > 0 {
+                    try? await Task.sleep(for: .seconds(1))
+                    registerCooldown -= 1
+                }
+            }
+        }
+    }
+
+    private func verifyRegisterCode(_ entered: String) async {
+        guard entered.count == 6 else { return }
+        registerFeedback = nil
+        localValidationError = nil
+        registerOtpState = .verifying
+        let (ok, msg) = await store.verifyEmailCode(email: accountInput, code: entered, purpose: "register")
+        registerFeedbackIsError = !ok
+        registerFeedback = msg
+        registerOtpState = ok ? .success : .error
+    }
+
     private func submitAccountAuth() {
         localValidationError = nil
         if let emailErr = EmailValidator.validate(accountInput) {
@@ -1373,6 +1575,10 @@ struct AuthGateView: View {
             return
         }
         if isRegisterMode {
+            guard registerCode.count == 6, registerCode.allSatisfy(\.isNumber) else {
+                localValidationError = L("请先获取并输入 6 位邮箱验证码。", "Please enter the 6-digit email verification code.")
+                return
+            }
             if let pwErr = PasswordValidator.validateNew(passwordInput) {
                 localValidationError = pwErr
                 return
@@ -1389,9 +1595,14 @@ struct AuthGateView: View {
             let ok = await store.signIn(
                 provider: isRegisterMode ? "register" : "account",
                 account: accountInput,
-                password: passwordInput
+                password: passwordInput,
+                verificationCode: isRegisterMode ? registerCode : ""
             )
-            if ok && allowsDismiss { dismiss() }
+            if ok {
+                if allowsDismiss { dismiss() }
+            } else if isRegisterMode, let err = store.authError, err.contains("验证码") || err.lowercased().contains("code") {
+                registerOtpState = .error
+            }
         }
     }
 }
@@ -1674,7 +1885,7 @@ struct ChangePasswordSheet: View {
         if let err = await store.changePassword(currentPassword: currentPassword, newPassword: newPassword) {
             errorMessage = err
         } else {
-            succeeded = true
+            dismiss()
         }
     }
 }
@@ -1745,20 +1956,13 @@ private struct DeviceLimitKickSheet: View {
 struct MembershipPromoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var account = VouserAccountStore.shared
+    @State private var actionError: String?
 
-    private let benefits: [(icon: String, color: Color, title: String, subtitle: String)] = [
-        ("map.fill", Palette.accent,
-         "Vouser 专属地图配置",
-         "解锁内置高德、TomTom 与 HERE 精准公交路线"),
-        ("suitcase.rolling.fill", Palette.aqua,
-         "无限旅行卡片与账本",
-         "解除 2 张旅行卡片与 1 本账本限制，含未来账本协作"),
-        ("icloud.and.arrow.up.fill", Palette.success,
-         "iCloud 自动同步与恢复",
-         "每次启动自动同步旅程与账本，随时云端恢复"),
-        ("paintbrush.fill", Palette.violet,
-         "全部主题色与 App 图标",
-         "解锁全部 6 套主题配色与深夜、石墨 App 图标")
+    private let benefits: [(icon: String, color: Color, title: String)] = [
+        ("map.fill", Palette.accent, "Vouser 专属地图配置"),
+        ("suitcase.rolling.fill", Palette.aqua, "无限旅行卡片与账本"),
+        ("icloud.and.arrow.up.fill", Palette.success, "iCloud 自动同步与恢复"),
+        ("paintbrush.fill", Palette.violet, "全部主题色与 App 图标")
     ]
 
     var body: some View {
@@ -1769,7 +1973,9 @@ struct MembershipPromoSheet: View {
                     VStack(spacing: 10) {
                         HStack(spacing: 6) {
                             Image(systemName: "crown.fill")
-                            Text("三天免费试用")
+                            Text(account.isMember
+                                 ? (account.currentUser?.membershipRemainingText ?? L("会员生效中", "Active"))
+                                 : L("三天免费试用", "3-Day Free Trial"))
                         }
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Palette.amber)
@@ -1777,11 +1983,11 @@ struct MembershipPromoSheet: View {
                         .padding(.vertical, 6)
                         .background(Palette.amber.opacity(0.14), in: .capsule)
 
-                        Text("升级 Vouser Pro")
+                        Text(account.isMember ? L("Vouser Pro 会员", "Vouser Pro") : L("升级 Vouser Pro", "Upgrade to Vouser Pro"))
                             .font(.title.bold())
                             .foregroundStyle(Palette.ink)
 
-                        if let reason = account.membershipGateReason, !reason.isEmpty {
+                        if let reason = account.membershipGateReason, !reason.isEmpty, !account.isMember {
                             Text(reason)
                                 .font(.subheadline)
                                 .foregroundStyle(Palette.accent)
@@ -1798,14 +2004,9 @@ struct MembershipPromoSheet: View {
                                     .foregroundStyle(perk.color)
                                     .frame(width: 38, height: 38)
                                     .background(perk.color.opacity(0.14), in: .rect(cornerRadius: 12))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(LocalizedStringKey(perk.title))
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Palette.ink)
-                                    Text(LocalizedStringKey(perk.subtitle))
-                                        .font(.caption)
-                                        .foregroundStyle(Palette.muted)
-                                }
+                                Text(LocalizedStringKey(perk.title))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Palette.ink)
                                 Spacer(minLength: 0)
                             }
                         }
@@ -1813,9 +2014,19 @@ struct MembershipPromoSheet: View {
                     .padding(18)
                     .travelPanel(radius: 24)
 
+                    if let actionError {
+                        Text(actionError)
+                            .font(.caption)
+                            .foregroundStyle(Palette.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
+
                     VStack(spacing: 10) {
                         Button {
-                            Task { await account.activateMembership(days: 3) }
+                            Task {
+                                actionError = await account.activateMembership(days: 3)
+                            }
                         } label: {
                             HStack(spacing: 8) {
                                 if account.isBusy { ProgressView().tint(.white) }
@@ -1830,13 +2041,15 @@ struct MembershipPromoSheet: View {
                         .tint(Palette.buttonFill)
                         .disabled(account.isBusy || account.isMember)
 
-                        Button("暂不开通") {
-                            account.membershipGateReason = nil
-                            dismiss()
+                        if !account.isMember {
+                            Button("暂不开通") {
+                                account.membershipGateReason = nil
+                                dismiss()
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Palette.muted)
+                            .padding(.vertical, 6)
                         }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.vertical, 6)
                     }
                 }
                 .padding(.horizontal, 20)

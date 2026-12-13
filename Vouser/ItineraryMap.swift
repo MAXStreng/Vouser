@@ -838,8 +838,7 @@ struct ItineraryMap: View {
             .mapStyle(.standard(elevation: .flat))
             .mapControls { MapCompass(); MapScaleView() }
         } else {
-            ContentUnavailableView("地图不可用", systemImage: "map",
-                                   description: Text("可在地图数据来源中启用中国大陆底图。"))
+            ContentUnavailableView("地图不可用", systemImage: "map")
         }
     }
 

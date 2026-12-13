@@ -129,10 +129,6 @@ struct ProfilePage: View {
                         .font(.subheadline)
                         .foregroundStyle(Palette.muted)
                         .lineLimit(2)
-                } else if !account.isAuthenticated {
-                    Text("登录后可编辑资料与同步设备")
-                        .font(.caption)
-                        .foregroundStyle(Palette.muted)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -157,9 +153,9 @@ struct ProfilePage: View {
                     .frame(width: 36, height: 36)
                     .background((account.isMember ? Palette.amber : Palette.accent).opacity(0.14), in: .rect(cornerRadius: 11))
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(account.isMember ? L("Vouser Pro 会员", "Vouser Pro") : L("升级 Vouser Pro", "Upgrade to Vouser Pro"))
+                        Text(account.isMember ? L("Vouser Pro 会员", "Vouser Pro") : L("Vouser Pro 会员", "Vouser Pro"))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(Palette.ink)
                         if !account.isMember {
@@ -171,12 +167,12 @@ struct ProfilePage: View {
                                 .background(Palette.amber.opacity(0.14), in: .capsule)
                         }
                     }
-                    Text(account.isMember
-                         ? L("已解锁 Vouser 地图配置、无限旅行与 iCloud 同步", "Vouser Maps, unlimited trips & iCloud Sync unlocked")
-                         : L("解锁 Vouser 地图配置、无限旅行账本与 iCloud 同步", "Unlock Vouser Maps, unlimited trips & iCloud Sync"))
-                        .font(.caption)
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
+                    if account.isMember, let remaining = account.currentUser?.membershipRemainingText {
+                        Text(remaining)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Palette.amber)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
                 chevron

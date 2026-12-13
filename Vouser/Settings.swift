@@ -135,8 +135,13 @@ private struct AccountSettingsPage: View {
                     LabeledContent("用户名", value: user.username)
                     LabeledContent("登录方式", value: user.providerKind.title)
                     LabeledContent("会员状态") {
-                        Text(user.isMember ? L("Vouser Pro", "Vouser Pro") : L("免费版", "Free"))
-                            .foregroundStyle(user.isMember ? Palette.amber : Palette.muted)
+                        if user.isMember {
+                            Text(user.membershipRemainingText.map { "Vouser Pro · \($0)" } ?? "Vouser Pro")
+                                .foregroundStyle(Palette.amber)
+                        } else {
+                            Text(L("免费版", "Free"))
+                                .foregroundStyle(Palette.muted)
+                        }
                     }
                     if !user.isMember {
                         Button {
@@ -232,7 +237,17 @@ private struct AccountSettingsPage: View {
             }
         }
         .settingsPage("账户信息")
-        .task { await account.refreshSession() }
+        .refreshable { await account.refreshSession() }
+        .task {
+            await account.refreshSession()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { break }
+                if account.isAuthenticated {
+                    await account.refreshSession()
+                }
+            }
+        }
         .sheet(isPresented: $showingChangePassword) {
             ChangePasswordSheet()
         }
@@ -1553,14 +1568,9 @@ private struct PrivacySettingsPage: View {
                             .foregroundStyle(Palette.success)
                             .frame(width: 30, height: 30)
                             .background(Palette.success.opacity(isDark ? 0.22 : 0.13), in: .rect(cornerRadius: 8))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("系统授权与连接访问")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(Palette.ink)
-                            Text("通知、定位、日历、实时活动、网络、蓝牙与文件")
-                                .font(.caption)
-                                .foregroundStyle(Palette.muted)
-                        }
+                        Text("系统授权与连接访问")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(Palette.ink)
                     }
                     .padding(.vertical, 2)
                 }
@@ -1575,10 +1585,8 @@ private struct PrivacySettingsPage: View {
             }
 
             Section {
-                Toggle("同意为我们分析与改进", isOn: .constant(false))
+                Toggle("分析与改进（暂未开放）", isOn: .constant(false))
                     .disabled(true)
-            } footer: {
-                Text("分析与改进功能尚未开放。")
             }
 
             Button("打开 Vouser 系统设置", systemImage: "gear") {

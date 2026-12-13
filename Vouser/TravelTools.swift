@@ -5614,8 +5614,7 @@ private struct LedgerBookDetailPage: View {
             } else {
                 ContentUnavailableView(
                     L("账本不存在", "Book Not Found", language: lang),
-                    systemImage: "book.closed",
-                    description: Text(L("该账本可能已被删除。", "This book may have been deleted.", language: lang))
+                    systemImage: "book.closed"
                 )
             }
         }
@@ -6432,6 +6431,9 @@ private struct LedgerEntryEditorSheet: View {
                         currencyPicker("币种", selection: $currency)
                             .labelsHidden()
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     FloatingLabelField(title: "税费（选填，同币种）", text: $taxText, keyboard: .decimalPad)
                     if let total = parsedTotal {
                         if parsedTax > 0 {
@@ -6783,6 +6785,9 @@ private struct LedgerBookEditorSheet: View {
                         }
                         .disabled(newMemberName.trimmed.isEmpty)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 }
             }
             .scrollContentBackground(.hidden)

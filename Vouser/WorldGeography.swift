@@ -26,6 +26,42 @@ struct MapSourceOptions: Codable, Hashable, Sendable {
 
     static var appleOnly: MapSourceOptions { MapSourceOptions() }
 
+    /// Default map configuration when a user activates Vouser Pro:
+    /// switches all mainland & global base map and route sources to Vouser Config.
+    static var vouserProAll: MapSourceOptions {
+        var opts = MapSourceOptions()
+        opts.mainlandAppleMap = false
+        opts.mainlandAmapMap = false
+        opts.globalTomTomMap = false
+        opts.globalAmapMap = false
+        opts.globalAppleMap = false
+        opts.vouserMainlandMap = true
+        opts.vouserGlobalMap = true
+
+        opts.mainlandAppleRoute = false
+        opts.mainlandAmapRoute = false
+        opts.globalTomTomRoute = false
+        opts.globalAmapRoute = false
+        opts.globalAppleRoute = false
+        opts.vouserMainlandRoute = true
+        opts.vouserGlobalRoute = true
+        return opts
+    }
+
+    /// Strips ONLY Vouser Config flags for non-members while preserving custom TomTom / Amap API configurations.
+    func strippingVouserOnly() -> MapSourceOptions {
+        var opts = self
+        opts.vouserMainlandMap = false
+        opts.vouserGlobalMap = false
+        opts.vouserMainlandRoute = false
+        opts.vouserGlobalRoute = false
+        if !opts.mainlandAppleMap && !opts.mainlandAmapMap { opts.mainlandAppleMap = true }
+        if !opts.globalAppleMap && !opts.globalTomTomMap && !opts.globalAmapMap { opts.globalAppleMap = true }
+        if !opts.mainlandAppleRoute && !opts.mainlandAmapRoute { opts.mainlandAppleRoute = true }
+        if !opts.globalAppleRoute && !opts.globalTomTomRoute && !opts.globalAmapRoute { opts.globalAppleRoute = true }
+        return opts
+    }
+
     func routeSources(mainland: Bool) -> [MapCommercialSource] {
         if mainland {
             var sources: [MapCommercialSource] = []
