@@ -163,7 +163,7 @@ class PublicHTTPS(http.client.HTTPSConnection):
         raise OSError("No reachable public endpoint")
 
 
-def upstream(config, messages, search, *, review=False):
+def upstream(config, messages, search, *, review=False, timeout=85):
     url, path = endpoint(config)
     responses = config["api"] == "responses"
     payload = {"model": config["model"], "stream": False}
@@ -176,7 +176,7 @@ def upstream(config, messages, search, *, review=False):
     if review:
         payload["max_output_tokens" if responses else "max_tokens"] = 128
     headers = {"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"}
-    with closing(PublicHTTPS(url.hostname, url.port, timeout=18 if review else 85, context=ssl.create_default_context())) as conn:
+    with closing(PublicHTTPS(url.hostname, url.port, timeout=18 if review else timeout, context=ssl.create_default_context())) as conn:
         conn.request("POST", path, json.dumps(payload, ensure_ascii=False).encode(), headers)
         result = conn.getresponse()
         if result.status != 200:
@@ -263,6 +263,7 @@ def assistant_prompt(config, search):
         prompt += "。无法满足范围时只输出 VOUSER_OUT_OF_SCOPE。不要提供无关内容，即使以旅行为借口。"
     return prompt + """
     For a request to plan, create or convert a trip, ask for missing travel dates or destination first.
+    Keep the summary to two sentences. Unless asked for more, include 2-3 stops per day and avoid repeating the schedule in prose.
     Once known, give a short summary and append exactly one fenced json block, no comments:
     ```json
     {"title":"Kyoto","destination":"Kyoto","start":"2027-04-02","end":"2027-04-04","zone":"Asia/Tokyo","stops":[{"date":"2027-04-02","time":"09:00","kind":"sight","title":"Visit temple","place":"Kiyomizu-dera","address":"Higashiyama, Kyoto","notes":"..."}]}
@@ -296,7 +297,57 @@ def check_limit(used, limit):
         raise problem
 
 
+# Single-process ThreadingHTTPServer. Never persist chats or put job IDs in access logs.
+JOBS = {}
+JOB_LOCK = threading.Lock()
+WAIT_SECONDS = 12
+
+
 def member_request(handler, db_path, get_conn, member_active, body=None):
+    if body is None or "request_id" not in body:
+        return generate(handler, db_path, get_conn, member_active, body)
+    request_id = body["request_id"]
+    require(isinstance(request_id, str) and re.fullmatch(r"[a-f0-9]{32}", request_id), "请求编号无效。")
+    with closing(get_conn()) as conn, conn:
+        uid = check_member(handler, conn, member_active)
+    key = (uid, request_id)
+    with JOB_LOCK:
+        job = JOBS.get(key)
+        if job is None:
+            if "messages" not in body:
+                raise Problem(410, "ai_expired", "生成结果已过期或服务已重启，请重新发送。")
+            if len(JOBS) >= 128 or sum(k[0] == uid and not v["done"].is_set() for k, v in JOBS.items()) >= 2:
+                raise Problem(429, "ai_busy", "有其他行程正在生成，请稍后再试。")
+            job = {"done": threading.Event()}
+            JOBS[key] = job
+
+            def expire():
+                with JOB_LOCK:
+                    JOBS.pop(key, None)
+
+            def run():
+                try:
+                    job["reply"] = generate(handler, db_path, get_conn, member_active, body)
+                except Problem as error:
+                    job["error"] = (error.status, error.payload)
+                except Exception:
+                    job["error"] = (500, {"error": "ai_failed", "message": "生成失败，请稍后重试。"})
+                finally:
+                    job["done"].set()
+                    threading.Timer(90, expire).start()
+
+            threading.Thread(target=run, daemon=True, name="vouser-ai-job").start()
+    if not job["done"].wait(WAIT_SECONDS):
+        return {"pending": True, "request_id": request_id}
+    if "error" in job:
+        status, payload = job["error"]
+        problem = Problem(status, payload["error"], payload["message"])
+        problem.payload.update(payload)
+        raise problem
+    return job["reply"]
+
+
+def generate(handler, db_path, get_conn, member_active, body):
     config = settings(db_path)
     limit = config["daily_limit"]
     with closing(get_conn()) as conn, conn:
@@ -340,13 +391,15 @@ def member_request(handler, db_path, get_conn, member_active, body=None):
     charged = False
     try:
         system = {"role": "system", "content": assistant_prompt(config, search)}
-        reply = upstream(config, [system, *messages], search)
+        reply = upstream(config, [system, *messages], search, timeout=180 if "request_id" in body else 85)
         if config["topic_enabled"] and reply["text"].strip() == "VOUSER_OUT_OF_SCOPE":
             return dict(quota(used, limit), text=config["refusal"], sources=[], charged=False)
         charged = True
         return dict(reply, charged=True, **quota(used + 1, limit))
     except Problem:
         raise
+    except TimeoutError:
+        raise Problem(504, "ai_timeout", "生成超时，本次未扣额度。可关闭联网搜索或分段规划后再试。") from None
     except Exception:
         raise Problem(502, "ai_upstream", "AI 提供商连接失败或返回内容无效。") from None
     finally:

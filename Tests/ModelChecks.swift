@@ -706,6 +706,14 @@ enum ModelChecks {
                   {"title":"Train","date":"2027-04-01","time":"09:15","kind":"transit","mode":"rail","place":"Osaka","destination":"Kyoto"}]}
         ```
         """
+        let jeju = """
+        济州岛六日游
+        {"title":"济州岛","destination":"济州岛","zone":"Asia/Seoul","start":"2027-03-08","end":"2027-03-13",
+        "stops":[{"title":"到达","date":"2027-03-08","kind":"custom"},{"title":"返程","date":"2027-03-13","kind":"custom"}]}
+        """
+        let data = try JSONSerialization.data(withJSONObject: ["text": jeju, "sources": [String](), "charged": true] as [String: Any])
+        let jejuReply = try AIMemberProxy.decodeReply(data)
+        precondition(jejuReply.trip?.zoneID == "Asia/Seoul" && jejuReply.trip?.stops.count == 2)
         let (summary, draft) = try AIPlan.parse(plan)
         guard let trip = draft else { preconditionFailure("Missing trip") }
         var response = AIMessage(user: false, text: summary, trip: trip)

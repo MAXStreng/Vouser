@@ -249,7 +249,33 @@ struct AIMemberProxy {
     }
 
     func chat(_ messages: [[String: String]], search: Bool) async throws -> AIMessage {
-        let data = try await request("chat", body: ["messages": messages, "search": search])
+        let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        var body: [String: Any] = ["messages": messages, "search": search, "request_id": id]
+        let deadline = ContinuousClock.now + .seconds(270)
+        var retries = 0
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            let data: Data
+            do {
+                data = try await request("chat", body: body)
+            } catch let error as URLError where body["messages"] == nil && retries < 2 &&
+                [.timedOut, .networkConnectionLost, .notConnectedToInternet].contains(error.code) {
+                retries += 1
+                try await Task.sleep(for: .seconds(2))
+                continue
+            }
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               json["pending"] as? Bool == true, json["request_id"] as? String == id {
+                body = ["request_id": id]
+                try await Task.sleep(for: .milliseconds(400))
+                continue
+            }
+            return try Self.decodeReply(data)
+        }
+        throw AIProblem(L("等待行程生成超时，请稍后再试。", "Timed out waiting for the itinerary. Try again later."))
+    }
+
+    static func decodeReply(_ data: Data) throws -> AIMessage {
         let reply = try JSONDecoder().decode(ChatReply.self, from: data)
         let links = reply.sources.compactMap { URL(string: $0) }.filter {
             ["http", "https"].contains($0.scheme ?? "") && $0.host != nil
@@ -277,9 +303,20 @@ struct AIMemberProxy {
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            throw AIProblem(json?["message"] as? String ?? L("会员服务暂不可用。", "Pro service unavailable."))
+            if let message = json?["message"] as? String, !message.trimmed.isEmpty { throw AIProblem(message) }
+            let reason: String
+            switch status {
+            case 504, 524, 408:
+                reason = L("网关等待超时，可关闭联网搜索或分段规划后重试。", "Gateway timeout. Try without search or plan in stages.")
+            case 413: reason = L("内容过长，请缩短对话或附件。", "Shorten the conversation or attachment.")
+            case 401: reason = L("登录已失效，请重新登录。", "Please sign in again.")
+            case 429: reason = L("请求受限，请稍后再试。", "Request limit reached. Try again later.")
+            default: reason = L("会员 AI 接口异常，请稍后重试。", "Pro AI request failed. Try again later.")
+            }
+            throw AIProblem("\(reason) (HTTP \(status))")
         }
         return data
     }

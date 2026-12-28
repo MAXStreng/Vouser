@@ -215,6 +215,38 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(payload["model"], "judge")
         self.assertEqual(conn.request.call_count, 2)
 
+    @patch.object(ai, "review_topic", return_value="travel")
+    @patch.object(ai, "upstream")
+    def test_slow_plan(self, upstream, review):
+        self.call(SETTINGS, "admin-test", dict(CONFIG, api="responses"))
+        release = threading.Event()
+        def slow(*args, **kwargs):
+            release.wait(3)
+            return {"text": "Jeju", "sources": []}
+        upstream.side_effect = slow
+        poll = {"request_id": "a"*32}
+        body = dict(poll, messages=[{"role": "user", "content": "2027年3月8日到13日去济州岛，帮我做计划"}], search=True)
+        with patch.object(ai, "WAIT_SECONDS", 0.02):
+            for data in [body, body, poll]:
+                self.assertEqual(self.call(CHAT, body=data), (200, dict(poll, pending=True)))
+        self.assertEqual(self.call(CHAT, "free0", poll)[0], 403)
+        self.assertEqual(self.call(CHAT, body={"request_id": "b"*32})[0], 410)
+        release.set()
+        for _ in range(2):
+            self.assertEqual(self.call(CHAT, body=poll)[1]["text"], "Jeju")
+        self.assertTrue(upstream.call_args.args[2])
+        self.assertEqual(upstream.call_args.kwargs["timeout"], 180)
+        self.assertEqual((review.call_count, upstream.call_count, self.call(STATUS)[1]["used"]), (1, 1, 1))
+
+    @patch.object(ai, "review_topic", return_value="travel")
+    @patch.object(ai, "upstream", side_effect=TimeoutError())
+    def test_plan_timeout(self, upstream, review):
+        poll = {"request_id": "c"*32}
+        for data in [dict(QUESTION, **poll), poll]:
+            code, result = self.call(CHAT, body=data)
+            self.assertEqual((code, result["error"]), (504, "ai_timeout"))
+        self.assertEqual((upstream.call_count, self.call(STATUS)[1]["used"]), (1, 0))
+
     def test_existing_config(self):
         filename = Path(server.DB_PATH).parent / ".vouser-ai.json"
         filename.write_text(json.dumps(CONFIG), encoding="utf-8")
