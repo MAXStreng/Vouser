@@ -291,7 +291,7 @@ struct Dashboard: View {
                 HStack(spacing: 12) {
                     KindIcon(kind: stop.kind, size: 42, icon: stop.displayIcon)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(stop.title).font(.title3.bold()).foregroundStyle(Palette.ink)
+                        Text(stop.title).font(.system(.title3, design: .rounded, weight: .semibold)).foregroundStyle(Palette.ink)
                         if let place = stop.routeText ?? (stop.mapQuery.isEmpty ? nil : stop.mapQuery) {
                             Text(place)
                                 .font(.caption).foregroundStyle(Palette.muted)
@@ -309,6 +309,10 @@ struct Dashboard: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("查看行程详情")
+            if stop.isTransport {
+                TicketRule()
+                JourneyTicketDetails(stop: stop)
+            }
             if url != nil || stop.nextDepartureReminder(after: now) != nil {
                 HStack(spacing: 8) {
                     Menu {
@@ -355,14 +359,9 @@ struct Dashboard: View {
                 }
             }
         }
-        .padding(15)
-        .background(Palette.lilac.opacity(0.55), in: .rect(cornerRadius: 23))
-        .background(.thinMaterial, in: .rect(cornerRadius: 23))
-        .overlay {
-            RoundedRectangle(cornerRadius: 23)
-                .strokeBorder(Palette.edge)
-                .allowsHitTesting(false)
-        }
+        .padding(.horizontal, 19).padding(.vertical, 17)
+        .ticketPanel()
+        .padding(.horizontal, 3).padding(.vertical, 7)
     }
 
     private func sectionHeader(current: TravelDay, today: TravelDay) -> some View {
@@ -617,7 +616,7 @@ struct Dashboard: View {
                 Spacer(minLength: 4)
                 if let start = stop.start, isNext {
                     Text(countdownText(to: start, now: now))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -651,12 +650,8 @@ struct Dashboard: View {
                 memoEntriesBox(memoEntries)
             }
         }
-        .padding(12)
-        .background { RoundedRectangle(cornerRadius: 16).fill(Palette.surface.opacity(0.95)).shadow(color: .black.opacity(0.06), radius: 3, y: 2) }
-        .overlay {
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(isNext ? Palette.accent : Palette.edge, lineWidth: isNext ? 1.5 : 1)
-        }
+        .padding(.horizontal, 15).padding(.vertical, 14)
+        .travelPanel(radius: 24, tint: isNext ? Palette.apricot : nil, highlighted: isNext)
         .overlay(alignment: .leading) {
             if isNext {
                 Capsule()
@@ -792,8 +787,7 @@ struct Dashboard: View {
             }
         }
         .padding(12)
-        .background(Palette.surface.opacity(0.86), in: .rect(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.edge) }
+        .travelPanel(radius: 18)
         .contentShape(.dragPreview, .rect(cornerRadius: 14))
         .draggable(DragPayload.unscheduled(stop.id))
     }

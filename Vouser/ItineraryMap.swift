@@ -1111,7 +1111,7 @@ struct ItineraryMap: View {
             Text(role.map { "\($0) · \(title)" } ?? title)
                 .font(.caption.weight(.medium))
             if !address.isEmpty && address != label {
-                Text(address).font(.caption)
+                Text(address).font(.caption).lineSpacing(2)
             }
         }
         .foregroundStyle(Palette.muted)
@@ -1138,8 +1138,8 @@ struct ItineraryMap: View {
                         KindIcon(kind: stop.kind, size: 38, icon: stop.displayIcon)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(stop.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                                    .lineLimit(1)
+                                Text(stop.title).font(.system(.body, design: .rounded, weight: .semibold)).foregroundStyle(Palette.ink)
+                                    .lineLimit(2)
                                 Spacer(minLength: 0)
                                 Text(stop.timeLabel)
                                     .font(.caption.monospacedDigit().weight(.semibold))
@@ -1168,9 +1168,9 @@ struct ItineraryMap: View {
                             .labelStyle(.iconOnly).buttonStyle(.glass)
                     }
                 }
-                .padding(14)
+                .padding(17)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .travelPanel(radius: 19)
+                .travelPanel(radius: 26, tint: stop.isTransport ? Palette.apricot : nil)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
             }
         }

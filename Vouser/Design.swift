@@ -193,8 +193,10 @@ enum Palette {
         let pair = active.edgeRGB
         return adaptive(pair.light, pair.dark, lightAlpha: 0.20, darkAlpha: 0.28)
     }
-    static let ink = adaptive(0x161A2E, 0xF7F8FF)
-    static let muted = adaptive(0x525A75, 0xC6CCE0)
+    static let cream = adaptive(0xF7F5F2, 0x141419)
+    static let apricot = adaptive(0xF8DCBD, 0x604635)
+    static let ink = adaptive(0x242328, 0xF7F8FF)
+    static let muted = adaptive(0x655F5D, 0xC6CCE0)
     static var accent: Color {
         let pair = active.accentRGB
         return adaptive(pair.light, pair.dark)
@@ -267,13 +269,121 @@ extension View {
         modifier(TabSlideModifier(activeTab: activeTab, ownTab: ownTab, reduceMotion: reduceMotion))
     }
 
-    func travelPanel(radius: CGFloat = 23) -> some View {
-        background(Palette.panel, in: .rect(cornerRadius: radius))
+    func travelPanel(radius: CGFloat = 26, tint: Color? = nil, highlighted: Bool = false) -> some View {
+        background { CreamSurface(radius: radius, tint: tint, highlighted: highlighted) }
+    }
+
+    func ticketPanel() -> some View {
+        backgroundPreferenceValue(TicketSeam.self) { anchor in
+            GeometryReader { proxy in
+                CreamSurface(radius: 27, tint: Palette.apricot, seam: anchor.map { proxy[$0].y })
+            }.allowsHitTesting(false)
+        }
+    }
+}
+
+struct TicketSeam: PreferenceKey {
+    static let defaultValue: Anchor<CGPoint>? = nil
+    static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+        value = nextValue() ?? value
+    }
+}
+
+struct TicketRule: View {
+    var body: some View {
+        Color.clear.frame(height: 1)
             .overlay {
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(Palette.edge, lineWidth: 0.66)
-                    .allowsHitTesting(false)
+                GeometryReader { proxy in
+                    Path { line in
+                        line.move(to: .zero)
+                        line.addLine(to: CGPoint(x: proxy.size.width, y: 0))
+                    }
+                    .stroke(Palette.amber.opacity(0.23), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 4]))
+                }
             }
+            .anchorPreference(key: TicketSeam.self, value: .center) { $0 }
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CreamOutline: Shape {
+    let radius: CGFloat
+    let seam: CGFloat?
+
+    func path(in rect: CGRect) -> Path {
+        var path = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
+        if let y = seam, y > radius + 9, y < rect.height - radius - 9 {
+            for x in [rect.minX, rect.maxX] {
+                path = path.subtracting(Path(ellipseIn: CGRect(x: x - 9, y: y - 9, width: 18, height: 18)))
+            }
+        }
+        return path
+    }
+}
+
+private struct CreamSurface: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    let radius: CGFloat
+    var tint: Color?
+    var highlighted = false
+    var seam: CGFloat?
+
+    var body: some View {
+        let dark = scheme == .dark
+        let shape = CreamOutline(radius: radius, seam: seam)
+        let wash = tint ?? Palette.apricot
+        let base = dark ? Palette.surface : Color.white
+        let lift: CGFloat = radius < 20 ? 0.55 : 1
+        let depth = seam != nil ? 0.9 : (highlighted ? 0.32 : (tint == nil ? 0.12 : 0.21))
+        shape.fill(base.opacity(solid ? 1 : 0.96))
+            .shadow(color: .black.opacity(dark ? 0.17 : 0.05), radius: 25 * lift, y: 10 * lift)
+            .shadow(color: .black.opacity(dark ? 0.12 : 0.03), radius: 6 * lift, y: 2 * lift)
+            .overlay {
+                shape.fill(LinearGradient(colors: [wash.opacity(depth), wash.opacity(depth * 0.18), .clear],
+                                          startPoint: .top, endPoint: .bottom))
+            }
+            .overlay {
+                shape.stroke(LinearGradient(colors: [.white.opacity(dark ? 0.15 : 0.94), .white.opacity(dark ? 0.035 : 0.36)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                if highlighted || contrast == .increased {
+                    shape.stroke(highlighted ? Palette.accent.opacity(0.52) : Palette.muted, lineWidth: 1)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct JourneyTicketDetails: View {
+    let stop: Stop
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 9)) : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+        layout {
+            detail(stop.timeLabel, label: L("出发", "Depart"))
+            if let arrival = stop.arrivalLabel {
+                detail(arrival, label: L("到达", "Arrive"))
+            }
+            if let journey = stop.journey {
+                let service = journey.service.trimmed
+                let boarding = journey.boarding.trimmed
+                if !service.isEmpty || !boarding.isEmpty {
+                    detail(service.isEmpty ? boarding : service,
+                           label: boarding.isEmpty || service.isEmpty ? stop.displayKind : boarding)
+                }
+            }
+        }
+    }
+
+    private func detail(_ title: String, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(.subheadline, design: .rounded, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(Palette.ink).lineLimit(2).minimumScaleFactor(0.8)
+            Text(label).font(.caption).foregroundStyle(Palette.muted).lineLimit(2)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -288,7 +398,7 @@ struct TravelBackground: View {
         let _ = ThemeManager.shared.current
         let isDark = colorScheme == .dark
         ZStack {
-            Palette.background
+            Palette.cream
             TimelineView(.animation(minimumInterval: 1.0 / 24,
                                     paused: !animatedBackground || reduceMotion || !visible || scenePhase != .active)) { clock in
                 let time = reduceMotion || !animatedBackground ? 0 : clock.date.timeIntervalSinceReferenceDate
@@ -298,12 +408,12 @@ struct TravelBackground: View {
                     Palette.background, Palette.peach, Palette.lilac, Palette.ice,
                     Palette.ice, Palette.background, Palette.blush, Palette.background
                 ], smoothsColors: true)
-                .opacity(isDark ? 0.62 : 1)
+                .opacity(isDark ? 0.46 : 0.24)
             }
             Rectangle().fill(.ultraThinMaterial).opacity(isDark ? 0.18 : 0.30)
             LinearGradient(colors: [
-                Palette.background.opacity(isDark ? 0.24 : 0.10),
-                Palette.background.opacity(isDark ? 0.68 : 0.48)
+                Palette.cream.opacity(isDark ? 0.24 : 0.20),
+                Palette.cream.opacity(isDark ? 0.68 : 0.65)
             ], startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
@@ -391,7 +501,11 @@ struct KindIcon: View {
             .font(.system(size: size * 0.42, weight: .semibold))
             .frame(width: size, height: size)
             .foregroundStyle(Palette.kind(kind))
-            .background(Palette.kind(kind).opacity(0.13), in: .rect(cornerRadius: size * 0.29))
+            .background {
+                Circle().fill(LinearGradient(colors: [Palette.surface, Palette.kind(kind).opacity(0.13)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.34)))
+                    .shadow(color: Palette.kind(kind).opacity(0.08), radius: 4, y: 2)
+            }
             .accessibilityHidden(true)
     }
 }
@@ -625,12 +739,13 @@ struct TripCover: View {
             }
         }
         .frame(height: height)
-        .clipShape(.rect(cornerRadius: 28))
+        .clipShape(.rect(cornerRadius: 32, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 28)
-                .strokeBorder(Palette.edge)
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .strokeBorder(.white.opacity(hasPhoto ? 0.28 : 0.54), lineWidth: 1.2)
                 .allowsHitTesting(false)
         }
+        .travelPanel(radius: 32)
     }
 
     @ViewBuilder
@@ -661,11 +776,19 @@ struct TripCover: View {
         .padding(.top, 3)
     }
 
+    private var coverSymbol: String {
+        switch trip.coverTheme ?? .coast {
+        case .coast: "🏖️"
+        case .sunset: "🌅"
+        case .forest: "🏕️"
+        }
+    }
+
     private var coverColors: [Color] {
         switch trip.coverTheme ?? .coast {
-        case .coast: [Palette.surface, Palette.ice, Palette.lilac]
-        case .sunset: [Palette.surface, Palette.peach, Palette.blush]
-        case .forest: [Palette.surface, Palette.success.opacity(0.18), Palette.ice]
+        case .coast: [Palette.surface, Palette.ice, Palette.apricot]
+        case .sunset: [Palette.surface, Palette.blush, Palette.apricot]
+        case .forest: [Palette.surface, Palette.success.opacity(0.12), Palette.apricot]
         }
     }
 
@@ -678,11 +801,19 @@ struct TripCover: View {
             ZStack(alignment: .trailing) {
                 LinearGradient(colors: coverColors,
                                startPoint: .bottomLeading, endPoint: .topTrailing)
-                Image(systemName: "globe.asia.australia")
-                    .font(.system(size: 170, weight: .ultraLight))
-                    .foregroundStyle(Palette.accent.opacity(0.20))
-                    .rotationEffect(.degrees(-19))
-                    .padding(.trailing, -10)
+                ZStack {
+                    Circle().fill(.white.opacity(0.16))
+                    Circle().strokeBorder(.white.opacity(0.52), lineWidth: 1.5)
+                    Text(coverSymbol).font(.system(size: 64))
+                        .shadow(color: .black.opacity(0.09), radius: 8, y: 6)
+                }
+                .frame(width: 105, height: 105)
+                .rotationEffect(.degrees(-9))
+                .padding(.trailing, 18)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, 9)
+                .opacity(0.84)
+                LinearGradient(colors: [.clear, Palette.surface.opacity(0.82)], startPoint: .center, endPoint: .bottom)
             }
         }
     }

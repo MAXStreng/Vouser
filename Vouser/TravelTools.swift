@@ -148,6 +148,15 @@ private enum ToolKind: String, CaseIterable, Identifiable {
         }
     }
 
+    var illustration: String {
+        switch self {
+        case .wallet: "🎟️"
+        case .exchange: "🪙"
+        case .notes: "📝"
+        case .expenses: "👛"
+        }
+    }
+
     var appearance: (icon: String, color: Color) {
         switch self {
         case .wallet: ("ticket.fill", Palette.accent)
@@ -178,8 +187,8 @@ struct TravelToolCards: View {
             Text("出行随手工具")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.muted)
                 .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
-                                     count: size.isAccessibilitySize ? 1 : 2), spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 14) {
                 ForEach(ToolKind.allCases) { kind in
                     NavigationLink {
                         switch kind {
@@ -191,26 +200,32 @@ struct TravelToolCards: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 11) {
                             HStack {
-                                Image(systemName: kind.appearance.icon)
-                                    .foregroundStyle(kind.appearance.color)
-                                    .frame(width: 33, height: 33)
-                                    .background(kind.appearance.color.opacity(0.13), in: .rect(cornerRadius: 10))
+                                Text(kind.illustration).font(.system(size: 40)).accessibilityHidden(true)
+                                    .rotationEffect(.degrees(-7))
+                                    .shadow(color: .black.opacity(0.08), radius: 5, y: 4)
                                 Spacer()
-                                Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(Palette.muted)
+                                Image(systemName: "chevron.right").font(.caption.weight(.medium)).foregroundStyle(Palette.muted)
+                                    .frame(width: 32, height: 32).background(Palette.muted.opacity(0.07), in: .circle)
                             }
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(kind.title).font(.headline)
                                 Text(summary(kind)).font(.caption).foregroundStyle(Palette.muted)
                             }
                         }
-                        .padding(13)
-                        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-                        .contentShape(.rect(cornerRadius: 20))
+                        .padding(16)
+                        .frame(width: size.isAccessibilitySize ? 266 : 171, alignment: .topLeading)
+                        .frame(minHeight: 136, alignment: .topLeading)
+                        .contentShape(.rect(cornerRadius: 26))
                     }
                     .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+                    .travelPanel(radius: 26, tint: Palette.apricot)
                 }
+                }
+                .scrollTargetLayout()
+                .padding(.vertical, 7)
             }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollClipDisabled()
         }
         .task {
             ledgerStore.migrateLegacyExpensesIfNeeded(expenses)
@@ -482,7 +497,7 @@ private struct NoteCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect(cornerRadius: 20))
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+        .travelPanel(radius: 24)
     }
 
     private func badge(icon: String, text: String, tint: Color) -> some View {
@@ -3664,25 +3679,9 @@ private struct WalletPassCardFace: View {
             }
             .padding(.horizontal, 15)
             .frame(height: 54)
-            .background(
-                LinearGradient(
-                    colors: [tint.opacity(isDark ? 0.22 : 0.13), tint.opacity(isDark ? 0.08 : 0.04)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
 
-            Rectangle()
-                .fill(.clear)
-                .frame(height: 1)
-                .overlay {
-                    Path { path in
-                        path.move(to: CGPoint(x: 14, y: 0.5))
-                        path.addLine(to: CGPoint(x: 600, y: 0.5))
-                    }
-                    .stroke(Palette.edge, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    .clipped()
-                }
+
+            TicketRule().padding(.horizontal, 16)
 
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -3758,14 +3757,8 @@ private struct WalletPassCardFace: View {
             .frame(maxHeight: .infinity, alignment: .center)
         }
         .frame(height: fixedHeight)
-        .background(Palette.panel, in: .rect(cornerRadius: 22))
-        .clipShape(.rect(cornerRadius: 22))
-        .overlay {
-            RoundedRectangle(cornerRadius: 22)
-                .strokeBorder(tint.opacity(isDark ? 0.34 : 0.22), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-        .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.08), radius: 8, x: 0, y: 4)
+        .clipShape(.rect(cornerRadius: 25))
+        .ticketPanel()
     }
 
     private func badgePill(_ text: String, color: Color) -> some View {
@@ -5542,11 +5535,9 @@ private struct LedgerBookRowCard: View {
             .padding(16)
         }
         .frame(height: 158)
-        .clipShape(.rect(cornerRadius: 24))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24)
-                .strokeBorder(Palette.edge)
-        }
+        .clipShape(.rect(cornerRadius: 28))
+        .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.32)) }
+        .travelPanel(radius: 28)
     }
 
     @ViewBuilder
@@ -5856,11 +5847,9 @@ private struct LedgerBookDetailPage: View {
                     .overlay(Color.black.opacity(0.22))
             }
         }
-        .clipShape(.rect(cornerRadius: 24))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24)
-                .strokeBorder(Palette.edge)
-        }
+        .clipShape(.rect(cornerRadius: 28))
+        .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.32)) }
+        .travelPanel(radius: 28)
     }
 
     @ViewBuilder
