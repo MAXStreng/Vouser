@@ -159,7 +159,8 @@ struct VouserAIPage: View {
             }
             loadedScope = scope
             failedSave = false
-            if let first = chats.first { open(first) }
+            let last = UserDefaults.standard.string(forKey: "recentAI." + scope)
+            if let chat = chats.first(where: { $0.id.uuidString == last }) ?? chats.first { open(chat) }
         } catch {
             failedSave = true
             self.error = L("无法读取本机对话，已保留原文件。", "Cannot read local chats. Original file preserved.")
@@ -176,13 +177,17 @@ struct VouserAIPage: View {
 
     private func record() {
         chats.removeAll { $0.id == active }
-        if !messages.isEmpty { chats.insert(AIConversation(id: active, messages: messages), at: 0) }
+        if !messages.isEmpty {
+            chats.insert(AIConversation(id: active, messages: messages), at: 0)
+            UserDefaults.standard.set(active.uuidString, forKey: "recentAI." + scope)
+        }
         persist()
     }
 
     private func open(_ chat: AIConversation) {
         reset()
         active = chat.id
+        UserDefaults.standard.set(active.uuidString, forKey: "recentAI." + scope)
         messages = chat.messages
     }
 
@@ -521,7 +526,7 @@ struct VouserAIPage: View {
                         deleteMessage = message.id
                     }.disabled(work != nil)
                 }
-                if message.id == messages.last?.id && work == nil {
+                if !message.user && message.id == messages.last?.id && work == nil {
                     ForEach(message.suggestions, id: \.self) { prompt in
                         Button {
                             if draft.trimmed.isEmpty { draft = prompt; send() }
@@ -616,6 +621,7 @@ struct VouserAIPage: View {
 
     private func reset() {
         active = UUID()
+        tripID = nil
         messages = []
         attachment = nil
         draft = ""
@@ -625,12 +631,14 @@ struct VouserAIPage: View {
 
     private func read(_ load: @escaping () async throws -> AIFile) {
         error = nil
+        let thread = active
         phases = [L("正在识别文字", "is reading text"), L("正在处理信息", "is processing information")]
         work = Task {
-            defer { work = nil }
+            defer { if thread == active { work = nil } }
             do {
                 let file = try await load()
                 try Task.checkCancellation()
+                guard thread == active else { return }
                 attachment = file
                 reviewing = true
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }

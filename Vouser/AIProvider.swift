@@ -83,9 +83,9 @@ extension AIMessage {
 
     static func planning(_ text: String) -> Bool {
         let value = text.lowercased()
-        let exclude = ["不要创建", "不创建", "不用创建", "不需要创建", "不要生成", "只问", "不想去", "don't create", "do not create"]
+        let exclude = ["不要创建", "不创建", "不用创建", "不需要创建", "不要生成", "只问", "不想去", "不想创建", "无需创建", "不用生成", "don't create", "do not create"]
         guard !exclude.contains(where: { value.contains($0) }) else { return false }
-        return ["规划", "想去", "打算去", "准备去", "计划去", "安排行程", "旅行计划", "行程安排",
+        return ["规划", "想去", "打算去", "想带", "周末去哪", "安排一下", "帮我安排", "旅行路线", "出游计划", "旅游计划", "天两晚", "天一晚", "准备去", "计划去", "安排行程", "旅行计划", "行程安排",
                 "路线安排", "日游", "天游", "自由行", "攻略", "旅行卡片", "创建旅", "生成行程", "安排一次",
                 "plan a trip", "itinerary", "trip card", "travel plan", "want to visit", "going to visit"]
             .contains { value.contains($0) }
@@ -105,7 +105,7 @@ extension AIMessage {
             suggestions = [L("帮我规划周末出游", "Plan a weekend getaway"), L("推荐当地美食", "Suggest local food")]
         } else if trip != nil {
             suggestions = [L("把行程安排得轻松些", "Make this itinerary more relaxed")]
-        } else if Self.planning(question) || document && Self.planning(text) {
+        } else if Self.planning(question) || (document && Self.planning(text) && !question.contains("不要")) {
             offer = true
             suggestions = [L("先估算旅行预算", "Estimate the trip budget first")]
         } else if ["天气", "气温", "降雨", "weather", "forecast"].contains(where: { topic.contains($0) }) {
