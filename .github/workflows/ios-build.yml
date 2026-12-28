@@ -24,6 +24,10 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks
 
+      - name: Test AI scope and membership quotas
+        working-directory: server
+        run: python3 -B -m unittest test_vouser_ai.py
+
       - name: Run model checks
         run: |
           xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Vouser/WorldGeography.swift Vouser/AIPlan.swift Vouser/AIProvider.swift Tests/ModelChecks.swift -o "$RUNNER_TEMP/vouser-model-checks"

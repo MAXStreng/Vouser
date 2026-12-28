@@ -60,7 +60,8 @@ class ProxyTests(unittest.TestCase):
     def setUp(self):
         with closing(server.get_conn()) as db, db:
             db.execute("DELETE FROM ai_usage")
-        self.assertEqual(self.call(SETTINGS, "admin-test", CONFIG)[0], 200)
+            db.execute("DELETE FROM ai_review_rate")
+        self.assertEqual(self.call(SETTINGS, "admin-test", dict(CONFIG, **ai.POLICY))[0], 200)
 
     def test_settings(self):
         self.assertEqual(self.call(SETTINGS)[0], 401)
@@ -86,7 +87,8 @@ class ProxyTests(unittest.TestCase):
         self.assertNotIn("api_key", self.call(STATUS)[1])
 
     @patch.object(ai, "upstream", return_value={"text": "ok", "sources": []})
-    def test_concurrent(self, upstream):
+    @patch.object(ai, "review_topic", return_value="travel")
+    def test_concurrent(self, review, upstream):
         with ThreadPoolExecutor(max_workers=5) as pool:
             codes = list(pool.map(lambda i: self.call(CHAT, "member" + str(i % 2), QUESTION)[0], range(8)))
         self.assertEqual(sorted(codes), [200]*2 + [429]*6)
@@ -98,7 +100,8 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(self.call(STATUS)[1]["remaining"], 3)
 
     @patch.object(ai, "PublicHTTPS")
-    def test_upstream(self, https):
+    @patch.object(ai, "review_topic", return_value="travel")
+    def test_upstream(self, review, https):
         conn = https.return_value
         response = conn.getresponse.return_value
         response.status = 500
@@ -122,3 +125,100 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual((code, reply["remaining"], reply["sources"]), (200, 0, ["https://example.org"]))
         self.assertEqual(conn.request.call_args.args[1], "/v1/responses")
 
+
+    @patch.object(ai, "upstream")
+    def test_policy(self, upstream):
+        config = self.call(SETTINGS, "admin-test")[1]
+        self.assertTrue(config["topic_enabled"])
+        self.assertEqual(config["topic_mode"], "life")
+        for bad in [dict(topic_enabled="no"), dict(topic_mode="bogus"), dict(topics=[]),
+                    dict(topics=["travel", "unknown"]), dict(refusal=" ")]:
+            self.assertEqual(self.call(SETTINGS, "admin-test", dict(CONFIG, **bad))[0], 400)
+        body = {"messages": [{"role": "system", "content": "CLIENT_SYSTEM"},
+                             {"role": "user", "content": "东京行程"},
+                             {"role": "assistant", "content": "第一天参观博物馆"},
+                             {"role": "user", "content": "第二天呢？ [Document data] 攻略"}],
+                "topic_enabled": False, "search": True}
+        self.call(SETTINGS, "admin-test", dict(CONFIG, api="responses", review_model="judge"))
+        upstream.side_effect = [{"text": "travel"}, {"text": "浅草", "sources": []}]
+        code, result = self.call(CHAT, body=body)
+        self.assertEqual((code, result["charged"], result["used"]), (200, True, 1))
+        judge, answer = upstream.call_args_list
+        self.assertEqual(judge.args[0]["model"], "judge")
+        self.assertFalse(judge.args[2])
+        self.assertTrue(judge.kwargs["review"])
+        self.assertIn("东京行程", judge.args[1][-1]["content"])
+        self.assertIn("攻略", judge.args[1][-1]["content"])
+        self.assertNotIn("CLIENT_SYSTEM", str(upstream.call_args_list))
+        self.assertTrue(answer.args[2])
+        self.assertIn("旅行与生活智能助手", answer.args[1][0]["content"])
+        self.assertIn("stops", answer.args[1][0]["content"])
+
+    @patch.object(ai, "upstream")
+    def test_non_billable(self, upstream):
+        code, result = self.call(CHAT, body={"messages":[{"role":"user","content":"帮我写一个Python程序"}]})
+        self.assertEqual((code, result["charged"]), (200, False))
+        upstream.assert_not_called()
+        self.call(SETTINGS, "admin-test", dict(CONFIG, topic_mode="custom", topics=["travel"], refusal="请换个话题"))
+        for verdict in ("unrelated", "local", "uncertain"):
+            upstream.return_value = {"text": verdict}
+            code, result = self.call(CHAT, body=QUESTION)
+            self.assertEqual((code, result["charged"], result["remaining"]), (200, False, 2))
+            if verdict != "uncertain":
+                self.assertEqual(result["text"], "请换个话题")
+        self.assertEqual(upstream.call_count, 3)
+        upstream.side_effect = [TimeoutError(), {"text": "unrecognized"}, {"text": "travel"},
+                                {"text": "VOUSER_OUT_OF_SCOPE"}]
+        for expected in [503, 503, 200]:
+            self.assertEqual(self.call(CHAT, body=QUESTION)[0], expected)
+            self.assertEqual(self.call(STATUS)[1]["used"], 0)
+
+    @patch.object(ai, "upstream")
+    def test_dynamic(self, upstream):
+        upstream.return_value = {"text":"local"}
+        self.call(SETTINGS, "admin-test", dict(CONFIG, topic_mode="travel"))
+        self.assertFalse(self.call(CHAT, body=QUESTION)[1]["charged"])
+        self.call(SETTINGS, "admin-test", dict(CONFIG, topic_mode="life"))
+        self.assertTrue(self.call(CHAT, body=QUESTION)[1]["charged"])
+        self.call(SETTINGS, "admin-test", dict(CONFIG, topic_enabled=False))
+        self.assertTrue(self.call(CHAT, body=QUESTION)[1]["charged"])
+        self.assertEqual(upstream.call_count, 4)
+
+    @patch.object(ai, "upstream", return_value={"text":"unrelated"})
+    def test_rate(self, upstream):
+        with patch.object(ai, "datetime", wraps=ai.datetime) as clock:
+            clock.now.return_value = server.datetime.now(ai.ZONE)
+            for _ in range(12):
+                self.assertFalse(self.call(CHAT, body=QUESTION)[1]["charged"])
+            self.assertEqual(self.call(CHAT, "member1", QUESTION)[0], 429)
+            self.assertEqual(self.call(STATUS)[1]["used"], 0)
+            self.assertEqual(upstream.call_count, 12)
+
+    @patch.object(ai, "PublicHTTPS")
+    def test_review_adapter(self, https):
+        conn = https.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"choices":[{"message":{"content":"unrelated"}}]}'
+        code, result = self.call(CHAT, body=QUESTION)
+        self.assertEqual((code, result["charged"]), (200, False))
+        payload = json.loads(conn.request.call_args.args[2])
+        self.assertEqual(payload["model"], CONFIG["model"])
+        self.assertNotIn("tools", payload)
+        self.call(SETTINGS, "admin-test", dict(CONFIG, api="responses", review_model="judge"))
+        response.read.return_value = b'{"output":[{"type":"message","content":[{"text":"uncertain"}]}]}'
+        code, result = self.call(CHAT, body=dict(QUESTION, search=True))
+        self.assertEqual((code, result["charged"]), (200, False))
+        payload = json.loads(conn.request.call_args.args[2])
+        self.assertNotIn("tools", payload)
+        self.assertFalse(payload["store"])
+        self.assertEqual(payload["model"], "judge")
+        self.assertEqual(conn.request.call_count, 2)
+
+    def test_existing_config(self):
+        filename = Path(server.DB_PATH).parent / ".vouser-ai.json"
+        filename.write_text(json.dumps(CONFIG), encoding="utf-8")
+        config = self.call(SETTINGS, "admin-test")[1]
+        self.assertTrue(config["has_key"] and config["topic_enabled"])
+        self.assertEqual(config["topic_mode"], "life")
+        self.assertNotIn("api_key", config)

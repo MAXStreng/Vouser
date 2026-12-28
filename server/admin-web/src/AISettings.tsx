@@ -2,7 +2,16 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, Clock3, KeyRound, Sparkles } from 'lucide-react'
 import { GlassCard, GlassButton } from '@/components/liquid-glass'
 
+const topics = {
+  travel: '行程、交通及攻略', stay: '住宿与美食', local: '城市生活与休闲',
+  language: '旅行翻译', culture: '文化、摄影与游记', safety: '旅途健康与安全', vouser: 'Vouser 使用帮助',
+}
 type Config = {
+  topic_enabled: boolean
+  topic_mode: 'travel' | 'life' | 'custom'
+  topics: string[]
+  refusal: string
+  review_model: string
   provider: string
   base_url: string
   model: string
@@ -76,6 +85,7 @@ export default function AISettings({ api, back, notify }: Props) {
       {!config && <p role="status">{error || '正在加载配置…'}</p>}
       {config && <form onSubmit={submit}>
         <fieldset disabled={saving} className="grid min-w-0 gap-5 lg:grid-cols-[1.6fr_1fr]">
+          <div className="min-w-0 space-y-5">
           <GlassCard className="min-w-0 space-y-5 rounded-[24px] p-6">
             <h3 className="font-bold">模型服务</h3>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -108,7 +118,42 @@ export default function AISettings({ api, back, notify }: Props) {
               保存时清除密钥并停用服务
             </label>}
           </GlassCard>
-          <div className="space-y-5">
+          <GlassCard className="space-y-4 rounded-[24px] p-6">
+            <label className="flex items-center justify-between gap-2 font-bold">话题限制与语义审核
+              <input type="checkbox" role="switch" className="size-5 accent-indigo-600" checked={config.topic_enabled}
+                onChange={e => change({ topic_enabled: e.target.checked })} />
+            </label>
+            {config.topic_enabled ? <>
+              <label className="block text-sm font-semibold">回答范围
+                <select className={input} value={config.topic_mode} onChange={e => change({topic_mode: e.target.value as Config['topic_mode']})}>
+                  <option value="life">旅行与生活智能助手（默认）</option>
+                  <option value="travel">严格旅行模式</option>
+                  <option value="custom">自定义话题</option>
+                </select>
+              </label>
+              <div className="grid gap-3 text-sm sm:grid-cols-2">
+                {Object.entries(topics).map(([id, name]) => (
+                  <label key={id} className="flex items-center gap-2">
+                    <input className="accent-indigo-600" type="checkbox" disabled={config.topic_mode !== 'custom'}
+                      checked={config.topic_mode === 'custom' ? config.topics.includes(id) : config.topic_mode === 'life' || id !== 'local'}
+                      onChange={e => change({topics:e.target.checked ? [...config.topics, id] : config.topics.filter(t => t !== id)})} />
+                    {name}
+                  </label>
+                ))}
+              </div>
+              <label className="block text-sm font-semibold">语义审核模型 ID（选填）
+                <input className={input} value={config.review_model} maxLength={200} placeholder="留空使用主模型"
+                  onChange={e => change({review_model:e.target.value})} />
+              </label>
+              <p className="text-xs leading-5 opacity-75">使用上方同一提供商、接口和密钥。审核覆盖追问、附件文字和联网请求。被拒绝、需要澄清或审核失败时不扣会员次数，提供商可能收取审核费用。</p>
+              <label className="block text-sm font-semibold">超出范围时的回复
+                <textarea className={input} rows={3} required maxLength={500} value={config.refusal}
+                  onChange={e => change({refusal:e.target.value})} />
+              </label>
+            </> : <p className="text-sm text-amber-700">关闭后将跳过语义审核，无关请求也可能消耗会员次数。</p>}
+          </GlassCard>
+          </div>
+          <div className="space-y-5 lg:sticky lg:top-6 lg:self-start">
             <GlassCard className="space-y-5 rounded-[24px] p-6">
               <label className="flex items-center justify-between gap-2 font-bold">启用会员 AI
                 <input type="checkbox" role="switch" className="size-5 accent-indigo-600" disabled={clear}
