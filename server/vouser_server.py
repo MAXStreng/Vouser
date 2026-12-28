@@ -730,9 +730,26 @@ class VouserHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self) -> None:
         self.send_json(200, {"ok": True})
 
+    def redirect_legacy_admin(self, path: str) -> bool:
+        if self.client_address[0] in ("127.0.0.1", "::1") or isinstance(self.connection, ssl.SSLSocket):
+            return False
+        if path == "/admin" or path.startswith("/admin/"):
+            self.send_response(302)
+            self.send_header("Location", "https://albertmc.top/vouser-admin/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        if path.startswith("/api/v1/admin/"):
+            self.close_connection = True
+            self.send_json(403, {"error": "https_required", "message": "请使用 https://albertmc.top/vouser-admin/"})
+            return True
+        return False
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if self.redirect_legacy_admin(path):
+            return
         if path == "/health" or path == "":
             policy = get_runtime_version_policy()
             self.send_json(200, {
@@ -804,6 +821,8 @@ class VouserHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path.rstrip("/")
+        if self.redirect_legacy_admin(path):
+            return
         if path.startswith("/api/v1/admin/"):
             body = self.read_json()
             self.handle_admin_post(path, body)

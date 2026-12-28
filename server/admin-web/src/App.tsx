@@ -147,7 +147,7 @@ export default function App() {
       const headers: Record<string, string> = { Accept: 'application/json' }
       if (token) headers['X-Admin-Token'] = token
       if (body !== undefined) headers['Content-Type'] = 'application/json'
-      const mount = window.location.pathname.split('/admin')[0]
+      const mount = window.location.pathname.startsWith('/vouser-admin/') ? '/vouser-admin' : ''
       const res = await fetch(mount + path, {
         method,
         headers,

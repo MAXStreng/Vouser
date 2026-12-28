@@ -12,7 +12,7 @@ vouser.example.com {
 }
 ```
 
-4. 将 Xcode 用户定义构建设置 `VOUSER_SERVER_URL` 或 GitHub Actions 同名仓库变量设为该账户服务的 HTTPS 根地址，例如 `https://vouser.example.com`。这是所有 Vouser 服务共用的地址，不是模型厂商的地址。未设置时使用 https://albertmc.top/vouser 。线上后台位于 https://albertmc.top/vouser/admin/ ，Nginx 转发到本机时去掉 /vouser/ 前缀。
+4. 将 Xcode 用户定义构建设置 `VOUSER_SERVER_URL` 或 GitHub Actions 同名仓库变量设为该账户服务的 HTTPS 根地址，例如 `https://vouser.example.com`。这是所有 Vouser 服务共用的地址，不是模型厂商的地址。未设置时使用 https://albertmc.top/vouser-admin 。线上完整后台位于 https://albertmc.top/vouser-admin/ ，Nginx 将其映射至 /admin/，将 /vouser-admin/api/ 映射至 /api/。
 5. 在 HTTPS 网站的 `/admin/` 登录，进入「Vouser AI 配置」。填写提供商名称、兼容 OpenAI 的协议、含版本路径的 HTTPS API 地址、模型 ID、密钥及每日次数。打开会员 AI 开关并保存。设置对后续请求生效。后端仅连接公网上的 HTTPS 模型接口，不跟随重定向。Responses 联网搜索需要模型支持 web_search。
 6. 会员在「我的 → 设置 → 偏好设置 → Vouser AI」开启「使用 Vouser 配置」。可看到提供商、模型与今天剩余次数。自带密钥模式仍由设备直接请求。
 

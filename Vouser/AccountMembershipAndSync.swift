@@ -15,7 +15,7 @@ enum VouserServerConfig {
            url.user == nil, url.password == nil, url.query == nil, url.fragment == nil {
             return url
         }
-        return URL(string: "https://albertmc.top/vouser")!
+        return URL(string: "https://albertmc.top/vouser-admin")!
     }()
     static let maxDevicesPerUID = 3
 
