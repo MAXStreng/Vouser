@@ -672,6 +672,10 @@ enum QuickSearchLocalization {
         }
     }
 
+    static func languageCode(for countryCode: String) -> String {
+        pack(for: countryCode).languageCode
+    }
+
     static func keywords(for kind: QuickSearchCategoryKind, countryCode: String) -> QuickSearchKeywords {
         let pack = pack(for: countryCode)
         return QuickSearchKeywords(

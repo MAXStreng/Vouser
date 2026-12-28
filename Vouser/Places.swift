@@ -1,9 +1,11 @@
 import AVFoundation
 import ImageIO
 import MapKit
+import NaturalLanguage
 import Observation
 import PhotosUI
 import SwiftUI
+import Translation
 import UIKit
 
 extension TravelPlace {
@@ -898,6 +900,9 @@ struct PlaceSearchSheet: View {
     @State private var recents: [TravelPlace] = RecentPlacesStore.load()
     @State private var searching = false
     @State private var error: String?
+    @State private var translationNotice: String?
+    @State private var translationOffer: PlaceTranslationHelper.Offer?
+    @State private var translationConfig: TranslationSession.Configuration?
     @State private var searchTask: Task<Void, Never>?
     @State private var suggestionTask: Task<Void, Never>?
     @State private var detailTask: Task<Void, Never>?
@@ -1063,6 +1068,38 @@ struct PlaceSearchSheet: View {
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .interactiveDismissDisabled(true)
                 .presentationCornerRadius(32)
+                .translationTask(translationConfig) { session in
+                    guard let offer = translationOffer else {
+                        await MainActor.run { translationConfig = nil }
+                        return
+                    }
+                    do {
+                        let response = try await session.translate(offer.original)
+                        let translated = response.targetText.trimmed
+                        await MainActor.run {
+                            translationConfig = nil
+                            if !translated.isEmpty && translated.caseInsensitiveCompare(offer.original) != .orderedSame {
+                                translationOffer = nil
+                                translationNotice = L("已使用系统翻译「\(translated)」检索",
+                                                      "Searched with translated \"\(translated)\"")
+                                search(overrideQuery: translated,
+                                       localLanguageCode: offer.targetLanguageCode,
+                                       allowTranslationFallback: false)
+                            } else {
+                                error = L("系统翻译未能生成不同语言关键词，请尝试手动输入当地语言或英文。",
+                                          "Could not translate into another keyword. Try typing the local or English name.")
+                            }
+                        }
+                    } catch {
+                        await MainActor.run {
+                            translationConfig = nil
+                            if !Task.isCancelled {
+                                self.error = L("翻译失败或语言包未下载完成，可重试或输入当地语言。",
+                                               "Translation failed or language pack is unavailable. Try again or enter the local name.")
+                            }
+                        }
+                    }
+                }
         }
         .alert("当前位置", isPresented: Binding(
             get: { locator.message != nil },
@@ -1529,13 +1566,41 @@ struct PlaceSearchSheet: View {
                             .padding(.horizontal, 4)
                         }
 
-                        if let error {
-                            Text(error)
-                                .font(.subheadline)
-                                .foregroundStyle(Palette.amber)
-                                .padding(12)
+                        if let translationNotice {
+                            Label(translationNotice, systemImage: "translate")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Palette.accent)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .travelPanel(radius: 14)
+                                .travelPanel(radius: 12)
+                        }
+
+                        if let error {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(error)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Palette.amber)
+                                if let offer = translationOffer {
+                                    Button {
+                                        translationConfig = nil
+                                        translationConfig = TranslationSession.Configuration(
+                                            source: offer.source,
+                                            target: offer.target
+                                        )
+                                    } label: {
+                                        Label(L("使用系统翻译为\(offer.targetDisplayName)并重试",
+                                                "Translate to \(offer.targetDisplayName) & retry"),
+                                              systemImage: "translate")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(Palette.accent)
+                                }
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .travelPanel(radius: 14)
                         }
 
                         if case .point(let coordPlace) = PlaceCoordinateInput.parse(query.trimmed, name: initialName) {
@@ -1983,6 +2048,8 @@ struct PlaceSearchSheet: View {
         candidateMapItems = [:]
         candidateMetadata = [:]
         error = nil
+        translationNotice = nil
+        translationOffer = nil
         searching = false
         if query.trimmed.isEmpty {
             suggestionTask?.cancel()
@@ -2026,12 +2093,18 @@ struct PlaceSearchSheet: View {
         search(fallbackKeyword: fallback, category: item, localLanguageCode: localized.languageCode)
     }
 
-    private func search(fallbackKeyword: String? = nil, category: QuickCategory? = nil, localLanguageCode: String? = nil) {
-        let keyword = query.trimmed
+    private func search(fallbackKeyword: String? = nil, category: QuickCategory? = nil,
+                        localLanguageCode: String? = nil, overrideQuery: String? = nil,
+                        allowTranslationFallback: Bool = true) {
+        let keyword = (overrideQuery ?? query).trimmed
         guard !keyword.isEmpty else { return }
         searchFocused = false
         searchTask?.cancel()
         error = nil
+        if overrideQuery == nil {
+            translationNotice = nil
+            translationOffer = nil
+        }
 
         switch PlaceCoordinateInput.parse(keyword, name: initialName) {
         case .point(let place):
@@ -2208,6 +2281,25 @@ struct PlaceSearchSheet: View {
                 sheetDetent = .medium
                 fitCameraToVisiblePins()
             } else {
+                if allowTranslationFallback,
+                   let offer = PlaceTranslationHelper.makeOffer(for: keyword, region: scope) {
+                    let status = await PlaceTranslationHelper.availability(of: offer)
+                    guard !Task.isCancelled else { return }
+                    if status == .installed,
+                       let translated = await PlaceTranslationHelper.translateInstalled(offer),
+                       !Task.isCancelled {
+                        translationNotice = L("已自动按\(offer.targetDisplayName)「\(translated)」检索",
+                                              "Auto-translated to \(offer.targetDisplayName): \"\(translated)\"")
+                        translationOffer = nil
+                        search(overrideQuery: translated,
+                               localLanguageCode: offer.targetLanguageCode,
+                               allowTranslationFallback: false)
+                        return
+                    }
+                    if status == .supported || status == .installed {
+                        translationOffer = offer
+                    }
+                }
                 error = "没有找到地点。可试当地语言、英文，或直接输入经纬度。"
             }
         }
@@ -2217,6 +2309,8 @@ struct PlaceSearchSheet: View {
         searchFocused = false
         searchTask?.cancel()
         error = nil
+        translationNotice = nil
+        translationOffer = nil
         searching = true
         let scope = region
         let request = MKLocalSearch.Request(completion: completion)
@@ -2740,4 +2834,411 @@ struct CoverEditor: View {
         }
     }
 }
+
+enum PlaceTranslationHelper {
+    struct Offer: Sendable {
+        let original: String
+        let source: Locale.Language
+        let target: Locale.Language
+        let targetLanguageCode: String
+
+        var targetDisplayName: String {
+            let locale = TravelFormatLanguage.current.locale
+            return locale.localizedString(forIdentifier: targetLanguageCode) ?? targetLanguageCode
+        }
+    }
+
+    static func makeOffer(for text: String, region: String) -> Offer? {
+        let clean = text.trimmed
+        guard !clean.isEmpty else { return nil }
+
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(clean)
+        guard let dominant = recognizer.dominantLanguage, dominant != .undetermined else {
+            return nil
+        }
+
+        let sourceCode = dominant.rawValue
+        let source = Locale.Language(identifier: sourceCode)
+        let targetCode: String
+        let normalizedRegion = region.trimmed.uppercased()
+        if !normalizedRegion.isEmpty {
+            targetCode = QuickSearchLocalization.languageCode(for: normalizedRegion)
+        } else {
+            // Without a selected country, fall back to English only for non-ASCII / non-English queries.
+            if sourceCode.lowercased().hasPrefix("en") { return nil }
+            targetCode = "en"
+        }
+
+        let target = Locale.Language(identifier: targetCode)
+        if sameLanguage(sourceCode, targetCode) { return nil }
+
+        return Offer(
+            original: clean,
+            source: source,
+            target: target,
+            targetLanguageCode: targetCode
+        )
+    }
+
+    static func availability(of offer: Offer) async -> LanguageAvailability.Status {
+        await LanguageAvailability().status(from: offer.source, to: offer.target)
+    }
+
+    static func translateInstalled(_ offer: Offer) async -> String? {
+        do {
+            let session = TranslationSession(installedSource: offer.source, target: offer.target)
+            let response = try await session.translate(offer.original)
+            let translated = response.targetText.trimmed
+            guard !translated.isEmpty,
+                  translated.caseInsensitiveCompare(offer.original) != .orderedSame else {
+                return nil
+            }
+            return translated
+        } catch {
+            return nil
+        }
+    }
+
+    private static func sameLanguage(_ lhs: String, _ rhs: String) -> Bool {
+        let a = lhs.lowercased()
+        let b = rhs.lowercased()
+        if a == b { return true }
+        if a.hasPrefix("zh") && b.hasPrefix("zh") {
+            return a.contains("hant") == b.contains("hant")
+        }
+        return a.split(separator: "-").first == b.split(separator: "-").first
+    }
+}
+
+enum AIPlaceResolver {
+    struct Summary: Sendable {
+        var resolved: Int
+        var total: Int
+        var missing: Int { max(0, total - resolved) }
+    }
+
+    static func summary(for trip: Trip) -> Summary {
+        var resolved = 0
+        var total = 0
+        for stop in trip.stops {
+            if let journey = stop.journey {
+                if !journey.origin.query.isEmpty {
+                    total += 1
+                    if journey.origin.coordinates != nil { resolved += 1 }
+                }
+                if !journey.destination.query.isEmpty {
+                    total += 1
+                    if journey.destination.coordinates != nil { resolved += 1 }
+                }
+            } else if !stop.navigablePlace.query.isEmpty {
+                total += 1
+                if stop.mappedPlace?.coordinates != nil { resolved += 1 }
+            }
+        }
+        return Summary(resolved: resolved, total: total)
+    }
+
+    static func needsResolution(_ trip: Trip) -> Bool {
+        if trip.overview?.destination.coordinates == nil && !trip.destination.trimmed.isEmpty {
+            return true
+        }
+        return summary(for: trip).missing > 0
+    }
+
+    @MainActor
+    static func resolve(_ original: Trip) async -> Trip {
+        var trip = original
+        guard !Task.isCancelled else { return trip }
+
+        let settings = MapProviderSettings.shared
+        let keys = settings.keys
+        let sources = settings.sources
+        let failedRouteProviders = Set(MapCredentialProvider.all
+            .filter { MapAvailabilityStore.shared.hasFailed($0, .route) }
+            .map(\.rawValue))
+
+        // 1. Resolve trip destination first to anchor country code and search region.
+        var overview = trip.overview ?? TripOverview(
+            destination: TravelPlace(name: trip.destination, zoneID: trip.zoneID),
+            originZoneID: trip.zoneID
+        )
+        if overview.destination.coordinates == nil && !overview.destination.query.isEmpty {
+            let resolvedDestination = await resolvePlace(
+                overview.destination,
+                region: "",
+                context: "",
+                biasRegion: nil,
+                isTransportEndpoint: false,
+                keys: keys,
+                sources: sources,
+                failedRouteProviders: failedRouteProviders
+            )
+            if resolvedDestination.coordinates != nil {
+                overview.destination = resolvedDestination
+                trip.overview = overview
+            }
+        } else if trip.overview == nil {
+            trip.overview = overview
+        }
+
+        let destinationCountry = overview.destination.countryCode?.trimmed.uppercased() ?? ""
+        let destinationBias: MKCoordinateRegion? = overview.destination.coordinate.map {
+            MKCoordinateRegion(center: $0, latitudinalMeters: 80_000, longitudinalMeters: 80_000)
+        }
+        let destinationContext = trip.destination.trimmed
+
+        // 2. Resolve unlocated stops (and transport endpoints) in bounded batches.
+        let batchSize = 4
+        for start in stride(from: 0, to: trip.stops.count, by: batchSize) {
+            guard !Task.isCancelled else { break }
+            let end = min(start + batchSize, trip.stops.count)
+            let batch = Array(trip.stops[start..<end].enumerated())
+
+            let updates = await withTaskGroup(of: (Int, Stop).self) { group in
+                for (offset, stop) in batch {
+                    let index = start + offset
+                    group.addTask {
+                        let updated = await resolveStop(
+                            stop,
+                            region: destinationCountry,
+                            context: destinationContext,
+                            biasRegion: destinationBias,
+                            keys: keys,
+                            sources: sources,
+                            failedRouteProviders: failedRouteProviders
+                        )
+                        return (index, updated)
+                    }
+                }
+                var results: [(Int, Stop)] = []
+                for await pair in group {
+                    results.append(pair)
+                }
+                return results
+            }
+            for (index, updated) in updates {
+                trip.stops[index] = updated
+            }
+        }
+
+        return trip
+    }
+
+    @MainActor
+    private static func resolveStop(
+        _ original: Stop,
+        region: String,
+        context: String,
+        biasRegion: MKCoordinateRegion?,
+        keys: MapServiceKeys,
+        sources: MapSourceOptions,
+        failedRouteProviders: Set<String>
+    ) async -> Stop {
+        var stop = original
+        guard !Task.isCancelled else { return stop }
+
+        if var journey = stop.journey {
+            if journey.origin.coordinates == nil && !journey.origin.query.isEmpty {
+                let resolvedOrigin = await resolvePlace(
+                    journey.origin,
+                    region: "",
+                    context: "",
+                    biasRegion: nil,
+                    isTransportEndpoint: true,
+                    keys: keys,
+                    sources: sources,
+                    failedRouteProviders: failedRouteProviders
+                )
+                journey.origin = resolvedOrigin
+            }
+            if journey.destination.coordinates == nil && !journey.destination.query.isEmpty {
+                let resolvedDestination = await resolvePlace(
+                    journey.destination,
+                    region: "",
+                    context: "",
+                    biasRegion: nil,
+                    isTransportEndpoint: true,
+                    keys: keys,
+                    sources: sources,
+                    failedRouteProviders: failedRouteProviders
+                )
+                journey.destination = resolvedDestination
+            }
+            stop.journey = journey
+            if journey.origin.coordinates != nil {
+                stop.mappedPlace = journey.origin
+                stop.place = journey.origin.label
+                stop.address = journey.origin.address
+            }
+        } else if stop.mappedPlace?.coordinates == nil {
+            let candidate = stop.navigablePlace
+            if !candidate.query.isEmpty {
+                let resolved = await resolvePlace(
+                    candidate,
+                    region: region,
+                    context: context,
+                    biasRegion: biasRegion,
+                    isTransportEndpoint: false,
+                    keys: keys,
+                    sources: sources,
+                    failedRouteProviders: failedRouteProviders
+                )
+                if resolved.coordinates != nil {
+                    stop.mappedPlace = resolved
+                    stop.place = resolved.label
+                    stop.address = resolved.address
+                }
+            }
+        }
+        return stop
+    }
+
+    @MainActor
+    private static func resolvePlace(
+        _ place: TravelPlace,
+        region: String,
+        context: String,
+        biasRegion: MKCoordinateRegion?,
+        isTransportEndpoint: Bool,
+        keys: MapServiceKeys,
+        sources: MapSourceOptions,
+        failedRouteProviders: Set<String>
+    ) async -> TravelPlace {
+        if place.coordinates != nil { return place }
+
+        let name = place.name.trimmed
+        let searchName = place.searchName?.trimmed ?? ""
+        let address = place.address.trimmed
+        let ctx = context.trimmed
+        let targetRegion = isTransportEndpoint ? "" : region.trimmed.uppercased()
+
+        var queries: [String] = []
+        var seen: Set<String> = []
+        func appendQuery(_ value: String) {
+            let clean = value.trimmed
+            guard !clean.isEmpty, seen.insert(clean.lowercased()).inserted else { return }
+            queries.append(clean)
+        }
+
+        if !searchName.isEmpty {
+            appendQuery(searchName)
+            if !isTransportEndpoint && !ctx.isEmpty && !searchName.localizedCaseInsensitiveContains(ctx) {
+                appendQuery("\(searchName) \(ctx)")
+            }
+        }
+        if !name.isEmpty {
+            appendQuery(name)
+            if !isTransportEndpoint && !ctx.isEmpty && !name.localizedCaseInsensitiveContains(ctx) {
+                appendQuery("\(name) \(ctx)")
+            }
+        }
+        if !address.isEmpty && address != name {
+            appendQuery(address)
+        }
+        if !name.isEmpty && !address.isEmpty && !address.localizedCaseInsensitiveContains(name) {
+            appendQuery("\(name) \(address)")
+        }
+
+        let scope: WorldwidePlaceSearch.AppleRegionScope
+        if targetRegion.isEmpty {
+            scope = .any
+        } else if targetRegion == "CN" {
+            scope = .mainland
+        } else {
+            scope = .overseas
+        }
+
+        let effectiveContext = isTransportEndpoint ? "" : ctx
+        let effectiveBias = isTransportEndpoint ? nil : biasRegion
+
+        for query in queries {
+            guard !Task.isCancelled else { return place }
+
+            let appleResult = await WorldwidePlaceSearch.appleMapItems(
+                query,
+                fallbackKeyword: nil,
+                region: targetRegion,
+                context: effectiveContext,
+                scope: scope,
+                biasRegion: effectiveBias
+            )
+            if let item = appleResult.items.first {
+                let hit = TravelPlace(mapItem: item)
+                if hit.coordinates != nil {
+                    return merged(original: place, resolved: hit)
+                }
+            }
+
+            guard !Task.isCancelled else { return place }
+            if let hits = try? await WorldwidePlaceSearch.shared.find(
+                query,
+                region: targetRegion,
+                context: effectiveContext,
+                keys: keys,
+                sources: sources,
+                failedRouteProviders: failedRouteProviders,
+                biasRegion: effectiveBias,
+                skipApple: true,
+                priorOnlineSucceeded: appleResult.succeeded
+            ), let first = hits.first(where: { $0.place.coordinates != nil }) {
+                return merged(original: place, resolved: first.place)
+            }
+        }
+
+        // Silent on-device fallback: if the user already has the target language pack installed,
+        // translate the place name once and retry without showing any UI prompt.
+        let baseQuery = name.isEmpty ? address : name
+        if !baseQuery.isEmpty,
+           let offer = PlaceTranslationHelper.makeOffer(for: baseQuery, region: targetRegion),
+           await PlaceTranslationHelper.availability(of: offer) == .installed,
+           let translated = await PlaceTranslationHelper.translateInstalled(offer),
+           !Task.isCancelled {
+            let appleRetry = await WorldwidePlaceSearch.appleMapItems(
+                translated,
+                fallbackKeyword: nil,
+                region: targetRegion,
+                context: effectiveContext,
+                scope: scope,
+                biasRegion: effectiveBias
+            )
+            if let item = appleRetry.items.first {
+                let hit = TravelPlace(mapItem: item)
+                if hit.coordinates != nil {
+                    return merged(original: place, resolved: hit)
+                }
+            }
+            if let hits = try? await WorldwidePlaceSearch.shared.find(
+                translated,
+                region: targetRegion,
+                context: effectiveContext,
+                keys: keys,
+                sources: sources,
+                failedRouteProviders: failedRouteProviders,
+                biasRegion: effectiveBias,
+                skipApple: true,
+                priorOnlineSucceeded: appleRetry.succeeded
+            ), let first = hits.first(where: { $0.place.coordinates != nil }) {
+                return merged(original: place, resolved: first.place)
+            }
+        }
+        return place
+    }
+
+    private static func merged(original: TravelPlace, resolved: TravelPlace) -> TravelPlace {
+        let name = original.name.trimmed.isEmpty ? resolved.name.trimmed : original.name.trimmed
+        let address = resolved.address.trimmed.isEmpty ? original.address.trimmed : resolved.address.trimmed
+        return TravelPlace(
+            name: name,
+            address: address,
+            latitude: resolved.latitude,
+            longitude: resolved.longitude,
+            zoneID: resolved.zoneID ?? original.zoneID,
+            source: resolved.source ?? original.source,
+            countryCode: resolved.countryCode ?? original.countryCode,
+            searchName: original.searchName
+        )
+    }
+}
+
 

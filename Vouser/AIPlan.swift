@@ -14,17 +14,20 @@ struct AIPlan: Decodable {
         let time: String?
         let kind: StopKind
         let place: String?
+        let localPlace: String?
         let address: String?
         let notes: String?
         let zone: String?
         let mode: TravelMode?
         let destination: String?
+        let localDestination: String?
         let destinationAddress: String?
         let service: String?
     }
 
     let title: String
     let destination: String
+    let localDestination: String?
     let start: String
     let end: String
     let zone: String
@@ -34,11 +37,12 @@ struct AIPlan: Decodable {
     For a request to plan, create or convert a trip, ask for missing travel dates or destination first.
     Once known, give a short summary and append exactly one fenced json block, no comments:
     ```json
-    {"title":"Kyoto","destination":"Kyoto","start":"2027-04-02","end":"2027-04-04","zone":"Asia/Tokyo","stops":[{"date":"2027-04-02","time":"09:00","kind":"sight","title":"Visit temple","place":"Kiyomizu-dera","address":"Higashiyama, Kyoto","notes":"..."}]}
+    {"title":"Kyoto","destination":"Kyoto","localDestination":"京都市","start":"2027-04-02","end":"2027-04-04","zone":"Asia/Tokyo","stops":[{"date":"2027-04-02","time":"09:00","kind":"sight","title":"Visit temple","place":"Kiyomizu-dera","localPlace":"清水寺","address":"Higashiyama, Kyoto","notes":"..."}]}
     ```
     Use actual requested dates, ISO yyyy-MM-dd, local HH:mm or null, IANA zone (override per stop with zone if needed).
+    Include optional localDestination and localPlace with the official local-language or English name for map lookup when different from the display language.
     kind: sight, dining, hotel, event, custom, transit or flight. For transit/flight place is origin,
-    include destination, optional destinationAddress and service, and mode: driving, rail, flight, coach, ferry or walking.
+    include destination, optional localDestination, destinationAddress and service, and mode: driving, rail, flight, coach, ferry or walking.
     Never invent reservations, exact addresses or confirmed schedules. Keep uncertain information in notes.
     For changes return the full revised plan. Do not output JSON for normal questions or advice.
     """
@@ -77,7 +81,15 @@ struct AIPlan: Decodable {
         guard !title.trimmed.isEmpty, !destination.trimmed.isEmpty, TimeZone(identifier: zone) != nil,
               first <= last, last < first.adding(366), !stops.isEmpty else { throw Self.invalid }
         var trip = Trip(title: title.trimmed, destination: destination.trimmed, start: first, end: last, zoneID: zone)
-        trip.overview = TripOverview(destination: TravelPlace(name: trip.destination, zoneID: zone), originZoneID: zone)
+        let cleanLocalDestination = localDestination?.trimmed
+        trip.overview = TripOverview(
+            destination: TravelPlace(
+                name: trip.destination,
+                zoneID: zone,
+                searchName: cleanLocalDestination?.isEmpty == false ? cleanLocalDestination : nil
+            ),
+            originZoneID: zone
+        )
         for item in stops {
             let date = try day(item.date)
             guard date >= first, date <= last, !item.title.trimmed.isEmpty,
@@ -88,6 +100,15 @@ struct AIPlan: Decodable {
             stop.notes = item.notes?.trimmed ?? ""
             stop.place = item.place?.trimmed ?? ""
             stop.address = item.address?.trimmed ?? ""
+            let cleanLocalPlace = item.localPlace?.trimmed
+            if let cleanLocalPlace, !cleanLocalPlace.isEmpty {
+                stop.mappedPlace = TravelPlace(
+                    name: stop.place,
+                    address: stop.address,
+                    zoneID: stop.zoneID,
+                    searchName: cleanLocalPlace
+                )
+            }
             if let time = item.time, !time.isEmpty {
                 guard time.count == 5, time.filter({ $0.isNumber }).count == 4, time.dropFirst(2).first == ":",
                       let hour = Int(time.prefix(2)), let minute = Int(time.suffix(2)),
@@ -103,9 +124,17 @@ struct AIPlan: Decodable {
             if item.kind == .flight || item.kind == .transit {
                 guard let target = item.destination?.trimmed, !target.isEmpty, !stop.navigablePlace.label.isEmpty,
                       let mode = item.kind == .flight ? TravelMode.flight : item.mode else { throw Self.invalid }
-                stop.journey = JourneySegment(mode: mode, origin: stop.navigablePlace,
-                    destination: TravelPlace(name: target, address: item.destinationAddress ?? ""),
-                    service: item.service ?? "")
+                let cleanLocalTarget = item.localDestination?.trimmed
+                stop.journey = JourneySegment(
+                    mode: mode,
+                    origin: stop.navigablePlace,
+                    destination: TravelPlace(
+                        name: target,
+                        address: item.destinationAddress?.trimmed ?? "",
+                        searchName: cleanLocalTarget?.isEmpty == false ? cleanLocalTarget : nil
+                    ),
+                    service: item.service ?? ""
+                )
             }
             trip.stops.append(stop)
         }

@@ -575,11 +575,23 @@ struct VouserAIPage: View {
     }
 
     private func preview(_ trip: Trip) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let location = AIPlaceResolver.summary(for: trip)
+        return VStack(alignment: .leading, spacing: 9) {
             Label(trip.title, systemImage: "suitcase.fill").font(.headline)
             Text(trip.destination + " · " + trip.zoneID).font(.caption).foregroundStyle(.secondary)
             Text(trip.start.display("yyyy-MM-dd") + " – " + trip.end.display("yyyy-MM-dd"))
                 .font(.subheadline.monospacedDigit())
+            if location.total > 0 {
+                Label(
+                    location.missing == 0
+                        ? L("已定位全部 \(location.total) 个地点", "All \(location.total) places located")
+                        : L("已定位 \(location.resolved)/\(location.total) 个地点，其余可稍后选点",
+                            "\(location.resolved)/\(location.total) places located; others can be pinned later"),
+                    systemImage: location.missing == 0 ? "mappin.circle.fill" : "mappin.and.ellipse"
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(location.missing == 0 ? Palette.success : Palette.amber)
+            }
             ForEach(trip.stops) { stop in
                 Divider()
                 HStack(alignment: .firstTextBaseline) {
@@ -609,8 +621,28 @@ struct VouserAIPage: View {
             return
         }
         guard store.trip(trip.id) == nil else { return }
+        if AIPlaceResolver.needsResolution(trip), work == nil {
+            let thread = active
+            phases = [L("正在定位地点", "is locating places"), L("正在保存旅行", "is saving your trip")]
+            work = Task {
+                defer { if thread == active { work = nil } }
+                let resolvedTrip = await AIPlaceResolver.resolve(trip)
+                guard !Task.isCancelled, thread == active else { return }
+                if let i = messages.firstIndex(where: { $0.id == messageID }) {
+                    messages[i].trip = resolvedTrip
+                    record()
+                }
+                persistTrip(resolvedTrip, messageID: messageID)
+            }
+            return
+        }
+        persistTrip(trip, messageID: messageID)
+    }
+
+    private func persistTrip(_ trip: Trip, messageID: UUID) {
         if store.save(trip, placeFirstInList: true) {
             if let i = messages.firstIndex(where: { $0.id == messageID }) {
+                messages[i].trip = trip
                 messages[i].decision = true
                 record()
             }
@@ -681,6 +713,12 @@ struct VouserAIPage: View {
                                                    document: document, search: search, member: proxy)
                 try Task.checkCancellation()
                 guard thread == active else { return }
+                if let trip = reply.trip, AIPlaceResolver.needsResolution(trip) {
+                    phases = [L("正在定位地点", "is locating places"), L("正在整理行程", "is preparing your itinerary")]
+                    reply.trip = await AIPlaceResolver.resolve(trip)
+                    try Task.checkCancellation()
+                    guard thread == active else { return }
+                }
                 reply.prepare(question: question, document: document != nil, itinerary: context != nil, search: search)
                 withAnimation(motion) {
                     messages.append(reply)

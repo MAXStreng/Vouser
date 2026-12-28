@@ -60,6 +60,7 @@ struct TravelPlace: Codable, Equatable, Hashable {
     var zoneID: String?
     var source: Source?
     var countryCode: String?
+    var searchName: String? = nil
 
     var label: String { name.trimmed.isEmpty ? address.trimmed : name.trimmed }
     var query: String { address.trimmed.isEmpty ? name.trimmed : address.trimmed }
