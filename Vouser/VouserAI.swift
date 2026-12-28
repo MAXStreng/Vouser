@@ -184,6 +184,8 @@ struct VouserAIPage: View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "sparkles").font(.largeTitle)
                 .foregroundStyle(LinearGradient(colors: [Palette.aqua, Palette.violet], startPoint: .leading, endPoint: .trailing))
+            Text(L("旅行与生活智能助手", "Travel & lifestyle assistant"))
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
             Text(L("这次想去哪里？", "Where to next?")).font(.title.bold())
             Text(L("告诉我目的地、日期和偏好，或导入攻略生成旅行卡片。", "Share a destination, dates and preferences, or import a guide to build a trip."))
                 .foregroundStyle(.secondary)
@@ -304,6 +306,10 @@ struct VouserAIPage: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(message.user ? L("你", "You") : "Vouser AI")
                 .font(.caption.bold()).foregroundStyle(Palette.accent)
+            if message.charged == false {
+                Label(L("本次未扣额度", "No credit used"), systemImage: "checkmark.shield")
+                    .font(.caption).foregroundStyle(Palette.success)
+            }
             if !message.text.isEmpty {
                 Text(message.displayText).textSelection(.enabled)
             }
