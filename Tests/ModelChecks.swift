@@ -711,8 +711,12 @@ enum ModelChecks {
         {"title":"济州岛","destination":"济州岛","zone":"Asia/Seoul","start":"2027-03-08","end":"2027-03-13",
         "stops":[{"title":"到达","date":"2027-03-08","kind":"custom"},{"title":"返程","date":"2027-03-13","kind":"custom"}]}
         """
-        let jejuData = try JSONSerialization.data(withJSONObject: ["text": jeju, "sources": [String](), "charged": true] as [String: Any])
-        let jejuReply = try AIMemberProxy.decodeReply(jejuData)
+        let jejuData = try JSONSerialization.data(withJSONObject: ["text": jeju, "sources": [String](), "charged": true, "search_fallback": true] as [String: Any])
+        var jejuReply = try AIMemberProxy.decodeReply(jejuData)
+        let question = "我要去韩国济州岛玩，2027年3月8号到3月13号，帮我制作一个计划"
+        precondition(AIMessage.planning(question))
+        jejuReply.prepare(question: question, document: false, itinerary: false, search: true)
+        precondition(jejuReply.searchFallback == true && jejuReply.summary?.contains(L("未联网核验", "Not verified online")) == true)
         precondition(jejuReply.trip?.zoneID == "Asia/Seoul" && jejuReply.trip?.stops.count == 2)
         let (summary, draft) = try AIPlan.parse(plan)
         guard let trip = draft else { preconditionFailure("Missing trip") }

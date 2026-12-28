@@ -247,6 +247,22 @@ class ProxyTests(unittest.TestCase):
             self.assertEqual((code, result["error"]), (504, "ai_timeout"))
         self.assertEqual((upstream.call_count, self.call(STATUS)[1]["used"]), (1, 0))
 
+    @patch.object(ai, "review_topic", return_value="travel")
+    @patch.object(ai, "upstream")
+    def test_draft_after_search_failure(self, upstream, review):
+        self.call(SETTINGS, "admin-test", dict(CONFIG, api="responses"))
+        body = dict(QUESTION, request_id="d"*32, search=True, allow_draft=True)
+        upstream.side_effect = [TimeoutError(), {"text": "Jeju", "sources": []}]
+        code, result = self.call(CHAT, body=body)
+        self.assertEqual((code, result["search_fallback"], result["used"]), (200, True, 1))
+        self.assertIn("unverified", result["text"])
+        self.assertEqual([call.args[2] for call in upstream.call_args_list], [True, False])
+        self.assertEqual(review.call_count, 1)
+        upstream.side_effect = TimeoutError()
+        live = dict(body, request_id="e"*32, messages=[{"role": "user", "content": "必须联网查最新天气"}])
+        self.assertEqual(self.call(CHAT, body=live)[0], 504)
+        self.assertEqual((upstream.call_count, self.call(STATUS)[1]["used"]), (3, 1))
+
     def test_existing_config(self):
         filename = Path(server.DB_PATH).parent / ".vouser-ai.json"
         filename.write_text(json.dumps(CONFIG), encoding="utf-8")

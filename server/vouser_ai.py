@@ -180,7 +180,9 @@ def upstream(config, messages, search, *, review=False, timeout=85):
         conn.request("POST", path, json.dumps(payload, ensure_ascii=False).encode(), headers)
         result = conn.getresponse()
         if result.status != 200:
-            raise Problem(502, "ai_upstream", "AI 提供商暂时无法响应，请稍后重试。")
+            print(f"AI provider HTTP {result.status} review={review} search={search}", flush=True)
+            code = "ai_provider_config" if result.status in (401, 403, 404, 429) else "ai_upstream"
+            raise Problem(502, code, f"AI 提供商返回 HTTP {result.status}，本次未扣额度。")
         raw = result.read(4194305)
         if len(raw) > 4194304:
             raise ValueError("oversized response")
@@ -390,10 +392,35 @@ def generate(handler, db_path, get_conn, member_active, body):
                      ON CONFLICT(uid,day) DO UPDATE SET used=used+1""", (uid, day))
     charged = False
     try:
-        system = {"role": "system", "content": assistant_prompt(config, search)}
-        reply = upstream(config, [system, *messages], search, timeout=180 if "request_id" in body else 85)
+        question = messages[-1]["content"].split("\n\n[", 1)[0]
+        allow_draft = (search and "request_id" in body and body.get("allow_draft") is True
+                       and not re.search(r"必须联网|仅限联网|实时|最新|天气|票价|live data|must search|weather", question, re.I))
+
+        def attempt(web, timeout):
+            system = {"role": "system", "content": assistant_prompt(config, web)}
+            try:
+                return upstream(config, [system, *messages], web, timeout=timeout)
+            except Exception as error:
+                code = error.payload["error"] if isinstance(error, Problem) else type(error).__name__
+                print(f"AI generation failed category={code} search={web}", flush=True)
+                raise
+
+        fallback = False
+        try:
+            reply = attempt(search, 90 if allow_draft else (180 if "request_id" in body else 85))
+        except (Problem, OSError, ValueError, http.client.HTTPException, TypeError, AttributeError, IndexError, KeyError) as error:
+            if not allow_draft or (isinstance(error, Problem) and error.payload["error"] not in ("ai_search_failed", "ai_upstream")):
+                raise
+            # Stay within the original quota reservation and never retry the web tool.
+            fallback = True
+            reply = attempt(False, 110)
         if config["topic_enabled"] and reply["text"].strip() == "VOUSER_OUT_OF_SCOPE":
             return dict(quota(used, limit), text=config["refusal"], sources=[], charged=False)
+        if fallback:
+            notice = ("联网搜索失败，以下为未联网核验的草案，请确认开放时间和交通信息。"
+                      if re.search(r"[\u4e00-\u9fff]", question) else
+                      "Web search failed. This draft is unverified. Check hours and transport before travel.")
+            reply = dict(reply, text=notice + "\n" + reply["text"], sources=[], search_fallback=True)
         charged = True
         return dict(reply, charged=True, **quota(used + 1, limit))
     except Problem:

@@ -54,6 +54,7 @@ struct AIMessage: Identifiable, Codable {
     var decision: Bool? = nil
     let user: Bool
     var charged: Bool? = nil
+    var searchFallback: Bool? = nil
     let text: String
     var trip: Trip? = nil
     var sources: [URL] = []
@@ -85,7 +86,7 @@ extension AIMessage {
         let value = text.lowercased()
         let exclude = ["不要创建", "不创建", "不用创建", "不需要创建", "不要生成", "只问", "不想去", "不想创建", "无需创建", "不用生成", "don't create", "do not create"]
         guard !exclude.contains(where: { value.contains($0) }) else { return false }
-        return ["规划", "想去", "打算去", "想带", "周末去哪", "安排一下", "帮我安排", "旅行路线", "出游计划", "旅游计划", "天两晚", "天一晚", "准备去", "计划去", "安排行程", "旅行计划", "行程安排",
+        return ["规划", "制作一个计划", "做个计划", "我要去", "创建行程", "想去", "打算去", "想带", "周末去哪", "安排一下", "帮我安排", "旅行路线", "出游计划", "旅游计划", "天两晚", "天一晚", "准备去", "计划去", "安排行程", "旅行计划", "行程安排",
                 "路线安排", "日游", "天游", "自由行", "攻略", "旅行卡片", "创建旅", "生成行程", "安排一次",
                 "plan a trip", "itinerary", "trip card", "travel plan", "want to visit", "going to visit"]
             .contains { value.contains($0) }
@@ -95,7 +96,8 @@ extension AIMessage {
         var steps = [L("理解提问", "Read question")]
         if document { steps.append(L("参考附件文字", "Included attachment")) }
         if itinerary { steps.append(L("参考所选行程", "Included itinerary")) }
-        if search && charged != false { steps.append(L("联网检索", "Searched the web")) }
+        if searchFallback == true { steps.append(L("未联网核验", "Not verified online")) }
+        else if search && charged != false { steps.append(L("联网检索", "Searched the web")) }
         if !sources.isEmpty { steps.append(L("整理来源", "Collected sources")) }
         steps.append(trip != nil ? L("整理行程草案", "Prepared itinerary") :
                         charged == false ? L("提示回答范围", "Scope guidance") : L("整理答复", "Prepared answer"))
@@ -147,7 +149,7 @@ extension AIProvider {
         if let document { input += "\n\n[Document data]\n" + document }
         messages.append(["role": "user", "content": input])
         if let member {
-            return try await member.chat(messages, search: search)
+            return try await member.chat(messages, search: search, planning: AIMessage.planning(question))
         }
         guard ready, let endpoint else { throw AIProblem(L("请先配置 AI 提供商。", "Set up a provider first.")) }
         guard !search || api == .responses else { throw AIProblem(L("联网搜索需使用支持 web_search 的 Responses 接口。", "Search requires Responses with web_search.")) }
@@ -245,6 +247,7 @@ struct AIMemberProxy {
         let text: String
         let sources: [String]
         let charged: Bool?
+        let search_fallback: Bool?
     }
 
     func status() async throws -> Status {
@@ -252,9 +255,10 @@ struct AIMemberProxy {
         return try JSONDecoder().decode(Status.self, from: data)
     }
 
-    func chat(_ messages: [[String: String]], search: Bool) async throws -> AIMessage {
+    func chat(_ messages: [[String: String]], search: Bool, planning: Bool) async throws -> AIMessage {
         let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
-        var body: [String: Any] = ["messages": messages, "search": search, "request_id": id]
+        var body: [String: Any] = ["messages": messages, "search": search, "request_id": id,
+                                   "allow_draft": planning && search]
         let deadline = ContinuousClock.now + .seconds(270)
         var retries = 0
         var interrupted: Error?
@@ -297,7 +301,9 @@ struct AIMemberProxy {
         if reply.charged == false {
             return AIMessage(user: false, charged: false, text: reply.text)
         }
-        return AIProvider.reply(reply.text, sources: links)
+        var result = AIProvider.reply(reply.text, sources: links)
+        result.searchFallback = reply.search_fallback
+        return result
     }
 
     private func request(_ action: String, body: [String: Any]? = nil) async throws -> Data {
