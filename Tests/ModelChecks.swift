@@ -699,6 +699,17 @@ enum ModelChecks {
         """
         let (summary, draft) = try AIPlan.parse(plan)
         guard let trip = draft else { preconditionFailure("Missing trip") }
+        var response = AIMessage(user: false, text: summary, trip: trip)
+        response.prepare(question: "Plan a trip", document: false, itinerary: false, search: false)
+        let thread = AIConversation(messages: [AIMessage(user: true, text: "Kyoto"), response])
+        let restored = try JSONDecoder().decode(AIConversation.self, from: JSONEncoder().encode(thread))
+        precondition(restored.id == thread.id && restored.messages.last?.trip?.id == trip.id)
+        precondition(restored.messages.last?.id == response.id && restored.title == "Kyoto")
+        precondition(restored.transcript(name: "Derek").contains("Vouser"))
+        precondition(AIMessage.planning("想去杭州玩几天") && !AIMessage.planning("不要创建旅行卡片"))
+        var weather = AIMessage(user: false, text: "Sunny")
+        weather.prepare(question: "Weather?", document: false, itinerary: false, search: true)
+        precondition(!weather.offer && (1...3).contains(weather.suggestions.count))
         precondition(summary == "A short visit" && trip.days.count == 2 && trip.stops.count == 2)
         precondition(trip.stops[0].journey?.destination.name == "Kyoto")
         precondition(trip.stops[0].start == trip.start.at(hour: 9, minute: 15, in: trip.zone))

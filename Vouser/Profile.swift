@@ -194,7 +194,7 @@ struct ProfilePage: View {
     }
 }
 
-private struct ProfileAvatar: View {
+struct ProfileAvatar: View {
     var data: Data
     var name: String = ""
     var size: CGFloat = 62

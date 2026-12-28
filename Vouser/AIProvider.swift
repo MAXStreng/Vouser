@@ -46,14 +46,78 @@ struct AIProvider: Codable, Equatable {
     }
 }
 
-struct AIMessage: Identifiable {
-    let id = UUID()
+struct AIMessage: Identifiable, Codable {
+    var id = UUID()
+    var summary: String? = nil
+    var suggestions: [String] = []
+    var offer = false
+    var decision: Bool? = nil
     let user: Bool
     var charged: Bool? = nil
     let text: String
     var trip: Trip? = nil
     var sources: [URL] = []
     var history: String? = nil
+}
+
+
+struct AIConversation: Identifiable, Codable {
+    var id = UUID()
+    var messages: [AIMessage] = []
+    var updated = Date()
+    var title: String {
+        let first = messages.first(where: { $0.user })?.text ?? messages.first?.text ?? ""
+        return String(first.prefix(48)).components(separatedBy: .newlines).first ?? ""
+    }
+
+    func transcript(name: String) -> String {
+        messages.map { ($0.user ? name : "Vouser") + "\n" + $0.shareText }.joined(separator: "\n\n")
+    }
+}
+
+extension AIMessage {
+    var shareText: String {
+        ([text, trip.map(AIPlan.context) ?? ""] + sources.map(\.absoluteString))
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    static func planning(_ text: String) -> Bool {
+        let value = text.lowercased()
+        let exclude = ["不要创建", "不创建", "不用创建", "不需要创建", "不要生成", "只问", "不想去", "don't create", "do not create"]
+        guard !exclude.contains(where: { value.contains($0) }) else { return false }
+        return ["规划", "想去", "打算去", "准备去", "计划去", "安排行程", "旅行计划", "行程安排",
+                "路线安排", "日游", "天游", "自由行", "攻略", "旅行卡片", "创建旅", "生成行程", "安排一次",
+                "plan a trip", "itinerary", "trip card", "travel plan", "want to visit", "going to visit"]
+            .contains { value.contains($0) }
+    }
+
+    mutating func prepare(question: String, document: Bool, itinerary: Bool, search: Bool) {
+        var steps = [L("理解提问", "Read question")]
+        if document { steps.append(L("参考附件文字", "Included attachment")) }
+        if itinerary { steps.append(L("参考所选行程", "Included itinerary")) }
+        if search && charged != false { steps.append(L("联网检索", "Searched the web")) }
+        if !sources.isEmpty { steps.append(L("整理来源", "Collected sources")) }
+        steps.append(trip != nil ? L("整理行程草案", "Prepared itinerary") :
+                        charged == false ? L("提示回答范围", "Scope guidance") : L("整理答复", "Prepared answer"))
+        summary = steps.joined(separator: " › ")
+        let topic = (question + "\n" + text).lowercased()
+        if charged == false {
+            suggestions = [L("帮我规划周末出游", "Plan a weekend getaway"), L("推荐当地美食", "Suggest local food")]
+        } else if trip != nil {
+            suggestions = [L("把行程安排得轻松些", "Make this itinerary more relaxed")]
+        } else if Self.planning(question) || document && Self.planning(text) {
+            offer = true
+            suggestions = [L("先估算旅行预算", "Estimate the trip budget first")]
+        } else if ["天气", "气温", "降雨", "weather", "forecast"].contains(where: { topic.contains($0) }) {
+            suggestions = [L("建议怎么穿？", "What should I wear?"), L("附近有哪些室内活动？", "Suggest indoor activities nearby")]
+        } else if ["餐", "美食", "吃", "food", "restaurant"].contains(where: { topic.contains($0) }) {
+            suggestions = [L("有什么当地特色菜？", "Which local dishes should I try?"), L("人均预算多少？", "How much per person?")]
+        } else if ["交通", "地铁", "火车", "机场", "train", "airport"].contains(where: { topic.contains($0) }) {
+            suggestions = [L("比较耗时和费用", "Compare time and cost"), L("有没有更少换乘的路线？", "Any routes with fewer transfers?")]
+        } else {
+            suggestions = [L("再给我一些具体建议", "Give me more specific tips"), L("有哪些注意事项？", "What should I keep in mind?")]
+        }
+    }
 }
 
 private final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {

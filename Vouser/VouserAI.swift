@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
@@ -33,7 +34,7 @@ struct AISettingsPage: View {
                 }
                 if !account.isMember { Button(L("了解会员", "Explore Pro")) { membership = true } }
             } header: { Text(L("Vouser 配置", "Vouser provider")) }
-              footer: { Text(L("通过 Vouser 服务器转发给配置的 AI 提供商。每次成功回复计 1 次，按账号共享，北京时间零点重置。切换服务会清空当前对话。", "Vouser forwards requests to its AI provider. Successful replies count once per account. Resets at midnight UTC+8. Switching services clears chat.")) }
+              footer: { Text(L("通过 Vouser 服务器转发给配置的 AI 提供商。每次成功回复计 1 次，按账号共享，北京时间零点重置。不同服务的对话分开保留在本机。", "Vouser forwards requests to its AI provider. Successful replies count once per account. Resets at midnight UTC+8. Chats are stored separately on this device.")) }
             if !useMember {
                 Section {
                     Picker(L("接口格式", "API"), selection: $provider.api) {
@@ -51,7 +52,7 @@ struct AISettingsPage: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(L("填写兼容 OpenAI 的 HTTPS 基础地址（含版本路径）。联网搜索需要支持 web_search 的 Responses 模型。", "Use an OpenAI-compatible HTTPS base URL including the version path. Search requires Responses with web_search."))
                         if let url = provider.endpoint { Text(url.absoluteString).textSelection(.enabled) }
-                        Text(L("密钥保存在本机钥匙串。消息、选中的行程摘要和文件文字将发给该提供商，可能产生费用。更改提供商将清空本次对话。", "Keys stay in Keychain. Messages, selected itinerary summaries and extracted text go to the provider and may incur fees. Changing providers clears the chat."))
+                        Text(L("密钥保存在本机钥匙串。消息、选中的行程摘要和文件文字将发给该提供商，可能产生费用。不同接口的对话分开保存在本机。", "Keys stay in Keychain. Messages, selected itinerary summaries and extracted text go to the provider and may incur fees. Chats are stored separately by endpoint."))
                     }
                 }
                 Button(L("清除配置", "Clear configuration"), role: .destructive) { clear = true }
@@ -99,8 +100,6 @@ struct VouserAIPage: View {
     @State private var status: AIMemberProxy.Status?
     @State private var messages: [AIMessage] = []
     @State private var draft = ""
-    @State private var useTrip = false
-    @State private var autoCreate = false
     @State private var search = false
     @State private var attachment: AIFile?
     @State private var reviewing = false
@@ -112,78 +111,236 @@ struct VouserAIPage: View {
     @State private var error: String?
     @FocusState private var typing: Bool
 
-    var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        if messages.isEmpty { welcome }
-                        ForEach(messages) { message in
-                            bubble(message).id(message.id)
-                        }
-                        if work != nil { ProgressView(L("处理中…", "Working…")).id("working") }
-                        if let error { Text(error).font(.callout).foregroundStyle(Palette.danger).id("error") }
-                    }
-                    .padding(18)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: messages.count) {
-                    if let id = messages.last?.id { proxy.scrollTo(id, anchor: .top) }
-                }
-                .onChange(of: error) { if error != nil { proxy.scrollTo("error", anchor: .bottom) } }
+    @AppStorage("profileAvatar") private var avatar = Data()
+    @AppStorage("profileName") private var name = ""
+    @State private var chats: [AIConversation] = []
+    @State private var active = UUID()
+    @State private var loadedScope = ""
+    @State private var failedSave = false
+    @State private var sidebar = false
+    @State private var photos = false
+    @State private var deleteChat: UUID?
+    @State private var deleteMessage: UUID?
+    @State private var tripID: UUID?
+    @State private var phases: [String] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var displayName: String {
+        let account = VouserAccountStore.shared.currentUser?.username.trimmed ?? ""
+        return account.isEmpty ? (name.trimmed.isEmpty ? L("游客", "Guest") : name.trimmed) : account
+    }
+
+    private var scope: String {
+        let source = useMember ? "member" : "custom:" + provider.base.trimmed + ":" + provider.api.rawValue
+        let key = VouserAccountStore.shared.uid + "|" + source
+        return SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func archive(_ key: String) throws -> URL {
+        var folder = URL.applicationSupportDirectory.appending(path: "AIChats", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
+        return folder.appending(path: key + ".json")
+    }
+
+    private func restore() {
+        guard loadedScope != scope else { return }
+        work?.cancel()
+        work = nil
+        chats = []
+        loadedScope = ""
+        reset()
+        do {
+            let url = try archive(scope)
+            if FileManager.default.fileExists(atPath: url.path) {
+                chats = try JSONDecoder().decode([AIConversation].self, from: Data(contentsOf: url))
             }
-            .safeAreaInset(edge: .bottom) { composer }
-            .background { TravelBackground() }
-            .navigationTitle("Vouser AI")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L("关闭", "Close"), systemImage: "xmark") { work?.cancel(); dismiss() }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(L("新对话", "New chat"), systemImage: "square.and.pencil") { reset() }
-                        .disabled(work != nil || messages.isEmpty)
-                    Button(L("设置", "Settings"), systemImage: "gearshape") { settings = true }.disabled(work != nil)
-                }
-            }
-            .navigationDestination(isPresented: $settings) { AISettingsPage() }
-            .onChange(of: settings) {
-                if !settings {
-                    let latest = AIProvider.load()
-                    if latest != provider {
-                        if provider.ready { reset() }
-                        provider = latest
-                        search = false
-                        error = nil
-                    }
-                }
-            }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .text]) { result in
-                do { let url = try result.get(); read { try await AIFile.read(url) } }
-                catch { self.error = error.localizedDescription }
-            }
-            .onChange(of: photo) {
-                guard let photo else { return }
-                self.photo = nil
-                read {
-                    guard let data = try await photo.loadTransferable(type: Data.self) else {
-                        throw AIProblem(L("无法读取照片。", "Could not read photo."))
-                    }
-                    return try await AIFile.extract(data, type: .image, name: L("相册图片", "Photo"))
-                }
-            }
-            .sheet(isPresented: $reviewing) { fileReview }
-            .sheet(isPresented: $membership) { MembershipPromoSheet() }
+            loadedScope = scope
+            failedSave = false
+            if let first = chats.first { open(first) }
+        } catch {
+            failedSave = true
+            self.error = L("无法读取本机对话，已保留原文件。", "Cannot read local chats. Original file preserved.")
         }
-        .onChange(of: useMember) { reset(); status = nil }
+    }
+
+    private func persist() {
+        guard loadedScope == scope else { return }
+        do {
+            try JSONEncoder().encode(chats).write(to: archive(scope), options: [.atomic, .completeFileProtection])
+            failedSave = false
+        } catch { failedSave = true }
+    }
+
+    private func record() {
+        chats.removeAll { $0.id == active }
+        if !messages.isEmpty { chats.insert(AIConversation(id: active, messages: messages), at: 0) }
+        persist()
+    }
+
+    private func open(_ chat: AIConversation) {
+        reset()
+        active = chat.id
+        messages = chat.messages
+    }
+
+    private var selectedTrip: Trip? { tripID.flatMap { store.trip($0) } }
+    private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.32) }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            NavigationStack {
+                timeline
+                    .safeAreaInset(edge: .bottom) { composer }
+                    .background { TravelBackground() }
+                    .navigationTitle("Vouser AI")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItemGroup(placement: .topBarLeading) {
+                            Button(L("关闭", "Close"), systemImage: "xmark") { work?.cancel(); dismiss() }
+                            Button(L("对话记录", "Chats"), systemImage: "sidebar.left") {
+                                typing = false
+                                withAnimation(motion) { sidebar = true }
+                            }.disabled(work != nil)
+                        }
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            Button(L("新对话", "New chat"), systemImage: "square.and.pencil") { reset() }
+                                .disabled(work != nil)
+                            Button(L("设置", "Settings"), systemImage: "gearshape") { settings = true }.disabled(work != nil)
+                        }
+                    }
+                    .navigationDestination(isPresented: $settings) { AISettingsPage() }
+            }
+            .accessibilityHidden(sidebar)
+            if sidebar {
+                Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { withAnimation(motion) { sidebar = false } }
+                    .transition(.opacity)
+                historyPanel.transition(.move(edge: .leading))
+            }
+        }
+        .onChange(of: scope, initial: true) { restore() }
+        .onChange(of: settings) { if !settings { provider = AIProvider.load() } }
+        .photosPicker(isPresented: $photos, selection: $photo, matching: .images)
+        .alert(L("删除这段对话？", "Delete conversation?"), isPresented: Binding(
+            get: { deleteChat != nil }, set: { if !$0 { deleteChat = nil } })) {
+            Button(L("删除", "Delete"), role: .destructive) {
+                chats.removeAll { $0.id == deleteChat }
+                if active == deleteChat { reset() }
+                persist()
+            }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        }
+        .alert(L("删除这条消息？", "Delete message?"), isPresented: Binding(
+            get: { deleteMessage != nil }, set: { if !$0 { deleteMessage = nil } })) {
+            Button(L("删除", "Delete"), role: .destructive) {
+                withAnimation(motion) { messages.removeAll { $0.id == deleteMessage } }
+                record()
+            }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .text]) { result in
+            do { let url = try result.get(); read { try await AIFile.read(url) } }
+            catch { self.error = error.localizedDescription }
+        }
+        .onChange(of: photo) {
+            guard let photo else { return }
+            self.photo = nil
+            read {
+                guard let data = try await photo.loadTransferable(type: Data.self) else {
+                    throw AIProblem(L("无法读取照片。", "Could not read photo."))
+                }
+                return try await AIFile.extract(data, type: .image, name: L("相册图片", "Photo"))
+            }
+        }
+        .sheet(isPresented: $reviewing) { fileReview }
+        .sheet(isPresented: $membership) { MembershipPromoSheet() }
+        .onChange(of: useMember) { status = nil }
         .task(id: useMember && !settings) { await refreshQuota() }
         .onDisappear { work?.cancel() }
     }
 
+    private var historyPanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(L("对话记录", "Chats")).font(.title2.bold())
+                Spacer()
+                Button(L("收起", "Close"), systemImage: "sidebar.left") {
+                    withAnimation(motion) { sidebar = false }
+                }.labelStyle(.iconOnly).buttonStyle(.glass)
+            }
+            Button(L("新对话", "New chat"), systemImage: "square.and.pencil") {
+                reset()
+                withAnimation(motion) { sidebar = false }
+            }.buttonStyle(.glassProminent)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 5) {
+                    if chats.isEmpty {
+                        Text(L("暂无对话", "No chats yet")).foregroundStyle(.secondary).padding()
+                    }
+                    ForEach(chats) { chat in
+                        Button {
+                            open(chat)
+                            withAnimation(motion) { sidebar = false }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(chat.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                Text(chat.updated, style: .relative).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(active == chat.id ? Palette.accent.opacity(0.14) : Color.clear, in: .rect(cornerRadius: 15))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            ShareLink(item: chat.transcript(name: displayName))
+                            Button(L("删除对话", "Delete chat"), systemImage: "trash", role: .destructive) { deleteChat = chat.id }
+                        }
+                    }
+                }
+            }
+            Text(L("仅保存在本机 · 长按分享或删除", "On this device · Hold to share or delete"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(20).frame(maxWidth: 312, maxHeight: .infinity)
+        .background(.regularMaterial, in: .rect(cornerRadius: 28))
+        .padding(.trailing, 42)
+    }
+
+    private var timeline: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    if messages.isEmpty { welcome }
+                    ForEach(messages) { message in
+                        bubble(message).id(message.id)
+                            .transition(reduceMotion ? .opacity : .asymmetric(
+                                insertion: .move(edge: message.user ? .trailing : .leading).combined(with: .opacity),
+                                removal: .opacity))
+                    }
+                    if work != nil { AIActivity(phases: phases).id("working") }
+                    if let error { Text(error).font(.callout).foregroundStyle(Palette.danger).id("error") }
+                    Color.clear.frame(height: 1).id("end")
+                }.padding(.horizontal, 14).padding(.vertical, 18)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: active, initial: true) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: messages.last?.id) {
+                guard let last = messages.last else { return }
+                withAnimation(motion) {
+                    if last.user { proxy.scrollTo("end", anchor: .bottom) }
+                    else { proxy.scrollTo(last.id, anchor: .top) }
+                }
+            }
+            .onChange(of: work != nil) { if work != nil { withAnimation(motion) { proxy.scrollTo("end", anchor: .bottom) } } }
+            .onChange(of: error) { if error != nil { proxy.scrollTo("error", anchor: .bottom) } }
+        }
+    }
+
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "sparkles").font(.largeTitle)
-                .foregroundStyle(LinearGradient(colors: [Palette.aqua, Palette.violet], startPoint: .leading, endPoint: .trailing))
+            Image("VouserBrand").resizable().scaledToFit().frame(width: 54, height: 54).clipShape(.circle)
             Text(L("旅行与生活智能助手", "Travel & lifestyle assistant"))
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
             Text(L("这次想去哪里？", "Where to next?")).font(.title.bold())
@@ -203,12 +360,12 @@ struct VouserAIPage: View {
             }
             if current != nil {
                 suggestion("point.topleft.down.to.point.bottomright.curvepath", L("检查当前行程", "Review my itinerary")) {
-                    useTrip = true
+                    tripID = current?.id
                     draft = L("请检查当前行程的时间安排、路线和换乘，给出改进建议。", "Review my schedule, routes and transfers and suggest improvements.")
                 }
             }
             suggestion("bubble.left.and.bubble.right", L("出行问答", "Travel questions")) { typing = true }
-            Text(L("对话仅保留到关闭页面。发送时会附带最近的对话。请核实班次、开放时间和价格。", "Chat ends when closed. Recent turns are included with messages. Verify schedules, opening hours and prices."))
+            Text(L("对话保存在本机，可从侧边栏管理。发送时会附带最近的对话。请核实班次、开放时间和价格。", "Manage on-device chats in the sidebar. Recent turns are included with messages. Verify schedules, opening hours and prices."))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .disabled(work != nil)
@@ -227,57 +384,79 @@ struct VouserAIPage: View {
         .buttonStyle(.plain)
     }
 
+    private var tools: some View {
+        Menu {
+            Button(L("导入文件", "Attach file"), systemImage: "doc") { importing = true }
+            Button(L("照片", "Photo"), systemImage: "photo") { photos = true }
+            Menu {
+                Button(L("不附带行程", "No itinerary"), systemImage: "minus.circle") { tripID = nil }
+                ForEach(store.trips) { trip in
+                    Button(trip.title, systemImage: tripID == trip.id ? "checkmark" : "suitcase") { tripID = trip.id }
+                }
+            } label: { Label(L("选择行程", "Choose itinerary"), systemImage: "suitcase") }
+            Button(L("联网搜索", "Web search"), systemImage: search ? "checkmark.circle.fill" : "globe") {
+                if search || (useMember ? status?.search == true : provider.api == .responses) {
+                    search.toggle()
+                    error = nil
+                } else { error = L("请在设置中配置支持联网搜索的 Responses 接口。", "Configure search in settings.") }
+            }
+        } label: {
+            Image(systemName: "plus").font(.title3.weight(.medium)).frame(width: 38, height: 38)
+                .background(.thinMaterial, in: .circle)
+        }.accessibilityLabel(L("添加内容", "Add content")).disabled(work != nil)
+    }
+
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 6) {
+            if failedSave {
+                Text(L("本机记录不可用，请检查设备存储。", "Local history unavailable. Check device storage."))
+                    .font(.caption).foregroundStyle(Palette.danger)
+            }
             if let file = attachment {
                 HStack {
                     Button(file.name, systemImage: "doc.text") { reviewing = true }.lineLimit(1)
                     Spacer()
                     Button(L("移除", "Remove"), systemImage: "xmark.circle") { attachment = nil }.labelStyle(.iconOnly)
-                }.font(.caption).disabled(work != nil)
+                }.font(.subheadline).padding(.horizontal, 9).disabled(work != nil)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    Button(L("导入文件", "Attach file"), systemImage: "paperclip") { importing = true }
-                    PhotosPicker(selection: $photo, matching: .images) {
-                        Label(L("照片", "Photo"), systemImage: "photo")
+            if selectedTrip != nil || search {
+                HStack {
+                    if let trip = selectedTrip {
+                        Button(trip.title, systemImage: "xmark.circle.fill") { tripID = nil }.lineLimit(1)
                     }
-                    if let current {
-                        Toggle(current.title, systemImage: "suitcase", isOn: $useTrip).toggleStyle(.button)
+                    if search {
+                        Button(L("联网搜索", "Web search"), systemImage: "xmark.circle.fill") { search = false }
+                            .tint(Palette.success)
                     }
-                    Button(L("联网搜索", "Web search"), systemImage: search ? "checkmark.circle.fill" : "globe") {
-                        if (useMember ? status?.search == true : provider.api == .responses) { search.toggle(); error = nil }
-                        else { error = L("请在设置中配置支持联网搜索的 Responses 接口。", "Configure a search-capable Responses model in settings.") }
-                    }
-                    .tint(search ? Palette.success : Palette.accent)
+                }.font(.caption.weight(.medium)).buttonStyle(.bordered).disabled(work != nil)
+            }
+            if selectedTrip != nil {
+                Text(L("将发送行程名称、目的地、日程时间、标题和地点。", "Includes itinerary name, destination, times, titles and places."))
+                    .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 9)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(L("询问 Vouser", "Ask Vouser"), text: $draft, axis: .vertical)
+                    .lineLimit(1...6).focused($typing).disabled(work != nil)
+                    .padding(.leading, 10).padding(.vertical, 9)
+                tools
+                Button {
+                    if let work { work.cancel() } else { send() }
+                } label: {
+                    Image(systemName: work == nil ? "arrow.up" : "stop.fill")
+                        .font(.body.bold()).foregroundStyle(.white).frame(width: 38, height: 38)
+                        .background(Palette.accent, in: .circle)
                 }
-                .buttonStyle(.bordered).controlSize(.small).disabled(work != nil)
-            }
-            Toggle(L("本次生成后自动创建旅行卡片", "Auto-create a trip with this reply"), isOn: $autoCreate)
-                .font(.caption).controlSize(.mini).disabled(work != nil)
-            if useTrip {
-                Text(L("将发送旅行名称、目的地、日程时间、标题和地点。", "Includes trip title, destination, schedule, stop titles and places.")).font(.caption2)
-            }
-            HStack(alignment: .bottom) {
-                TextField(L("询问 Vouser AI", "Ask Vouser AI"), text: $draft, axis: .vertical)
-                    .lineLimit(1...5).focused($typing).disabled(work != nil).padding(.vertical, 8)
-                if let work {
-                    Button(L("停止", "Stop"), systemImage: "stop.circle.fill") { work.cancel() }
-                } else {
-                    Button(L("发送", "Send"), systemImage: "arrow.up.circle.fill") { send() }
-                        .disabled(draft.trimmed.isEmpty && attachment == nil)
-                }
-            }
-            .labelStyle(.iconOnly).buttonStyle(.borderless).font(.body)
-            .imageScale(.large)
-            if useMember {
-                Text(status?.label ?? "Vouser Pro").font(.caption2).foregroundStyle(.secondary)
-            } else if let host = provider.endpoint?.host {
-                Text(host + " · " + provider.model + (search ? L(" · 联网搜索", " · Web search") : ""))
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                .accessibilityLabel(work == nil ? L("发送", "Send") : L("停止", "Stop"))
+                .disabled(work == nil && draft.trimmed.isEmpty && attachment == nil)
+                .opacity(work == nil && draft.trimmed.isEmpty && attachment == nil ? 0.38 : 1)
+            }.buttonStyle(.plain)
+            if !useMember, let host = provider.endpoint?.host {
+                Text(host + " · " + provider.model).font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(1).padding(.horizontal, 10)
             }
         }
-        .padding(14).background(.regularMaterial, in: .rect(cornerRadius: 24))
+        .padding(10)
+        .glassEffect(.regular, in: .rect(cornerRadius: 29))
         .padding(.horizontal, 12).padding(.bottom, 6)
     }
 
@@ -303,27 +482,91 @@ struct VouserAIPage: View {
     }
 
     private func bubble(_ message: AIMessage) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(message.user ? L("你", "You") : "Vouser AI")
-                .font(.caption.bold()).foregroundStyle(Palette.accent)
-            if message.charged == false {
-                Label(L("本次未扣额度", "No credit used"), systemImage: "checkmark.shield")
-                    .font(.caption).foregroundStyle(Palette.success)
+        HStack(alignment: .top, spacing: 8) {
+            if message.user { Spacer(minLength: 28) }
+            else { Image("VouserBrand").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(.circle) }
+            VStack(alignment: message.user ? .trailing : .leading, spacing: 6) {
+                Text(message.user ? displayName : "Vouser")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    if let summary = message.summary {
+                        Label(summary, systemImage: "sparkles").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if message.charged == false {
+                        Label(L("本次未扣额度", "No credit used"), systemImage: "checkmark.shield")
+                            .font(.caption).foregroundStyle(Palette.success)
+                    }
+                    if !message.text.isEmpty { Text(message.displayText).lineSpacing(4) }
+                    ForEach(message.sources.indices, id: \.self) { index in
+                        let url = message.sources[index]
+                        Link(destination: url) {
+                            Label("\(index + 1). " + (url.host ?? url.absoluteString), systemImage: "link")
+                        }.font(.footnote.weight(.medium))
+                    }
+                    if let trip = message.trip { preview(trip) }
+                    if message.trip != nil || message.offer { invitation(message) }
+                }
+                .padding(.horizontal, 15).padding(.vertical, 12)
+                .foregroundStyle(message.user ? Color.white : Color.primary)
+                .background {
+                    let shape = UnevenRoundedRectangle(topLeadingRadius: message.user ? 20 : 5,
+                        bottomLeadingRadius: 20, bottomTrailingRadius: 20, topTrailingRadius: message.user ? 5 : 20)
+                    if message.user { shape.fill(Palette.accent.gradient) }
+                    else { shape.fill(.regularMaterial).overlay(shape.stroke(.white.opacity(0.38), lineWidth: 0.6)) }
+                }
+                .contextMenu {
+                    ShareLink(item: message.shareText)
+                    Button(L("复制", "Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = message.shareText }
+                    Button(L("删除消息", "Delete message"), systemImage: "trash", role: .destructive) {
+                        deleteMessage = message.id
+                    }.disabled(work != nil)
+                }
+                if message.id == messages.last?.id && work == nil {
+                    ForEach(message.suggestions, id: \.self) { prompt in
+                        Button {
+                            if draft.trimmed.isEmpty { draft = prompt; send() }
+                            else { draft += "\n" + prompt; typing = true }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(prompt).multilineTextAlignment(.leading)
+                                Image(systemName: "arrow.up.right").font(.caption2)
+                            }
+                        }.font(.subheadline).buttonStyle(.glass).tint(Palette.accent)
+                    }
+                }
             }
-            if !message.text.isEmpty {
-                Text(message.displayText).textSelection(.enabled)
-            }
-            ForEach(message.sources.indices, id: \.self) { index in
-                let url = message.sources[index]
-                Link(destination: url) {
-                    Label("\(index + 1). " + (url.host ?? url.absoluteString), systemImage: "link")
-                }.font(.footnote.weight(.medium))
-            }
-            if let trip = message.trip { preview(trip) }
+            if message.user { ProfileAvatar(data: avatar, name: displayName, size: 34) }
+            else { Spacer(minLength: 2) }
         }
-        .padding(15).frame(maxWidth: .infinity, alignment: .leading)
-        .travelPanel(radius: 21)
-        .padding(.leading, message.user ? 34 : 0)
+    }
+
+    @ViewBuilder private func invitation(_ message: AIMessage) -> some View {
+        if message.trip.map({ store.trip($0.id) != nil }) == true || message.decision == true && message.trip != nil {
+            Label(L("已保存到旅行", "Trip saved"), systemImage: "checkmark.circle.fill").foregroundStyle(Palette.success)
+        } else if message.decision == false {
+            Text(L("暂不创建", "Skipped")).font(.caption).foregroundStyle(.secondary)
+        } else if message.decision == nil && (message.trip != nil || messages.last?.id == message.id) {
+            Divider()
+            Text(message.trip == nil
+                ? L("需要我把这次旅行整理成旅行卡片吗？", "Would you like a trip card for this journey?")
+                : L("要把这份行程保存为旅行卡片吗？", "Save this itinerary as a trip card?"))
+                .font(.subheadline.weight(.medium))
+            HStack {
+                Button(message.trip == nil ? L("帮我整理", "Prepare it") : L("确认保存", "Save")) {
+                    if let trip = message.trip { create(trip, messageID: message.id) }
+                    else {
+                        draft = L("请根据上文整理完整旅行卡片，缺少目的地或日期时先询问我。", "Prepare a trip card from our chat. Ask for missing dates or destination.")
+                        send()
+                    }
+                }.buttonStyle(.glassProminent)
+                Button(L("暂不用", "Not now")) {
+                    if let i = messages.firstIndex(where: { $0.id == message.id }) {
+                        messages[i].decision = false
+                        record()
+                    }
+                }.buttonStyle(.glass)
+            }.controlSize(.small).disabled(work != nil || (message.trip == nil && !draft.trimmed.isEmpty))
+        }
     }
 
     private func preview(_ trip: Trip) -> some View {
@@ -352,39 +595,37 @@ struct VouserAIPage: View {
                 }
                 if !stop.notes.isEmpty { Text(stop.notes).font(.caption).foregroundStyle(.secondary) }
             }
-            Text(L("核对后创建新旅行，原有行程不会被修改。", "Creates a new trip and leaves existing itineraries unchanged."))
-                .font(.caption).foregroundStyle(.secondary)
-            Button(L("创建旅行卡片", "Create trip"), systemImage: "plus.circle.fill") {
-                create(trip)
-            }
-            .buttonStyle(.glassProminent).disabled(work != nil)
         }
     }
 
-    private func create(_ trip: Trip) {
+    private func create(_ trip: Trip, messageID: UUID) {
         guard VouserAccountStore.shared.canCreateTrip(currentTotalCount: store.trips.count) else {
             membership = true
             return
         }
         guard store.trip(trip.id) == nil else { return }
         if store.save(trip, placeFirstInList: true) {
+            if let i = messages.firstIndex(where: { $0.id == messageID }) {
+                messages[i].decision = true
+                record()
+            }
             saved(trip)
             dismiss()
         } else { error = store.storageError }
     }
 
     private func reset() {
-        autoCreate = false
+        active = UUID()
         messages = []
         attachment = nil
         draft = ""
-        useTrip = false
         search = false
         error = nil
     }
 
     private func read(_ load: @escaping () async throws -> AIFile) {
         error = nil
+        phases = [L("正在识别文字", "is reading text"), L("正在处理信息", "is processing information")]
         work = Task {
             defer { work = nil }
             do {
@@ -403,52 +644,100 @@ struct VouserAIPage: View {
     }
 
     private func send() {
+        guard work == nil, loadedScope == scope else { return }
         guard useMember || provider.ready else { settings = true; return }
         if useMember && !VouserAccountStore.shared.isMember { membership = true; return }
         let proxy = useMember ? AIMemberProxy.current : nil
         let question = draft.trimmed.isEmpty ? L("请从文件中提取旅行信息。", "Extract travel information from this file.") : draft.trimmed
-        let context = useTrip ? current.map(AIPlan.context) : nil
-        let shouldCreate = autoCreate
+        let context = selectedTrip.map(AIPlan.context)
+        let document = attachment?.text
         let prior = messages
-        let labels = [attachment?.name, useTrip ? current?.title : nil, search ? L("联网搜索", "Web search") : nil].compactMap { $0 }
-        let requestText = shouldCreate ? question + "\n" + L("请生成完整旅行卡片。", "Generate a complete trip card.") : question
-        let shown = ([requestText] + labels).joined(separator: "\n")
-        messages.append(AIMessage(user: true, text: shown, history: requestText))
+        let thread = active
+        let labels = [attachment?.name, selectedTrip?.title, search ? L("联网搜索", "Web search") : nil].compactMap { $0 }
+        let shown = ([question] + labels).joined(separator: "\n")
+        phases = [L("正在思考", "is thinking"), L("正在处理信息", "is processing information"),
+                  L("正在整理答复", "is preparing a reply")]
+        if useMember { phases.append(L("正在审查", "is reviewing")) }
+        if search { phases.append(L("正在搜索", "is searching")) }
+        if context != nil || AIMessage.planning(question) { phases.append(L("正在安排行程", "is planning your trip")) }
+        phases.shuffle()
+        withAnimation(motion) { messages.append(AIMessage(user: true, text: shown, history: question)) }
+        record()
         typing = false
         error = nil
         draft = ""
         work = Task {
-            defer { work = nil }
+            defer { if thread == active { work = nil } }
             do {
-                let reply = try await provider.ask(question: requestText, history: prior, context: context,
-                                                   document: attachment?.text, search: search, member: proxy)
+                var reply = try await provider.ask(question: question, history: prior, context: context,
+                                                   document: document, search: search, member: proxy)
                 try Task.checkCancellation()
-                messages.append(reply)
-                autoCreate = false
-                if let trip = reply.trip {
-                    attachment = nil
-                    if shouldCreate { create(trip) }
+                guard thread == active else { return }
+                reply.prepare(question: question, document: document != nil, itinerary: context != nil, search: search)
+                withAnimation(motion) {
+                    messages.append(reply)
+                    if reply.trip != nil { attachment = nil }
+                    work = nil
                 }
+                record()
             } catch {
-                messages = prior
-                draft = question
-                if !Task.isCancelled { self.error = error.localizedDescription }
+                guard thread == active else { return }
+                if !Task.isCancelled {
+                    messages = prior
+                    record()
+                    draft = question
+                    self.error = error.localizedDescription
+                }
             }
-            if !Task.isCancelled && useMember { await refreshQuota() }
         }
+    }
+}
+
+private struct AIActivity: View {
+    let phases: [String]
+    @State private var started = Date()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image("VouserBrand").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(.circle)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { tick in
+                let elapsed = max(0, tick.date.timeIntervalSince(started))
+                let phrase = phases.isEmpty ? L("正在思考", "is thinking") : phases[Int(elapsed / 2.6) % phases.count]
+                let title = "Vouser " + phrase
+                HStack(spacing: 0) {
+                    ForEach(Array(title.enumerated()), id: \.offset) { index, character in
+                        Text(String(character))
+                            .offset(y: reduceMotion ? 0 : -3.5 * max(0, sin(elapsed * 5 - Double(index) * 0.52)))
+                    }
+                }
+                .font(.subheadline.weight(.medium)).foregroundStyle(Palette.accent)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityElement(children: .ignore).accessibilityLabel(title)
+            }
+        }.padding(.vertical, 6)
     }
 }
 
 private extension AIMessage {
     var displayText: AttributedString {
-        guard !sources.isEmpty,
-              var result = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
-            return AttributedString(text)
+        guard !user else { return AttributedString(text) }
+        var rendered = AttributedString()
+        for (index, line) in text.components(separatedBy: "\n").enumerated() {
+            if index > 0 { rendered += AttributedString("\n") }
+            let hashes = line.prefix(while: { $0 == "#" }).count
+            let heading = (1...6).contains(hashes) && line.dropFirst(hashes).first == " "
+            var value = heading ? String(line.dropFirst(hashes + 1)) : line
+            if value.hasPrefix("- ") || value.hasPrefix("* ") { value = "• " + value.dropFirst(2) }
+            var item = (try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value)
+            if heading { item.font = Font.headline }
+            let original = item
+            for run in original.runs {
+                if let url = run.link, !sources.contains(url) { item[run.range].link = nil }
+            }
+            rendered += item
         }
-        let original = result
-        for run in original.runs {
-            if let url = run.link, !sources.contains(url) { result[run.range].link = nil }
-        }
-        return result
+        return rendered
     }
 }
+
