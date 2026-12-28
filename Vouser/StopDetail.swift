@@ -348,7 +348,7 @@ struct StopDetail: View {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                 }
                 .buttonStyle(.glass)
-            } else if !example && store.reminderSyncFailed {
+            } else if !example && (store.reminderSyncFailed || (!stop.reminders.isEmpty && store.authorization == .notDetermined)) {
                 Button("重新安排提醒", systemImage: "arrow.clockwise") { store.syncNotifications(requestPermission: true) }
                     .buttonStyle(.glass)
             }

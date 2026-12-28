@@ -167,7 +167,7 @@ private struct LockScreenLiveCard: View {
         let cardBg = isDark ? theme.darkLockBg : theme.lightLockBg
         let chipBg = isDark ? Color.white.opacity(0.10) : accent.opacity(0.10)
 
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -224,9 +224,9 @@ private struct LockScreenLiveCard: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(context.state.title)
-                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
                         .foregroundStyle(primaryInk)
-                        .lineLimit(2)
+                        .lineLimit(1)
                         .privacySensitive()
                     if !context.state.subtitle.isEmpty {
                         Label(context.state.subtitle,
@@ -289,8 +289,10 @@ private struct LockScreenLiveCard: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(maxHeight: 154)
         .activityBackgroundTint(cardBg)
         .activitySystemActionForegroundColor(accent)
     }
@@ -384,6 +386,6 @@ private func countdownText(_ context: ActivityViewContext<TripCountdownAttribute
     .multilineTextAlignment(.trailing)
     .lineLimit(1)
     .minimumScaleFactor(compact ? 0.64 : 0.72)
-    .frame(width: width, alignment: .trailing)
+    .frame(maxWidth: width, alignment: .trailing)
     .layoutPriority(1)
 }

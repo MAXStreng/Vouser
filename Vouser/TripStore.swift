@@ -191,6 +191,7 @@ final class TripStore {
                let trigger = request.trigger as? UNCalendarNotificationTrigger,
                let date = trigger.nextTriggerDate(),
                abs(date.timeIntervalSince(reminder.fireDate)) < 1,
+               request.content.userInfo["stopID"] as? String == reminder.stopID.uuidString,
                request.content.title == reminder.title,
                request.content.subtitle == reminder.subtitle,
                (request.content.userInfo["tone"] as? String ?? ReminderTone.system.rawValue) == tone.rawValue {
@@ -202,10 +203,18 @@ final class TripStore {
                                            from: reminder.fireDate)
             parts.timeZone = .gmt
             parts.calendar = utc
-            let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-            guard trigger.nextTriggerDate() != nil else {
-                center.removePendingNotificationRequests(withIdentifiers: [reminder.id])
-                continue
+            let calendarTrigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+            let trigger: UNNotificationTrigger
+            if let next = calendarTrigger.nextTriggerDate(), abs(next.timeIntervalSince(reminder.fireDate)) < 1 {
+                trigger = calendarTrigger
+            } else {
+                let seconds = reminder.fireDate.timeIntervalSinceNow
+                guard seconds > 0 else {
+                    center.removePendingNotificationRequests(withIdentifiers: [reminder.id])
+                    continue
+                }
+                trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, seconds), repeats: false)
+                DeveloperLog.shared.record("通知", "日历触发时间不一致，已改用相对倒计时")
             }
 
             let content = UNMutableNotificationContent()
@@ -224,14 +233,20 @@ final class TripStore {
                 DeveloperLog.shared.failure("通知", "登记行程提醒失败", error)
             }
         }
-        pendingReminderIDs = pending
-        DeveloperLog.shared.record("通知", "同步完成，已排入 \(pending.count) 条提醒")
+        let confirmed = Set(await center.pendingNotificationRequests().map(\.identifier))
+        pendingReminderIDs = pending.intersection(confirmed)
+        if requested.contains(where: { $0.fireDate > .now && !confirmed.contains($0.id) }) {
+            reminderSyncFailed = true
+            DeveloperLog.shared.record("通知", "部分提醒未出现在系统队列中，请重新安排提醒")
+        }
+        DeveloperLog.shared.record("通知", "同步完成，系统已登记 \(pendingReminderIDs.count) 条提醒")
     }
 
     func reminderStatus(_ reminder: TripReminder, for stop: Stop, example: Bool) -> String {
         if example { return L("示例", "Example") }
         guard let date = reminder.fireDate(for: stop) else { return L("等待安排时间", "Unscheduled") }
         if date <= .now { return L("已过提醒时间", "Past Due") }
+        if authorization == .notDetermined { return L("尚未授权", "Permission needed") }
         if authorization == .denied { return L("系统通知已关闭", "Notifications Off") }
         let id = ReminderRequest.identifier(for: reminder.id)
         return pendingReminderIDs.contains(id) ? L("已安排", "Scheduled") : L("尚未安排", "Pending")

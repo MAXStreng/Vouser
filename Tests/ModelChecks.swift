@@ -26,6 +26,15 @@ enum ModelChecks {
         lunch.reminders = [relative, fixed]
         trip.save(lunch)
         precondition(trip.nextStop(after: now)?.id == lunch.id)
+        let activeCountdown = Stop.countdownPriority(window: now.addingTimeInterval(-60), event: firstStart, retry: false, now: now)
+        let futureRetry = Stop.countdownPriority(window: now.addingTimeInterval(30), event: firstStart, retry: true, now: now)
+        precondition(activeCountdown < futureRetry)
+        let urgentCountdown = Stop.countdownPriority(window: now, event: now.addingTimeInterval(45), retry: false, now: now)
+        precondition(urgentCountdown < activeCountdown)
+        var timedStop = lunch
+        timedStop.liveLeadMinutes = 30
+        precondition(timedStop.liveActivationDate == firstStart.addingTimeInterval(-1800))
+        precondition(timedStop.reminders.first?.fireDate(for: timedStop) == firstStart.addingTimeInterval(-2700))
         let original = ReminderRequest.upcoming(in: [trip], after: now)
         precondition(original.count == 2)
         precondition(original.last?.fireDate == firstStart.addingTimeInterval(-2700))

@@ -10,9 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    runs-on: macos-26
     timeout-minutes: 30
 
     steps:
@@ -64,7 +62,7 @@ jobs:
           test "$("$plist" -c 'Print :CFBundleIdentifier' "$extension/Info.plist")" = com.albertmc.vouser.LiveActivity
           for bundle in "$app" "$extension"; do
             test "$("$plist" -c 'Print :CFBundleShortVersionString' "$bundle/Info.plist")" = 1.0.0
-            test "$("$plist" -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = 49
+            test "$("$plist" -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = 50
             test ! -e "$bundle/embedded.mobileprovision"
             test ! -d "$bundle/_CodeSignature"
           done
@@ -75,13 +73,13 @@ jobs:
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Vouser.app"
           cd "$package"
-          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-1.0.0-Build49-Unsigned.ipa"
-          unzip -tq "$RUNNER_TEMP/Vouser-1.0.0-Build49-Unsigned.ipa"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Vouser-1.0.0-Build50-Unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Vouser-1.0.0-Build50-Unsigned.ipa"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/Vouser-1.0.0-Build49-Unsigned.ipa
+          path: ${{ runner.temp }}/Vouser-1.0.0-Build50-Unsigned.ipa
           archive: false
           if-no-files-found: error
 

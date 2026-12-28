@@ -439,6 +439,12 @@ private struct AppearanceSettingsPage: View {
 }
 
 private struct ReminderSettingsPage: View {
+    @Environment(TripStore.self) private var store
+    @Environment(\.scenePhase) private var phase
+    @State private var feedback: String?
+    @State private var testing = false
+    @State private var notificationHint = ""
+    @State private var activityAllowed = false
     @AppStorage("reminderTone") private var tone = ReminderTone.system
     @AppStorage("activityReminderLead") private var lead = 30
 
@@ -452,6 +458,51 @@ private struct ReminderSettingsPage: View {
                     ForEach([5, 10, 15, 30, 45, 60], id: \.self) { Text(L("\($0) 分钟", "\($0) min")).tag($0) }
                 }
             }
+            Section {
+                Text(notificationHint).font(.footnote).foregroundStyle(.secondary)
+                TestReminderRows()
+                Button(L("重新安排提醒", "Reschedule alerts"), systemImage: "arrow.clockwise") {
+                    store.syncNotifications(requestPermission: true)
+                    store.live.update(store.trips)
+                }
+            } header: { Text(L("通知检查", "Notification check")) }
+            Section {
+                LabeledContent(L("系统实时活动", "Live Activities"),
+                               value: activityAllowed ? L("已允许", "Allowed") : L("已关闭", "Off"))
+                if let issue = LiveCountdowns.extensionIssue {
+                    Text(issue).foregroundStyle(Palette.danger).font(.footnote)
+                }
+                Button(L("测试锁屏与灵动岛", "Test Lock Screen and Dynamic Island"), systemImage: "timer") {
+                    testing = true
+                    Task {
+                        let (_, message) = await store.live.startSampleTestActivity()
+                        feedback = message
+                        testing = false
+                    }
+                }.disabled(testing)
+                if store.live.isSampleTestRunning {
+                    Button(L("结束测试", "End test"), role: .destructive) {
+                        Task { await store.live.stopSampleTestActivity(); feedback = nil }
+                    }
+                }
+                if let feedback { Text(feedback).font(.footnote) }
+                Button(L("打开系统设置", "Open iOS Settings"), systemImage: "gear") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            } header: { Text(L("灵动岛与实时活动", "Dynamic Island & Live Activities")) }
+              footer: { Text(L("普通通知与倒计时需分别设置。请在有开始时间的行程中开启「在锁屏和灵动岛显示」。示例旅行不触发实际提醒。", "Alerts and countdowns are separate. Enable Live Activities for a timed stop. Example trips skip alerts.")) }
+        }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            activityAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            if settings.authorizationStatus == .denied {
+                notificationHint = L("通知已关闭，请在系统设置中允许通知。", "Allow notifications in iOS Settings.")
+            } else if settings.authorizationStatus == .notDetermined {
+                notificationHint = L("尚未授权，可发送测试提醒以申请权限。", "Send a test alert to request permission.")
+            } else if settings.lockScreenSetting != .enabled || settings.alertSetting != .enabled {
+                notificationHint = L("锁屏或横幅提醒未开启，请检查系统通知设置。", "Check Lock Screen and banner settings.")
+            } else { notificationHint = L("锁屏和横幅通知已开启", "Lock Screen and banner alerts enabled") }
         }
         .settingsPage("通知与提醒")
     }

@@ -12,6 +12,20 @@ final class LiveCountdowns {
     private(set) var queuedStopIDs: Set<UUID> = []
     private(set) var isSampleTestRunning = false
 
+    static var extensionIssue: String? {
+        guard let plugins = Bundle.main.builtInPlugInsURL,
+              let files = try? FileManager.default.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil),
+              let plugin = files.compactMap({ Bundle(url: $0) }).first(where: {
+                  ($0.infoDictionary?["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String == "com.apple.widgetkit-extension"
+              }), let executable = plugin.executableURL, FileManager.default.fileExists(atPath: executable.path) else {
+            return L("未检测到实时活动扩展。请重新签名并保留 VouserLive.appex。", "Widget missing. Re-sign with VouserLive.appex included.")
+        }
+        guard let parent = Bundle.main.bundleIdentifier, plugin.bundleIdentifier?.hasPrefix(parent + ".") == true else {
+            return L("扩展与主应用标识不匹配，请一起重新签名。", "Widget bundle ID mismatch. Re-sign both targets.")
+        }
+        return nil
+    }
+
     private typealias Countdown = Activity<TripCountdownAttributes>
     private static let sampleStopID = UUID(uuidString: "DEADBEEF-0000-4000-8000-000000000001")!
 
@@ -20,7 +34,6 @@ final class LiveCountdowns {
     @ObservationIgnored private var needsSync = false
     @ObservationIgnored private var sync: Task<Void, Never>?
     @ObservationIgnored private var wakeUp: Task<Void, Never>?
-    @ObservationIgnored private var preferredStopID: UUID?
     @ObservationIgnored private var retryStopID: UUID?
     @ObservationIgnored private var tracked: [String: Countdown] = [:]
     @ObservationIgnored private var observers: [String: Task<Void, Never>] = [:]
@@ -46,7 +59,6 @@ final class LiveCountdowns {
     }
 
     func retry(_ stop: Stop, in trips: [Trip]) {
-        preferredStopID = stop.id
         retryStopID = stop.id
         dismissed.removeValue(forKey: stop.id)
         update(trips)
@@ -58,6 +70,7 @@ final class LiveCountdowns {
             DeveloperLog.shared.record("实时活动", "灵动岛测试未启动：系统未允许实时活动")
             return (false, L("请在系统设置中为 Vouser 开启「实时活动」。", "Enable Live Activities for Vouser in iOS Settings first."))
         }
+        if let issue = Self.extensionIssue { return (false, issue) }
         await stopSampleTestActivity()
         let now = Date.now
         let eventTime = now.addingTimeInterval(45 * 60)
@@ -81,6 +94,7 @@ final class LiveCountdowns {
         let content = ActivityContent(state: state, staleDate: eventTime, relevanceScore: 95)
         do {
             let activity = try Countdown.request(attributes: attributes, content: content, pushType: nil)
+            observe(activity)
             isSampleTestRunning = true
             DeveloperLog.shared.record("实时活动", "灵动岛示例实时活动已启动（ID \(activity.id.prefix(8))）")
             return (true, L("示例灵动岛实时活动已启动，可锁屏或返回主屏幕查看。", "Demo Live Activity started. Check Dynamic Island or Lock Screen."))
@@ -92,6 +106,7 @@ final class LiveCountdowns {
 
     func stopSampleTestActivity() async {
         for activity in Countdown.activities where activity.attributes.stopID == Self.sampleStopID {
+            forget(activity)
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         isSampleTestRunning = false
@@ -102,6 +117,7 @@ final class LiveCountdowns {
         guard isEnabled else { return L("系统已关闭实时活动", "Live Activities Off") }
         guard let launch = stop.liveActivationDate, let start = stop.start else { return L("需要开始时间", "Start Time Required") }
         if start <= now { return L("已到开始时间", "Started") }
+        if dismissed[stop.id] == start { return L("已移除，可重新开启", "Dismissed · Retry") }
         if runningStopIDs.contains(stop.id) { return L("倒计时已在运行", "Live Countdown Active") }
         if scheduledStopIDs.contains(stop.id) { return launch > now ? L("已预约", "Scheduled") : L("等待系统启动", "Starting Soon") }
         if failedStopIDs.contains(stop.id) { return L("开启失败，可重试", "Failed · Retry") }
@@ -179,15 +195,13 @@ final class LiveCountdowns {
         }
         dismissed = dismissed.filter { id, date in plans.contains { $0.id == id && $0.state.eventTime == date } }
         let available = plans.filter { dismissed[$0.id] == nil }.sorted { lhs, rhs in
-            if lhs.id == preferredStopID { return rhs.id != preferredStopID }
-            if rhs.id == preferredStopID { return false }
-            let left = lhs.state.windowStart <= now ? now : lhs.state.windowStart
-            let right = rhs.state.windowStart <= now ? now : rhs.state.windowStart
+            let left = Stop.countdownPriority(window: lhs.state.windowStart, event: lhs.state.eventTime, retry: lhs.id == retry, now: now)
+            let right = Stop.countdownPriority(window: rhs.state.windowStart, event: rhs.state.eventTime, retry: rhs.id == retry, now: now)
             if left != right { return left < right }
-            if lhs.state.eventTime != rhs.state.eventTime { return lhs.state.eventTime < rhs.state.eventTime }
             return lhs.id.uuidString < rhs.id.uuidString
         }
-        let selected = Array(available.prefix(4))
+        var selected = Array(available.prefix(4))
+        if !selected.isEmpty { selected[0].relevance = 100 }
         let chosen = Dictionary(uniqueKeysWithValues: selected.map { ($0.id, $0) })
         queuedStopIDs = Set(available.dropFirst(selected.count).map(\.id))
         let activities = tracked.merging(Dictionary(uniqueKeysWithValues: Countdown.activities.map { ($0.id, $0) })) {
@@ -202,7 +216,7 @@ final class LiveCountdowns {
             let state = activity.activityState
             if state == .dismissed || state == .ended {
                 forget(activity)
-                if id != retry { dismissed[id] = previous.eventTime }
+                if state == .dismissed && id != retry && chosen[id]?.state.eventTime == previous.eventTime { dismissed[id] = previous.eventTime }
                 continue
             }
             guard isEnabled, let wanted = chosen[id], id != retry, !managed.contains(id),
@@ -212,7 +226,7 @@ final class LiveCountdowns {
                 await activity.end(nil, dismissalPolicy: .immediate)
                 continue
             }
-            if previous != wanted.state { await activity.update(wanted.content) }
+            if previous != wanted.state || activity.content.relevanceScore != wanted.relevance { await activity.update(wanted.content) }
             managed.insert(id)
             observe(activity)
         }
@@ -220,6 +234,7 @@ final class LiveCountdowns {
         var failures: Set<UUID> = []
         if isEnabled && frontmost {
             for plan in selected where !managed.contains(plan.id) && dismissed[plan.id] == nil {
+                guard frontmost else { break }
                 guard plan.state.eventTime > .now else { continue }
                 do {
                     let attributes = TripCountdownAttributes(stopID: plan.id)
@@ -254,9 +269,10 @@ final class LiveCountdowns {
         refreshStates()
         guard isEnabled && frontmost else { return }
         let currentTime = Date.now
-        let boundary = selected.flatMap { plan in
+        var boundary = selected.flatMap { plan in
             [plan.state.windowStart.addingTimeInterval(5), plan.state.eventTime]
         }.filter { $0 > currentTime }.min()
+        if !failures.isEmpty { boundary = min(boundary ?? .distantFuture, currentTime.addingTimeInterval(60)) }
         if let boundary {
             wakeUp = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(boundary.timeIntervalSince(currentTime))) }
@@ -275,12 +291,20 @@ final class LiveCountdowns {
                 guard let self, !Task.isCancelled else { return }
                 if state == .dismissed || state == .ended {
                     let id = activity.attributes.stopID
-                    if self.retryStopID != id {
+                    if id == Self.sampleStopID { self.isSampleTestRunning = false }
+                    if state == .dismissed && self.retryStopID != id && id != Self.sampleStopID {
                         self.dismissed[id] = activity.content.state.eventTime
                     }
                     self.forget(activity)
                     self.refreshStates()
-                    self.update(self.latestTrips)
+                    if state == .dismissed { self.update(self.latestTrips) }
+                    else if self.frontmost && id != Self.sampleStopID {
+                        Task { [weak self] in
+                            try? await Task.sleep(for: .seconds(30))
+                            guard let self, self.frontmost else { return }
+                            self.update(self.latestTrips)
+                        }
+                    }
                     return
                 }
                 self.refreshStates()
@@ -303,9 +327,10 @@ final class LiveCountdowns {
     private struct CountdownPlan {
         let id: UUID
         let state: TripCountdownAttributes.ContentState
+        var relevance: Double = 60
 
         var content: ActivityContent<TripCountdownAttributes.ContentState> {
-            ActivityContent(state: state, staleDate: state.eventTime, relevanceScore: state.isTransport ? 85 : 70)
+            ActivityContent(state: state, staleDate: state.eventTime, relevanceScore: relevance)
         }
     }
 }

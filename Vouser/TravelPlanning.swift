@@ -299,6 +299,10 @@ extension Stop {
         return latest >= gap.start ? gap.start...latest : nil
     }
 
+    static func countdownPriority(window: Date, event: Date, retry: Bool, now: Date) -> (Int, Int, Date, Date) {
+        (window <= now ? 0 : 1, retry ? 0 : 1, max(window, now), event)
+    }
+
     var liveActivationDate: Date? {
         guard completedAt == nil, let start, let liveLeadMinutes, liveLeadMinutes > 0 else { return nil }
         return start.addingTimeInterval(-TimeInterval(liveLeadMinutes) * 60)

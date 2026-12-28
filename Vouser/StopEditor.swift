@@ -401,6 +401,8 @@ struct StopEditor: View {
                     }
                 } header: {
                     Text("实时活动")
+                } footer: {
+                    Text(L("倒计时独立于普通通知，在指定提前时间开始。需要横幅或铃声时请另外添加通知提醒。", "Countdown starts at the selected lead time. Add a separate alert for banners or sounds."))
                 }
             }
         }
@@ -529,9 +531,7 @@ struct StopEditor: View {
         }
         guard var latest = store.trip(trip.id) else { return }
         latest.save(stop)
-        let oldReminderIDs = Set(existing?.reminders.map(\.id) ?? [])
-        let added = stop.reminders.contains { !oldReminderIDs.contains($0.id) }
-        if store.save(latest, requestPermission: added) { dismiss() }
+        if store.save(latest, requestPermission: !stop.reminders.isEmpty) { dismiss() }
     }
 
     private func importTickets(_ items: [PhotosPickerItem]) async {
