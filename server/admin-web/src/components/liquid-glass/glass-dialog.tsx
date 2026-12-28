@@ -137,7 +137,7 @@ const Parts = createContext(DIALOG)
 const Modal = createContext<DialogProps['modal']>(true)
 
 export function GlassDialog(props: GlassDialogProps) {
-  if (props.alert) {
+  if (props.alert === true) {
     const { alert: _, children, ...options } = props
     return (
       <AlertDialog {...options}>

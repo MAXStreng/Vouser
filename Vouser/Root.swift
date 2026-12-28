@@ -26,12 +26,14 @@ enum VouserTab: String, Hashable, CaseIterable {
 }
 
 private enum VouserSheet: Identifiable {
+    case assistant
     case tripEditor(UUID?)
     case stopEditor(UUID, TravelDay)
     case stopDetail(UUID, UUID)
 
     var id: String {
         switch self {
+        case .assistant: "assistant"
         case .tripEditor(let id): "trip-\(id?.uuidString ?? "new")"
         case .stopEditor(let id, let day): "stop-new-\(id)-\(day)"
         case .stopDetail(let trip, let stop): "detail-\(trip)-\(stop)"
@@ -101,7 +103,7 @@ struct VouserRoot: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .tabSlideTransition(activeTab: tab, ownTab: .trips, reduceMotion: reduceMotion)
                     .background { TravelBackground() }
-                    .tabPageTitle(VouserTab.trips.title)
+                    .tabPageTitle(VouserTab.trips.title) { sheet = .assistant }
                     .toolbar {
                         if !trips.isEmpty || !history.isEmpty {
                             ToolbarItem(placement: .topBarTrailing) {
@@ -139,7 +141,7 @@ struct VouserRoot: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .tabSlideTransition(activeTab: tab, ownTab: .home, reduceMotion: reduceMotion)
                     .background { TravelBackground() }
-                    .tabPageTitle(VouserTab.home.title)
+                    .tabPageTitle(VouserTab.home.title) { sheet = .assistant }
                     .toolbar {
                         if primaryTrip != nil {
                             ToolbarItem(placement: .topBarTrailing) {
@@ -173,7 +175,7 @@ struct VouserRoot: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .tabSlideTransition(activeTab: tab, ownTab: .map, reduceMotion: reduceMotion)
                     .background { TravelBackground() }
-                    .tabPageTitle(VouserTab.map.title)
+                    .tabPageTitle(VouserTab.map.title) { sheet = .assistant }
                 }
             }
 
@@ -197,12 +199,12 @@ struct VouserRoot: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .tabSlideTransition(activeTab: tab, ownTab: .checklist, reduceMotion: reduceMotion)
                     .background { TravelBackground() }
-                    .tabPageTitle(VouserTab.checklist.title)
+                    .tabPageTitle(VouserTab.checklist.title) { sheet = .assistant }
                 }
             }
 
             Tab(VouserTab.profile.title, systemImage: VouserTab.profile.icon, value: VouserTab.profile) {
-                ProfilePage(activeTab: tab)
+                ProfilePage(activeTab: tab, openAI: { sheet = .assistant })
             }
         }
         .background {
@@ -223,6 +225,8 @@ struct VouserRoot: View {
         .onChange(of: tab) { _, _ in if tripMenuAnchor != nil { dismissTripMenu() } }
         .sheet(item: $sheet) { route in
             switch route {
+            case .assistant:
+                VouserAIPage(current: primaryTrip, saved: selectTrip)
             case .tripEditor(let id):
                 if let id, let trip = store.trip(id) {
                     TripEditor(existing: trip, saved: selectTrip)

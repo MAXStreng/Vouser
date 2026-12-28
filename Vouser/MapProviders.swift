@@ -40,10 +40,12 @@ enum VouserMapProxy {
             address.scheme = VouserServerConfig.baseURL.scheme
             address.host = VouserServerConfig.baseURL.host
             address.port = VouserServerConfig.baseURL.port
+            let root = VouserServerConfig.baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let servicePath = root.isEmpty ? prefix : "/" + root + prefix
             if encodedPath {
-                address.percentEncodedPath = prefix + path
+                address.percentEncodedPath = servicePath + path
             } else {
-                address.path = prefix + path
+                address.path = servicePath + path
             }
             address.queryItems = items.filter { $0.value != sentinel }
         } else {
@@ -674,15 +676,15 @@ private struct MapCredentialEditor: View {
             Section {
                 switch (provider, capability) {
                 case (.mainlandAmap, .baseMap):
-                    FloatingLabelField(title: "iOS SDK Key · 底图", text: $keys.amapSDK, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
+                    FormInputField(title: "iOS SDK Key · 底图", text: $keys.amapSDK, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 case (.mainlandAmap, .route):
-                    FloatingLabelField(title: "Web 服务 Key · 路线与搜索", text: $keys.amapWeb, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
+                    FormInputField(title: "Web 服务 Key · 路线与搜索", text: $keys.amapWeb, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 case (.globalAmap, .baseMap):
-                    FloatingLabelField(title: "世界地图 SDK Key · 底图", text: $keys.globalAmapSDK, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
+                    FormInputField(title: "世界地图 SDK Key · 底图", text: $keys.globalAmapSDK, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 case (.globalAmap, .route):
-                    FloatingLabelField(title: "海外 Web 服务 Key · 路线与搜索", text: $keys.globalAmapWeb, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
+                    FormInputField(title: "海外 Web 服务 Key · 路线与搜索", text: $keys.globalAmapWeb, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 case (.tomTom, .baseMap), (.tomTom, .route):
-                    FloatingLabelField(title: "API Key · \(capability.title)", text: $keys.tomTom, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
+                    FormInputField(title: "API Key · \(capability.title)", text: $keys.tomTom, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
                 }
             } header: {
                 Label(capability.title, systemImage: provider.icon(for: capability))
@@ -769,7 +771,7 @@ struct HereTransitKeyEditor: View {
     var body: some View {
         Form {
             Section {
-                FloatingLabelField(title: "自定义 HERE API Key（可选）", text: $hereKey, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
+                FormInputField(title: "自定义 HERE API Key（可选）", text: $hereKey, isSecure: true, autocapitalization: .never, disableAutocorrection: true)
             } header: {
                 Label("HERE 公交路线", systemImage: "tram.fill")
             }

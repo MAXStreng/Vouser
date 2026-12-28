@@ -238,14 +238,28 @@ enum Palette {
 }
 
 extension View {
-    func tabPageTitle(_ title: String) -> some View {
+    func tabPageTitle(_ title: String, openAI: @escaping () -> Void) -> some View {
         navigationTitle(LocalizedStringKey(title))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    BrandMark(showName: true)
+                    BrandMark()
                 }
                 .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .principal) {
+                    Button(action: openAI) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .foregroundStyle(LinearGradient(colors: [Palette.aqua, Palette.violet],
+                                                               startPoint: .topLeading, endPoint: .bottomTrailing))
+                            Text(verbatim: "Vouser AI").foregroundStyle(Palette.ink)
+                        }
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 4)
+                    }
+                    .buttonStyle(.glass)
+                }
             }
     }
 

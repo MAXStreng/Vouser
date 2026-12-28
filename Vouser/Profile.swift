@@ -4,6 +4,7 @@ import UIKit
 
 struct ProfilePage: View {
     var activeTab: VouserTab = .profile
+    let openAI: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("profileName") private var name = ""
     @AppStorage("profileBio") private var bio = ""
@@ -63,7 +64,7 @@ struct ProfilePage: View {
             }
             .tabSlideTransition(activeTab: activeTab, ownTab: .profile, reduceMotion: reduceMotion)
             .background { TravelBackground() }
-            .tabPageTitle(VouserTab.profile.title)
+            .tabPageTitle(VouserTab.profile.title, openAI: openAI)
             .alert("需要登录", isPresented: $showingGuestProfileAlert) {
                 Button("取消", role: .cancel) {}
                 Button("立即登录") {

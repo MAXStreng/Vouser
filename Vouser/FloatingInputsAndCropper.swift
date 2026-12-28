@@ -183,18 +183,7 @@ struct FloatingLabelField: View {
             }
             .overlay(alignment: .trailing) {
                 if isSecure {
-                    Button {
-                        GlobalKeyboardDismissManager.shared.suppressBriefly()
-                        revealSecret.toggle()
-                    } label: {
-                        Image(systemName: revealSecret ? "eye.slash" : "eye")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Palette.muted)
-                            .frame(width: 40, height: 58)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(revealSecret ? L("隐藏内容", "Hide text") : L("显示内容", "Show text"))
+                    RevealSecretButton(revealed: $revealSecret, height: 58)
                 }
             }
             .contentShape(.rect(cornerRadius: 14))
@@ -216,9 +205,6 @@ struct FloatingLabelField: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 2)
         .padding(.horizontal, 1)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 6, leading: 2, bottom: 6, trailing: 2))
     }
 
     @ViewBuilder
@@ -239,8 +225,113 @@ struct FloatingLabelField: View {
     }
 }
 
-/// Floating-label integer field wrapper for numeric form rows.
-struct FloatingNumberField: View {
+private struct RevealSecretButton: View {
+    @Binding var revealed: Bool
+    let height: CGFloat
+
+    var body: some View {
+        Button {
+            GlobalKeyboardDismissManager.shared.suppressBriefly()
+            revealed.toggle()
+        } label: {
+            Image(systemName: revealed ? "eye.slash" : "eye")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Palette.muted)
+                .frame(width: 44, height: height)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(revealed ? L("隐藏内容", "Hide text") : L("显示内容", "Show text"))
+    }
+}
+
+/// In a grouped Form the section owns the background, insets and separators.
+/// Use promptOnly when the surrounding section already identifies the input.
+struct FormInputField: View {
+    let title: String
+    var hint: String? = nil
+    var promptOnly = false
+    @Binding var text: String
+    var isSecure = false
+    var axis: Axis = .horizontal
+    var lineLimit: ClosedRange<Int>? = nil
+    var keyboard: UIKeyboardType = .default
+    var autocapitalization: TextInputAutocapitalization = .sentences
+    var disableAutocorrection = false
+    var errorText: String? = nil
+    var onSubmit: (() -> Void)? = nil
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @FocusState private var focused: Bool
+    @State private var revealed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if promptOnly {
+                editor
+            } else if axis == .vertical || isSecure || typeSize.isAccessibilitySize {
+                label
+                editor
+            } else {
+                HStack(spacing: 12) {
+                    label
+                    editor
+                        .multilineTextAlignment(.trailing)
+                        .frame(minWidth: 100)
+                }
+            }
+            if let errorText, !errorText.isEmpty {
+                Text(errorText)
+                    .font(.caption)
+                    .foregroundStyle(Palette.danger)
+            }
+        }
+        .font(.body)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            GlobalKeyboardDismissManager.shared.suppressBriefly()
+            focused = true
+        }
+    }
+
+    private var label: some View {
+        Text(LocalizedStringKey(title))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(true)
+    }
+
+    private var editor: some View {
+        HStack(spacing: 4) {
+            input
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(autocapitalization)
+                .autocorrectionDisabled(disableAutocorrection)
+                .submitLabel(.done)
+                .onSubmit { onSubmit?() }
+                .accessibilityLabel(Text(LocalizedStringKey(title)))
+                .frame(maxWidth: .infinity)
+            if isSecure {
+                RevealSecretButton(revealed: $revealed, height: 44)
+            }
+        }
+    }
+
+    @ViewBuilder private var input: some View {
+        let prompt = promptOnly ? Text(LocalizedStringKey(title)) : Text(hint ?? L("请输入", "Enter value"))
+        if isSecure && !revealed {
+            SecureField("", text: $text, prompt: prompt)
+        } else if axis == .vertical {
+            TextField("", text: $text, prompt: prompt, axis: .vertical)
+                .lineLimit(lineLimit ?? 2...6)
+        } else {
+            TextField("", text: $text, prompt: prompt)
+        }
+    }
+}
+
+struct FormNumberField: View {
     let title: String
     @Binding var value: Int
     var range: ClosedRange<Int> = 0...99_999
@@ -248,7 +339,7 @@ struct FloatingNumberField: View {
     @State private var text: String = ""
 
     var body: some View {
-        FloatingLabelField(
+        FormInputField(
             title: title,
             text: $text,
             keyboard: .numberPad,

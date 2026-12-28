@@ -684,7 +684,49 @@ enum ModelChecks {
         let decodedBook = try JSONDecoder().decode(TravelLedgerBook.self, from: encodedBook)
         precondition(decodedBook.entries.count == 2 && decodedBook.members.count == 3)
 
+        try checkAI()
         print("Vouser model checks passed")
+    }
+
+    private static func checkAI() throws {
+        let plan = """
+        A short visit
+        ```json
+        {"title":"Kyoto","destination":"Japan","zone":"Asia/Tokyo","start":"2027-04-01","end":"2027-04-02",
+         "stops":[{"title":"Walk","date":"2027-04-02","kind":"sight","address":"Higashiyama","notes":"private note"},
+                  {"title":"Train","date":"2027-04-01","time":"09:15","kind":"transit","mode":"rail","place":"Osaka","destination":"Kyoto"}]}
+        ```
+        """
+        let (summary, draft) = try AIPlan.parse(plan)
+        guard let trip = draft else { preconditionFailure("Missing trip") }
+        precondition(summary == "A short visit" && trip.days.count == 2 && trip.stops.count == 2)
+        precondition(trip.stops[0].journey?.destination.name == "Kyoto")
+        precondition(trip.stops[0].start == trip.start.at(hour: 9, minute: 15, in: trip.zone))
+        precondition(trip.stops[1].address == "Higashiyama" && trip.stops[1].start == nil)
+        precondition(!AIPlan.context(trip).contains("private note"))
+        for (key, replacement) in [("09:15", "25:01"), ("Asia/Tokyo", "Missing/Zone"),
+                                   ("2027-04-02", "2027-02-30"), ("2027-04-02", "2029-04-02"),
+                                   ("2027-04-01", "2027-04-03")] {
+            let invalid = plan.replacingOccurrences(of: key, with: replacement)
+            precondition((try? AIPlan.parse(invalid)) == nil)
+        }
+        var provider = AIProvider(base: "https://example.org/v1", model: "test", key: "test")
+        precondition(provider.endpoint?.path == "/v1/chat/completions")
+        let chat = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": plan]]]])
+        let result = try provider.decode(chat, search: false)
+        precondition(result.trip?.stops.count == 2)
+        provider.api = .responses
+        precondition(provider.endpoint?.path == "/v1/responses")
+        let message: [String: Any] = ["type": "message", "content": [["text": "Answer",
+            "annotations": [["url": "https://example.org/info"], ["url": "file:///blocked"]]]]]
+        let missing = try JSONSerialization.data(withJSONObject: ["output": [message]])
+        precondition((try? provider.decode(missing, search: true)) == nil)
+        let call = ["type": "web_search_call", "status": "completed"]
+        let data = try JSONSerialization.data(withJSONObject: ["output": [call, message]])
+        let answer = try provider.decode(data, search: true)
+        precondition(answer.text == "Answer" && answer.sources.count == 1 && answer.trip == nil)
+        provider.base = "http://example.org"
+        precondition(!provider.ready)
     }
 }
 

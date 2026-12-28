@@ -8,6 +8,14 @@ Vouser 是一款使用 Apple 原生 Liquid Glass 的旅行行程 App。iPhone �
 
 首次启动带有一趟东京示例旅行。示例提醒只用于展示。点首页右上的加号创建自己的旅行，保存第一条提醒时，系统会请求通知权限。
 
+## Vouser AI
+
+在「我的 → 设置 → 偏好设置 → Vouser AI」填写兼容 OpenAI 的 HTTPS 基础地址（含版本路径）、模型 ID 和 API Key。选择 Chat Completions 或 Responses，核对页面显示的完整请求地址。更改地址时需重新输入密钥。密钥和接口配置一起保存在本机钥匙串。会员也可打开「使用 Vouser 配置」，由现有账户服务器转发请求。部署步骤见 [Vouser AI 服务配置](server/AI.md)。
+
+点击任一主页面顶部的 Vouser AI。可提问、选中当前旅行获取建议，或提供目的地和日期生成计划。默认先预览，再点击「创建旅行卡片」。勾选「本次生成后自动创建旅行卡片」会在本轮返回有效计划时直接创建新旅行，沿用现有旅行数量限制。缺失信息时可继续对话。生成的文字地址还需在地图中确认定位。
+
+可从相册或文件导入图片、PDF、UTF-8 文本。单文件最大 20 MB，PDF 最多 40 页，识别结果最多 6 万字。设备提取文字后可以在发送前修改。附件保留至手动移除或生成卡片。请求包含最近 10 条对话和主动选择的资料，服务商可能保存数据或计费。联网搜索仅适用于支持 web_search 的 Responses 模型。关闭对话会清空应用内本次聊天记录。
+
 ## 规划旅行
 
 创建旅行按名称与封面、始发地和目的地、交通方式、日期和班次时间、分日安排、确认六步进行。可以保存草稿，也可以在旅行创建后继续补安排。交通支持飞机、铁路、驾车、巴士、轮渡和步行，可保存车次、航班号、登乘信息和两地时间。对有时长或到达时间的事项，保存时会提示与其他已定时间的事项是否重叠。
@@ -39,7 +47,7 @@ Vouser 是一款使用 Apple 原生 Liquid Glass 的旅行行程 App。iPhone �
 运行模型检查：
 
 ```sh
-xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Vouser/WorldGeography.swift Tests/ModelChecks.swift -o /tmp/vouser-model-checks
+xcrun swiftc Vouser/Models.swift Vouser/TravelPlanning.swift Vouser/SampleTrip.swift Vouser/WorldGeography.swift Vouser/AIPlan.swift Vouser/AIProvider.swift Tests/ModelChecks.swift -o /tmp/vouser-model-checks
 /tmp/vouser-model-checks
 ```
 

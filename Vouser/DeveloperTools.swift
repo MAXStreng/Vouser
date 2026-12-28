@@ -104,7 +104,7 @@ struct AboutSettingsPage: View {
             NavigationStack {
                 Form {
                     Section {
-                        FloatingLabelField(
+                        FormInputField(
                             title: L("解锁口令", "Unlock Passcode"),
                             text: $password,
                             isSecure: true,
@@ -113,8 +113,6 @@ struct AboutSettingsPage: View {
                             errorText: wrongPassword ? L("口令不正确。", "Incorrect passcode.") : nil,
                             onSubmit: unlock
                         )
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-                        .listRowBackground(Color.clear)
                     }
                 }
                 .settingsPage("解锁开发者菜单")

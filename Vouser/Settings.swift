@@ -297,6 +297,9 @@ private struct PreferenceSettingsPage: View {
                     ForEach(VouserTab.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             }
+            Section {
+                NavigationLink { AISettingsPage() } label: { Label("Vouser AI", systemImage: "sparkles") }
+            }
             Section("地图") {
                 NavigationLink { MapProviderSettingsPage() } label: { Label("地图数据来源", systemImage: "map") }
             }

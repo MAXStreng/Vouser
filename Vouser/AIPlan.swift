@@ -1,0 +1,126 @@
+import Foundation
+
+struct AIProblem: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+// Only import itinerary data. Model output cannot set IDs, notifications or account state.
+struct AIPlan: Decodable {
+    struct Item: Decodable {
+        let title: String
+        let date: String
+        let time: String?
+        let kind: StopKind
+        let place: String?
+        let address: String?
+        let notes: String?
+        let zone: String?
+        let mode: TravelMode?
+        let destination: String?
+        let destinationAddress: String?
+        let service: String?
+    }
+
+    let title: String
+    let destination: String
+    let start: String
+    let end: String
+    let zone: String
+    let stops: [Item]
+
+    static let instructions = """
+    For a request to plan, create or convert a trip, ask for missing travel dates or destination first.
+    Once known, give a short summary and append exactly one fenced json block, no comments:
+    ```json
+    {"title":"Kyoto","destination":"Kyoto","start":"2027-04-02","end":"2027-04-04","zone":"Asia/Tokyo","stops":[{"date":"2027-04-02","time":"09:00","kind":"sight","title":"Visit temple","place":"Kiyomizu-dera","address":"Higashiyama, Kyoto","notes":"..."}]}
+    ```
+    Use actual requested dates, ISO yyyy-MM-dd, local HH:mm or null, IANA zone (override per stop with zone if needed).
+    kind: sight, dining, hotel, event, custom, transit or flight. For transit/flight place is origin,
+    include destination, optional destinationAddress and service, and mode: driving, rail, flight, coach, ferry or walking.
+    Never invent reservations, exact addresses or confirmed schedules. Keep uncertain information in notes.
+    For changes return the full revised plan. Do not output JSON for normal questions or advice.
+    """
+
+    static var invalid: AIProblem {
+        AIProblem(L("计划中的日期、时区或行程信息不完整，请让 AI 修正后再创建。", "Check the dates, time zones and stops with AI before creating this trip."))
+    }
+
+    static func parse(_ reply: String) throws -> (String, Trip?) {
+        let raw = reply.trimmed
+        guard let start = raw.firstIndex(of: "{"),
+              raw.hasPrefix("{") || raw.contains("```json") || raw.contains("\"stops\"") else {
+            return (reply, nil)
+        }
+        guard let end = raw.lastIndex(of: "}"), start < end,
+              let plan = try? JSONDecoder().decode(Self.self, from: Data(raw[start...end].utf8)) else {
+            throw invalid
+        }
+        let summary = String(raw[..<start]).replacingOccurrences(of: "```json", with: "").replacingOccurrences(of: "```", with: "").trimmed
+        return (summary, try plan.makeTrip())
+    }
+
+    private func makeTrip() throws -> Trip {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = TravelDay.calendar(.gmt)
+        format.timeZone = .gmt
+        format.dateFormat = "yyyy-MM-dd"
+        format.isLenient = false
+        func day(_ value: String) throws -> TravelDay {
+            guard value.count == 10, let date = format.date(from: value), format.string(from: date) == value,
+                  (1900...2200).contains(format.calendar.component(.year, from: date)) else { throw Self.invalid }
+            return TravelDay(date, in: .gmt)
+        }
+        let first = try day(start), last = try day(end)
+        guard !title.trimmed.isEmpty, !destination.trimmed.isEmpty, TimeZone(identifier: zone) != nil,
+              first <= last, last < first.adding(366), !stops.isEmpty else { throw Self.invalid }
+        var trip = Trip(title: title.trimmed, destination: destination.trimmed, start: first, end: last, zoneID: zone)
+        trip.overview = TripOverview(destination: TravelPlace(name: trip.destination, zoneID: zone), originZoneID: zone)
+        for item in stops {
+            let date = try day(item.date)
+            guard date >= first, date <= last, !item.title.trimmed.isEmpty,
+                  let local = TimeZone(identifier: item.zone ?? zone) else { throw Self.invalid }
+            var stop = Stop(day: date, zoneID: local.identifier)
+            stop.title = item.title.trimmed
+            stop.kind = item.kind
+            stop.notes = item.notes?.trimmed ?? ""
+            stop.place = item.place?.trimmed ?? ""
+            stop.address = item.address?.trimmed ?? ""
+            if let time = item.time, !time.isEmpty {
+                guard time.count == 5, time.filter({ $0.isNumber }).count == 4, time.dropFirst(2).first == ":",
+                      let hour = Int(time.prefix(2)), let minute = Int(time.suffix(2)),
+                      (0..<24).contains(hour), (0..<60).contains(minute) else { throw Self.invalid }
+                let parts = DateComponents(year: date.year, month: date.month, day: date.day, hour: hour, minute: minute)
+                let calendar = TravelDay.calendar(local)
+                guard let instant = calendar.date(from: parts),
+                      TravelDay(instant, in: local) == date,
+                      calendar.component(.hour, from: instant) == hour,
+                      calendar.component(.minute, from: instant) == minute else { throw Self.invalid }
+                stop.start = instant
+            }
+            if item.kind == .flight || item.kind == .transit {
+                guard let target = item.destination?.trimmed, !target.isEmpty, !stop.navigablePlace.label.isEmpty,
+                      let mode = item.kind == .flight ? TravelMode.flight : item.mode else { throw Self.invalid }
+                stop.journey = JourneySegment(mode: mode, origin: stop.navigablePlace,
+                    destination: TravelPlace(name: target, address: item.destinationAddress ?? ""),
+                    service: item.service ?? "")
+            }
+            trip.stops.append(stop)
+        }
+        trip.stops.sort {
+            if $0.day != $1.day { return $0.day < $1.day }
+            return ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture)
+        }
+        return trip
+    }
+
+    static func context(_ trip: Trip) -> String {
+        let lines = trip.stops.map { stop in
+            [stop.day.display("yyyy-MM-dd"), stop.timeLabel, stop.zoneID, stop.title,
+             stop.routeText ?? stop.navigablePlace.label].joined(separator: " · ")
+        }
+        return ([trip.title, trip.destination, trip.start.display("yyyy-MM-dd") + " – " + trip.end.display("yyyy-MM-dd")] + lines).joined(separator: "\n")
+    }
+}

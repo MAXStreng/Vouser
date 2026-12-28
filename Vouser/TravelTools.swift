@@ -4227,11 +4227,11 @@ private struct WalletCardEditorSheet: View {
                 }
 
                 Section("卡片信息") {
-                    FloatingLabelField(title: "卡片名称", text: $name)
+                    FormInputField(title: "卡片名称", text: $name)
                     if !isStopTicket {
-                        FloatingLabelField(title: "副标题或有效期（选填）", text: $subtitle)
+                        FormInputField(title: "副标题或有效期（选填）", text: $subtitle)
                     }
-                    FloatingLabelField(
+                    FormInputField(
                         title: "证件号 / 订单号 / 取票码（选填）",
                         text: $referenceCode,
                         autocapitalization: .characters,
@@ -4270,7 +4270,7 @@ private struct WalletCardEditorSheet: View {
                 }
 
                 Section("备注") {
-                    FloatingLabelField(title: "入场说明、窗口位置或注意事项（选填）", text: $note, axis: .vertical, lineLimit: 2...6)
+                    FormInputField(title: "入场说明、窗口位置或注意事项（选填）", promptOnly: true, text: $note, axis: .vertical, lineLimit: 2...6)
                 }
 
                 if editingCard != nil {
@@ -4613,7 +4613,7 @@ private struct WalletCategoryEditorSheet: View {
         NavigationStack {
             Form {
                 Section("分类名称") {
-                    FloatingLabelField(title: "分类名称", text: $name)
+                    FormInputField(title: "分类名称", text: $name)
                 }
 
                 Section("卡面色调") {
@@ -6425,16 +6425,13 @@ private struct LedgerEntryEditorSheet: View {
         NavigationStack {
             Form {
                 Section("消费信息") {
-                    FloatingLabelField(title: "用途名称", text: $title)
+                    FormInputField(title: "用途名称", text: $title)
                     HStack(spacing: 10) {
-                        FloatingLabelField(title: "金额", text: $amountText, keyboard: .decimalPad)
+                        FormInputField(title: "金额", text: $amountText, keyboard: .decimalPad)
                         currencyPicker("币种", selection: $currency)
                             .labelsHidden()
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                    FloatingLabelField(title: "税费（选填，同币种）", text: $taxText, keyboard: .decimalPad)
+                    FormInputField(title: "税费（选填，同币种）", text: $taxText, keyboard: .decimalPad)
                     if let total = parsedTotal {
                         if parsedTax > 0 {
                             LabeledContent("含税合计") {
@@ -6497,7 +6494,7 @@ private struct LedgerEntryEditorSheet: View {
                         }
                     } else if splitMode == .custom {
                         ForEach(book.members) { member in
-                            FloatingLabelField(
+                            FormInputField(
                                 title: L("\(member.displayName(language: lang)) · 分摊金额", "\(member.displayName(language: lang)) · Share", language: lang),
                                 text: Binding(
                                     get: { customShares[member.id] ?? "" },
@@ -6510,7 +6507,7 @@ private struct LedgerEntryEditorSheet: View {
                 }
 
                 Section("备注") {
-                    FloatingLabelField(title: "补充说明（选填）", text: $note, axis: .vertical, lineLimit: 2...4)
+                    FormInputField(title: "补充说明（选填）", promptOnly: true, text: $note, axis: .vertical, lineLimit: 2...4)
                 }
 
                 Section("票据凭证（选填）") {
@@ -6666,10 +6663,10 @@ private struct LedgerBookEditorSheet: View {
         NavigationStack {
             Form {
                 Section("基本信息") {
-                    FloatingLabelField(title: "账本名称", text: $name)
-                    FloatingLabelField(title: "副标题或备注（选填）", text: $subtitle)
+                    FormInputField(title: "账本名称", text: $name)
+                    FormInputField(title: "副标题或备注（选填）", text: $subtitle)
                     currencyPicker("账本默认币种", selection: $defaultCurrency)
-                    FloatingLabelField(title: "预算总额（选填，按账本币种）", text: $budgetText, keyboard: .decimalPad)
+                    FormInputField(title: "预算总额（选填，按账本币种）", text: $budgetText, keyboard: .decimalPad)
                 }
 
                 if !trips.isEmpty {
@@ -6775,7 +6772,7 @@ private struct LedgerBookEditorSheet: View {
                     }
 
                     HStack(spacing: 10) {
-                        FloatingLabelField(title: "新增成员名称", text: $newMemberName)
+                        FormInputField(title: "新增成员名称", text: $newMemberName)
                         Button("添加") {
                             let trimmed = newMemberName.trimmed
                             guard !trimmed.isEmpty else { return }
@@ -6783,11 +6780,9 @@ private struct LedgerBookEditorSheet: View {
                             members.append(LedgerMember(name: trimmed, colorTone: tones[members.count % tones.count]))
                             newMemberName = ""
                         }
+                        .buttonStyle(.borderless)
                         .disabled(newMemberName.trimmed.isEmpty)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 }
             }
             .scrollContentBackground(.hidden)

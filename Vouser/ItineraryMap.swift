@@ -1103,6 +1103,22 @@ struct ItineraryMap: View {
         .font(.caption).buttonStyle(.glass)
     }
 
+    private func cardPlace(_ place: TravelPlace, fallback: String = "", role: String? = nil) -> some View {
+        let address = place.address.trimmed.isEmpty ? fallback.trimmed : place.address.trimmed
+        let label = place.name.trimmed.isEmpty ? address : place.name.trimmed
+        let title = label.isEmpty ? L("地点待补充", "No Place Set") : label
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(role.map { "\($0) · \(title)" } ?? title)
+                .font(.caption.weight(.medium))
+            if !address.isEmpty && address != label {
+                Text(address).font(.caption)
+            }
+        }
+        .foregroundStyle(Palette.muted)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+    }
+
     private var stopsPanel: some View {
         let order = trip.suggestedUntimedOrder(on: day)
         let current = trip.stops(on: day, timed: false).map(\.id)
@@ -1118,19 +1134,25 @@ struct ItineraryMap: View {
             }
             ForEach(dayStops) { stop in
                 VStack(alignment: .leading, spacing: 11) {
-                    HStack(spacing: 11) {
+                    HStack(alignment: .top, spacing: 11) {
                         KindIcon(kind: stop.kind, size: 38, icon: stop.displayIcon)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(stop.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                                .lineLimit(1)
-                            Text(stop.navigablePlace.label.isEmpty ? L("地点待补充", "No Place Set") : stop.navigablePlace.label)
-                                .font(.caption).foregroundStyle(Palette.muted)
-                                .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(stop.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                Text(stop.timeLabel)
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(stop.start == nil ? Palette.muted : Palette.accent)
+                                    .fixedSize()
+                            }
+                            if let destination = stop.journey?.destination, !destination.label.isEmpty {
+                                cardPlace(stop.navigablePlace, fallback: stop.address, role: L("出发", "From"))
+                                cardPlace(destination, role: L("到达", "To"))
+                            } else {
+                                cardPlace(stop.navigablePlace, fallback: stop.address)
+                            }
                         }
-                        Spacer(minLength: 6)
-                        Text(stop.timeLabel)
-                            .font(.caption.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(stop.start == nil ? Palette.muted : Palette.accent)
                     }
                     HStack(spacing: 8) {
                         if stop.start == nil { scheduleButton(stop) }

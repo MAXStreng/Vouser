@@ -7,6 +7,7 @@ Listens on 0.0.0.0:8080 by default (override via VOUSER_PORT / VOUSER_DB).
 from __future__ import annotations
 
 import base64
+import vouser_ai
 import hashlib
 import hmac
 import json
@@ -249,6 +250,7 @@ def init_db() -> None:
                 );
                 """
             )
+            conn.executescript(vouser_ai.SCHEMA)
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "membership_plan" not in cols:
                 conn.execute("ALTER TABLE users ADD COLUMN membership_plan TEXT NOT NULL DEFAULT 'free'")
@@ -636,15 +638,21 @@ class VouserHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Admin-Token, X-Vouser-Build, X-Vouser-Version")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.end_headers()
         self.wfile.write(raw)
 
-    def read_json(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or "0")
-        if length <= 0 or length > 262_144:
+    def read_json(self, maximum: int = 262_144) -> dict[str, Any]:
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            return {}
+        if length <= 0 or length > maximum:
+            if length > maximum:
+                self.close_connection = True
             return {}
         raw = self.rfile.read(length)
         try:
@@ -736,8 +744,19 @@ class VouserHandler(BaseHTTPRequestHandler):
             })
             return
 
+        if parsed.path == "/admin":
+            self.send_response(308)
+            self.send_header("Location", "admin/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
         if path == "/admin" or path.startswith("/admin/"):
             self.handle_admin_static(path)
+            return
+
+        if path == "/api/v1/admin/settings/ai":
+            self.handle_ai(admin=True)
             return
 
         if path == "/api/v1/admin/overview":
@@ -757,6 +776,10 @@ class VouserHandler(BaseHTTPRequestHandler):
             return
 
         if self.reject_if_outdated_client(path):
+            return
+
+        if path == "/api/v1/ai/status":
+            self.handle_ai()
             return
 
         if path == "/api/v1/user/me":
@@ -786,6 +809,9 @@ class VouserHandler(BaseHTTPRequestHandler):
             self.handle_admin_post(path, body)
             return
         if self.reject_if_outdated_client(path):
+            return
+        if path == "/api/v1/ai/chat":
+            self.handle_ai(body=self.read_json(1048576))
             return
         body = self.read_json()
 
@@ -1443,6 +1469,26 @@ class VouserHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def handle_ai(self, admin=False, body=None):
+        if admin and not self.is_admin_authenticated():
+            self.send_json(401, {"error": "admin_unauthorized", "message": "请先登录管理后台。"})
+            return
+        if self.client_address[0] not in ("127.0.0.1", "::1") and not isinstance(self.connection, ssl.SSLSocket):
+            self.send_json(403, {"error": "https_required", "message": "请通过本机 HTTPS 反向代理访问 AI 服务。"})
+            return
+        try:
+            if admin:
+                result = vouser_ai.admin_config(DB_PATH, body)
+            else:
+                result = vouser_ai.member_request(self, DB_PATH, get_conn, is_user_member_active, body)
+        except vouser_ai.Problem as problem:
+            self.send_json(problem.status, problem.payload)
+            return
+        except (ValueError, OSError, sqlite3.Error, KeyError, TypeError):
+            self.send_json(500, {"error": "ai_config", "message": "请检查 AI 配置及服务端存储。"})
+            return
+        self.send_json(200, result)
+
     def handle_admin_overview(self, parsed: Any) -> None:
         if not self.is_admin_authenticated():
             self.send_json(401, {"error": "admin_unauthorized", "message": "请先登录管理后台。"})
@@ -1550,6 +1596,10 @@ class VouserHandler(BaseHTTPRequestHandler):
 
         if not self.is_admin_authenticated():
             self.send_json(401, {"error": "admin_unauthorized", "message": "管理员登录已过期，请重新登录。"})
+            return
+
+        if path == "/api/v1/admin/settings/ai":
+            self.handle_ai(admin=True, body=body)
             return
 
         if path == "/api/v1/admin/user/membership":

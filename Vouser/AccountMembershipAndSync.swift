@@ -9,7 +9,14 @@ import UIKit
 // MARK: - Server Config & Username Validation
 
 enum VouserServerConfig {
-    static let baseURL = URL(string: "http://95.40.221.63:8080")!
+    static let baseURL: URL = {
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "VouserServerURL") as? String,
+           let url = URL(string: configured), url.scheme == "https", url.host != nil,
+           url.user == nil, url.password == nil, url.query == nil, url.fragment == nil {
+            return url
+        }
+        return URL(string: "https://albertmc.top/vouser")!
+    }()
     static let maxDevicesPerUID = 3
 
     static var currentBuild: Int {
@@ -896,7 +903,7 @@ final class VouserAccountStore {
     // MARK: Network Helpers
 
     private func get(path: String, auth: Bool) async throws -> (Int, [String: Any]) {
-        var req = URLRequest(url: VouserServerConfig.baseURL.appendingPathComponent(path))
+        var req = URLRequest(url: VouserServerConfig.baseURL.appending(path: String(path.drop(while: { $0 == "/" }))))
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue(String(VouserServerConfig.currentBuild), forHTTPHeaderField: "X-Vouser-Build")
@@ -914,7 +921,7 @@ final class VouserAccountStore {
     }
 
     private func post(path: String, body: [String: Any], auth: Bool) async throws -> (Int, [String: Any]) {
-        var req = URLRequest(url: VouserServerConfig.baseURL.appendingPathComponent(path))
+        var req = URLRequest(url: VouserServerConfig.baseURL.appending(path: String(path.drop(while: { $0 == "/" }))))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")

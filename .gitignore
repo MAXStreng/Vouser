@@ -7,6 +7,8 @@ xcuserdata/
 Pods/
 Vouser.xcworkspace/
 server/vouser_secrets.env
+server/.vouser-ai*
+server/__pycache__/
 server/*.db
 server/*.db-shm
 server/*.db-wal

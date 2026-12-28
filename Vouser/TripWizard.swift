@@ -284,9 +284,9 @@ struct TripWizard: View {
 
     private var namePage: some View {
         Section("旅行资料") {
-            FloatingLabelField(title: "旅行名称", text: $draft.trip.title)
+            FormInputField(title: "旅行名称", text: $draft.trip.title)
                 .accessibilityLabel("旅行名称")
-            FloatingLabelField(title: "备注（选填）", text: overview(\.notes), axis: .vertical, lineLimit: 2...5)
+            FormInputField(title: "备注（选填）", text: overview(\.notes), axis: .vertical, lineLimit: 2...5)
         }
     }
 
@@ -335,13 +335,13 @@ struct TripWizard: View {
     private var servicePage: some View {
         let baseService = draft.selectedMode?.serviceLabel ?? L("班次", "Service No.")
         return Section("班次资料") {
-            FloatingLabelField(
+            FormInputField(
                 title: L("\(baseService)（选填）", "\(baseService) (Optional)"),
                 text: $draft.service,
                 autocapitalization: .characters,
                 disableAutocorrection: true
             )
-            FloatingLabelField(title: "航站楼、站台或检票口（选填）", text: $draft.boarding)
+            FormInputField(title: "航站楼、站台或检票口（选填）", text: $draft.boarding)
         }
     }
 
@@ -933,7 +933,7 @@ struct LeadTimePicker: View {
             Toggle(customTitle,
                    isOn: Binding(get: { isCustom }, set: useCustom))
             if isCustom {
-                FloatingNumberField(title: L("\(title)（分钟）", "\(title) (min)"), value: $minutes, range: 1...10_080)
+                FormNumberField(title: L("\(title)（分钟）", "\(title) (min)"), value: $minutes, range: 1...10_080)
                     .transition(.opacity)
             } else {
                 Picker(LocalizedStringKey(isDuration ? "常用时长" : "常用提前时间"), selection: $minutes) {

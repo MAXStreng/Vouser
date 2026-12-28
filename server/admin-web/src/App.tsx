@@ -1,6 +1,8 @@
+import AISettings from './AISettings'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Crown,
+  Sparkles,
   KeyRound,
   LogOut,
   RefreshCw,
@@ -105,7 +107,9 @@ function planBadge(u: AdminUser): { text: string; tone: 'life' | 'pro' | 'free' 
 }
 
 export default function App() {
+  const [showAI, setShowAI] = useState(false)
   const [token, setToken] = useState<string>(() => sessionStorage.getItem(TOKEN_KEY) || '')
+  useEffect(() => { if (!token) setShowAI(false) }, [token])
   const [password, setPassword] = useState('')
   const [overview, setOverview] = useState<OverviewData | null>(null)
   const [filter, setFilter] = useState<FilterMode>('all')
@@ -143,7 +147,8 @@ export default function App() {
       const headers: Record<string, string> = { Accept: 'application/json' }
       if (token) headers['X-Admin-Token'] = token
       if (body !== undefined) headers['Content-Type'] = 'application/json'
-      const res = await fetch(path, {
+      const mount = window.location.pathname.split('/admin')[0]
+      const res = await fetch(mount + path, {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -182,12 +187,12 @@ export default function App() {
   )
 
   useEffect(() => {
-    if (!token) return
+    if (!token || showAI) return
     const t = window.setTimeout(() => {
       void loadOverview(search, filter)
     }, 180)
     return () => window.clearTimeout(t)
-  }, [token, search, filter, loadOverview])
+  }, [token, search, filter, loadOverview, showAI])
 
   const modalUser = useMemo(() => {
     if (!modal || modal.kind === 'version') return null
@@ -403,6 +408,12 @@ export default function App() {
               </GlassButtonGroup>
             </header>
 
+            {showAI ? (
+              <AISettings api={api} notify={notify} back={() => setShowAI(false)} />
+            ) : (<>
+            <GlassButton onClick={() => setShowAI(true)}>
+              <Sparkles className="mr-2 inline size-4 text-indigo-500" />Vouser AI 配置
+            </GlassButton>
             {/* 4 KPI Stat Cards with rolling GlassCounter */}
             <section className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
               <GlassCard className="rounded-[24px] p-5">
@@ -592,6 +603,7 @@ export default function App() {
                 </table>
               </div>
             </GlassCard>
+            </>)}
           </main>
         )}
       </div>

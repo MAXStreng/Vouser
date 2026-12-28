@@ -25,13 +25,13 @@ struct TripEditor: View {
         NavigationStack {
             Form {
                 Section("旅行信息") {
-                    FloatingLabelField(title: "旅行名称", text: $draft.title)
+                    FormInputField(title: "旅行名称", text: $draft.title)
                     ZoneLink(title: "旅行时区", zoneID: $draft.zoneID, date: draft.start.date(in: draft.zone))
                 }
                 Section("旅行路线") {
                     PlaceEditor(title: "始发地", place: plan(\.origin), supportsAddress: false)
                     PlaceEditor(title: "目的地", place: plan(\.destination), supportsAddress: false)
-                    FloatingLabelField(title: "备注", text: plan(\.notes), axis: .vertical, lineLimit: 2...5)
+                    FormInputField(title: "备注", text: plan(\.notes), axis: .vertical, lineLimit: 2...5)
                 }
                 Section("封面") { CoverEditor(trip: $draft) }
                 Section("旅行日期") {
