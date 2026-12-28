@@ -633,6 +633,7 @@ struct AmbientTravelState: View {
 }
 
 struct TripCover: View {
+    @ScaledMetric(relativeTo: .body) private var standardHeight: CGFloat = 226
     let trip: Trip
     var progress: Double?
     var showDates = true
@@ -677,7 +678,7 @@ struct TripCover: View {
                             .font(.subheadline.weight(.medium)).foregroundStyle(hasPhoto ? .white : Palette.accent)
                     }
                     Text(trip.title.trimmed.isEmpty ? L("你的旅行", "Your Trip") : trip.title)
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .font(.system(.title, design: .rounded, weight: .semibold))
                         .foregroundStyle(hasPhoto ? .white : Palette.ink)
                         .lineLimit(2).minimumScaleFactor(0.72)
                         .accessibilityAddTraits(.isHeader)
@@ -738,7 +739,7 @@ struct TripCover: View {
                 .padding(14)
             }
         }
-        .frame(height: height)
+        .frame(height: height == 226 || height == 172 ? max(height, standardHeight * (height / 226)) : height)
         .clipShape(.rect(cornerRadius: 32, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 32, style: .continuous)
@@ -807,12 +808,12 @@ struct TripCover: View {
                     Text(coverSymbol).font(.system(size: 64))
                         .shadow(color: .black.opacity(0.09), radius: 8, y: 6)
                 }
-                .frame(width: 105, height: 105)
+                .frame(width: 94, height: 94)
                 .rotationEffect(.degrees(-9))
-                .padding(.trailing, 18)
+                .padding(.trailing, showsTripInfo ? 57 : 18)
                 .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.top, 9)
-                .opacity(0.84)
+                .padding(.top, progress == nil ? 9 : 42)
+                .opacity(0.76)
                 LinearGradient(colors: [.clear, Palette.surface.opacity(0.82)], startPoint: .center, endPoint: .bottom)
             }
         }

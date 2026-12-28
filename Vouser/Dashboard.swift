@@ -8,6 +8,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct Dashboard: View {
+    @Environment(\.dynamicTypeSize) private var cardTextSize
     @Environment(TripStore.self) private var store
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -232,8 +233,9 @@ struct Dashboard: View {
             if index == nextIndex { return "location.north.circle.fill" }
             return index < nextIndex ? "arrow.uturn.left.circle.fill" : "arrow.right.circle.fill"
         }()
+        let headerLayout = cardTextSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
         return VStack(alignment: .leading, spacing: 13) {
-            HStack(spacing: 6) {
+            headerLayout {
                 Label(badgeTitle, systemImage: badgeIcon)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Palette.accent)
@@ -270,7 +272,7 @@ struct Dashboard: View {
                     .padding(.horizontal, 4)
                     .background(Palette.surface.opacity(0.55), in: .capsule)
                 }
-                Spacer()
+                if !cardTextSize.isAccessibilitySize { Spacer() }
                 if let when = stop.start {
                     let pillText: String = {
                         if when > now { return countdownText(to: when, now: now) }
