@@ -237,6 +237,10 @@ struct AIMemberProxy {
         }
     }
 
+    private struct GatewayFailure: LocalizedError {
+        let errorDescription: String?
+    }
+
     private struct ChatReply: Decodable {
         let text: String
         let sources: [String]
@@ -253,13 +257,22 @@ struct AIMemberProxy {
         var body: [String: Any] = ["messages": messages, "search": search, "request_id": id]
         let deadline = ContinuousClock.now + .seconds(270)
         var retries = 0
+        var interrupted: Error?
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             let data: Data
             do {
                 data = try await request("chat", body: body)
-            } catch let error as URLError where body["messages"] == nil && retries < 2 &&
-                [.timedOut, .networkConnectionLost, .notConnectedToInternet].contains(error.code) {
+            } catch {
+                try Task.checkCancellation()
+                let transient = (error as? URLError).map {
+                    [URLError.Code.timedOut, .networkConnectionLost, .notConnectedToInternet].contains($0.code)
+                } ?? (error is GatewayFailure)
+                guard transient, retries < 2 else { throw interrupted ?? error }
+                // If the initial response was lost, only look up the original ID.
+                // Older servers reject this lookup. Never replay a billable prompt.
+                if body["messages"] != nil { interrupted = error }
+                body = ["request_id": id]
                 retries += 1
                 try await Task.sleep(for: .seconds(2))
                 continue
@@ -267,6 +280,7 @@ struct AIMemberProxy {
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                json["pending"] as? Bool == true, json["request_id"] as? String == id {
                 body = ["request_id": id]
+                interrupted = nil
                 try await Task.sleep(for: .milliseconds(400))
                 continue
             }
@@ -309,6 +323,8 @@ struct AIMemberProxy {
             if let message = json?["message"] as? String, !message.trimmed.isEmpty { throw AIProblem(message) }
             let reason: String
             switch status {
+            case 502, 503:
+                reason = L("网关未收到有效答复，请稍后重试或关闭联网搜索。", "Gateway unavailable. Try again later or disable web search.")
             case 504, 524, 408:
                 reason = L("网关等待超时，可关闭联网搜索或分段规划后重试。", "Gateway timeout. Try without search or plan in stages.")
             case 413: reason = L("内容过长，请缩短对话或附件。", "Shorten the conversation or attachment.")
@@ -316,7 +332,11 @@ struct AIMemberProxy {
             case 429: reason = L("请求受限，请稍后再试。", "Request limit reached. Try again later.")
             default: reason = L("会员 AI 接口异常，请稍后重试。", "Pro AI request failed. Try again later.")
             }
-            throw AIProblem("\(reason) (HTTP \(status))")
+            let description = "\(reason) (HTTP \(status))"
+            if [502, 503, 504, 524, 408].contains(status) {
+                throw GatewayFailure(errorDescription: description)
+            }
+            throw AIProblem(description)
         }
         return data
     }
