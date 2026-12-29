@@ -2947,7 +2947,10 @@ enum AIPlaceResolver {
     }
 
     @MainActor
-    static func resolve(_ original: Trip) async -> Trip {
+    static func resolve(
+        _ original: Trip,
+        onProgress: (@MainActor (_ completed: Int, _ total: Int, _ placeName: String) -> Void)? = nil
+    ) async -> Trip {
         var trip = original
         guard !Task.isCancelled else { return trip }
 
@@ -2958,12 +2961,16 @@ enum AIPlaceResolver {
             .filter { MapAvailabilityStore.shared.hasFailed($0, .route) }
             .map(\.rawValue))
 
+        let totalCount = max(1, trip.stops.count + (trip.overview?.destination.coordinates == nil && !trip.destination.trimmed.isEmpty ? 1 : 0))
+        var completedCount = 0
+
         // 1. Resolve trip destination first to anchor country code and search region.
         var overview = trip.overview ?? TripOverview(
             destination: TravelPlace(name: trip.destination, zoneID: trip.zoneID),
             originZoneID: trip.zoneID
         )
         if overview.destination.coordinates == nil && !overview.destination.query.isEmpty {
+            onProgress?(completedCount, totalCount, overview.destination.label)
             let resolvedDestination = await resolvePlace(
                 overview.destination,
                 region: "",
@@ -2978,6 +2985,8 @@ enum AIPlaceResolver {
                 overview.destination = resolvedDestination
                 trip.overview = overview
             }
+            completedCount += 1
+            onProgress?(completedCount, totalCount, overview.destination.label)
         } else if trip.overview == nil {
             trip.overview = overview
         }
@@ -3019,6 +3028,9 @@ enum AIPlaceResolver {
             }
             for (index, updated) in updates {
                 trip.stops[index] = updated
+                completedCount += 1
+                let label = updated.navigablePlace.label.isEmpty ? updated.title : updated.navigablePlace.label
+                onProgress?(completedCount, totalCount, label)
             }
         }
 

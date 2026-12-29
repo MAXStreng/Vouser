@@ -183,49 +183,46 @@ struct TravelToolCards: View {
 
     var body: some View {
         let _ = LanguageManager.shared.current
+        let columns = size.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
         VStack(alignment: .leading, spacing: 10) {
             Text("出行随手工具")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.muted)
                 .accessibilityAddTraits(.isHeader)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(ToolKind.allCases) { kind in
-                        NavigationLink {
-                            switch kind {
-                            case .wallet: WalletPage()
-                            case .exchange: ExchangePage()
-                            case .notes: NotesPage()
-                            case .expenses: ExpensePage()
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 11) {
-                                HStack {
-                                    Text(kind.illustration).font(.system(size: 40)).accessibilityHidden(true)
-                                        .rotationEffect(.degrees(-7))
-                                        .shadow(color: .black.opacity(0.08), radius: 5, y: 4)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.caption.weight(.medium)).foregroundStyle(Palette.muted)
-                                        .frame(width: 32, height: 32).background(Palette.muted.opacity(0.07), in: .circle)
-                                }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(kind.title).font(.headline)
-                                    Text(summary(kind)).font(.caption).foregroundStyle(Palette.muted)
-                                }
-                            }
-                            .padding(16)
-                            .frame(width: size.isAccessibilitySize ? 266 : 171, alignment: .topLeading)
-                            .frame(minHeight: 136, alignment: .topLeading)
-                            .contentShape(.rect(cornerRadius: 26))
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(ToolKind.allCases) { kind in
+                    NavigationLink {
+                        switch kind {
+                        case .wallet: WalletPage()
+                        case .exchange: ExchangePage()
+                        case .notes: NotesPage()
+                        case .expenses: ExpensePage()
                         }
-                        .buttonStyle(.plain)
-                        .travelPanel(radius: 26, tint: Palette.apricot)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 11) {
+                            HStack {
+                                Text(kind.illustration).font(.system(size: 38)).accessibilityHidden(true)
+                                    .rotationEffect(.degrees(-7))
+                                    .shadow(color: .black.opacity(0.08), radius: 5, y: 4)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.weight(.medium)).foregroundStyle(Palette.muted)
+                                    .frame(width: 30, height: 30).background(Palette.muted.opacity(0.07), in: .circle)
+                            }
+                            Spacer(minLength: 0)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(kind.title).font(.headline).lineLimit(1)
+                                Text(summary(kind)).font(.caption).foregroundStyle(Palette.muted).lineLimit(2)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+                        .contentShape(.rect(cornerRadius: 24))
                     }
+                    .buttonStyle(.plain)
+                    .travelPanel(radius: 24, tint: Palette.apricot)
                 }
-                .scrollTargetLayout()
-                .padding(.vertical, 7)
             }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollClipDisabled()
         }
         .task {
             ledgerStore.migrateLegacyExpensesIfNeeded(expenses)

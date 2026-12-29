@@ -122,7 +122,8 @@ struct VouserAIPage: View {
     @State private var deleteChat: UUID?
     @State private var deleteMessage: UUID?
     @State private var tripID: UUID?
-    @State private var phases: [String] = []
+    @State private var progress = AIWorkProgress()
+    @State private var closing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var displayName: String {
@@ -185,14 +186,38 @@ struct VouserAIPage: View {
     }
 
     private func open(_ chat: AIConversation) {
-        reset()
-        active = chat.id
-        UserDefaults.standard.set(active.uuidString, forKey: "recentAI." + scope)
-        messages = chat.messages
+        withAnimation(motion) {
+            reset(animated: false)
+            active = chat.id
+            UserDefaults.standard.set(active.uuidString, forKey: "recentAI." + scope)
+            messages = chat.messages
+        }
+    }
+
+    private func closeAssistant() {
+        work?.cancel()
+        if reduceMotion {
+            dismiss()
+            return
+        }
+        withAnimation(.easeOut(duration: 0.2)) {
+            sidebar = false
+            closing = true
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(160))
+            await MainActor.run { dismiss() }
+        }
     }
 
     private var selectedTrip: Trip? { tripID.flatMap { store.trip($0) } }
-    private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.32) }
+    private var motion: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86) }
+    private var panelTransition: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(
+            insertion: .move(edge: .leading).combined(with: .opacity),
+            removal: .move(edge: .leading).combined(with: .opacity)
+        )
+    }
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -204,7 +229,7 @@ struct VouserAIPage: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItemGroup(placement: .topBarLeading) {
-                            Button(L("关闭", "Close"), systemImage: "xmark") { work?.cancel(); dismiss() }
+                            Button(L("关闭", "Close"), systemImage: "xmark") { closeAssistant() }
                             Button(L("对话记录", "Chats"), systemImage: "sidebar.left") {
                                 typing = false
                                 withAnimation(motion) { sidebar = true }
@@ -218,13 +243,24 @@ struct VouserAIPage: View {
                     }
                     .navigationDestination(isPresented: $settings) { AISettingsPage() }
             }
+            .scaleEffect(sidebar && !reduceMotion ? 0.96 : 1)
+            .opacity(closing ? 0 : 1)
+            .scaleEffect(closing && !reduceMotion ? 0.97 : 1)
             .accessibilityHidden(sidebar)
             if sidebar {
                 Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { withAnimation(motion) { sidebar = false } }
                     .transition(.opacity)
-                historyPanel.transition(.move(edge: .leading))
+                historyPanel
+                    .shadow(color: .black.opacity(0.14), radius: 24, x: 6, y: 0)
+                    .transition(panelTransition)
             }
         }
+        .animation(motion, value: sidebar)
+        .animation(motion, value: error != nil)
+        .animation(motion, value: attachment?.name)
+        .animation(motion, value: selectedTrip?.id)
+        .animation(motion, value: search)
+        .animation(motion, value: work != nil)
         .onChange(of: scope, initial: true) { restore() }
         .onChange(of: settings) { if !settings { provider = AIProvider.load() } }
         .photosPicker(isPresented: $photos, selection: $photo, matching: .images)
@@ -317,17 +353,42 @@ struct VouserAIPage: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
-                    if messages.isEmpty { welcome }
+                    if messages.isEmpty {
+                        welcome
+                            .transition(reduceMotion ? .opacity : .asymmetric(
+                                insertion: .opacity.combined(with: .move(edge: .bottom)),
+                                removal: .opacity.combined(with: .scale(scale: 0.98))
+                            ))
+                    }
                     ForEach(messages) { message in
                         bubble(message).id(message.id)
                             .transition(reduceMotion ? .opacity : .asymmetric(
                                 insertion: .move(edge: message.user ? .trailing : .leading).combined(with: .opacity),
-                                removal: .opacity))
+                                removal: .opacity.combined(with: .scale(scale: 0.96))))
                     }
-                    if work != nil { AIActivity(phases: phases).id("working") }
-                    if let error { Text(error).font(.callout).foregroundStyle(Palette.danger).id("error") }
+                    if work != nil {
+                        AIActivity(progress: progress)
+                            .id("working")
+                            .transition(reduceMotion ? .opacity : .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.97, anchor: .leading)),
+                                removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .leading))))
+                    }
+                    if let error {
+                        Text(error)
+                            .font(.callout)
+                            .foregroundStyle(Palette.danger)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .travelPanel(radius: 14)
+                            .id("error")
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    }
                     Color.clear.frame(height: 1).id("end")
-                }.padding(.horizontal, 14).padding(.vertical, 18)
+                }
+                .id(active)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+                .padding(.horizontal, 14).padding(.vertical, 18)
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: active, initial: true) { proxy.scrollTo("end", anchor: .bottom) }
@@ -339,7 +400,8 @@ struct VouserAIPage: View {
                 }
             }
             .onChange(of: work != nil) { if work != nil { withAnimation(motion) { proxy.scrollTo("end", anchor: .bottom) } } }
-            .onChange(of: error) { if error != nil { proxy.scrollTo("error", anchor: .bottom) } }
+            .onChange(of: progress.stage) { if work != nil { withAnimation(motion) { proxy.scrollTo("end", anchor: .bottom) } } }
+            .onChange(of: error) { if error != nil { withAnimation(motion) { proxy.scrollTo("error", anchor: .bottom) } } }
         }
     }
 
@@ -623,11 +685,32 @@ struct VouserAIPage: View {
         guard store.trip(trip.id) == nil else { return }
         if AIPlaceResolver.needsResolution(trip), work == nil {
             let thread = active
-            phases = [L("正在定位地点", "is locating places"), L("正在保存旅行", "is saving your trip")]
+            let totalStops = max(1, trip.stops.count)
+            progress = AIWorkProgress(
+                stage: L("正在定位行程地点", "Locating trip places"),
+                detail: L("准备解析 \(totalStops) 个地点坐标", "Preparing \(totalStops) place lookups"),
+                completed: 0,
+                total: totalStops,
+                stepIndex: 1,
+                steps: [L("检查草案", "Check"), L("定位地点", "Locate"), L("保存旅行", "Save")]
+            )
             work = Task {
-                defer { if thread == active { work = nil } }
-                let resolvedTrip = await AIPlaceResolver.resolve(trip)
+                defer { if thread == active { withAnimation(motion) { work = nil } } }
+                let resolvedTrip = await AIPlaceResolver.resolve(trip) { done, total, name in
+                    guard thread == active else { return }
+                    withAnimation(motion) {
+                        progress.completed = done
+                        progress.total = total
+                        progress.stage = L("正在定位地点（\(done)/\(total)）", "Locating places (\(done)/\(total))")
+                        progress.detail = name
+                    }
+                }
                 guard !Task.isCancelled, thread == active else { return }
+                withAnimation(motion) {
+                    progress.stepIndex = 2
+                    progress.stage = L("正在保存旅行", "Saving trip")
+                    progress.detail = resolvedTrip.title
+                }
                 if let i = messages.firstIndex(where: { $0.id == messageID }) {
                     messages[i].trip = resolvedTrip
                     record()
@@ -647,33 +730,48 @@ struct VouserAIPage: View {
                 record()
             }
             saved(trip)
-            dismiss()
+            closeAssistant()
         } else { error = store.storageError }
     }
 
-    private func reset() {
-        active = UUID()
-        tripID = nil
-        messages = []
-        attachment = nil
-        draft = ""
-        search = false
-        error = nil
+    private func reset(animated: Bool = true) {
+        let perform = {
+            active = UUID()
+            tripID = nil
+            messages = []
+            attachment = nil
+            draft = ""
+            search = false
+            error = nil
+            progress = AIWorkProgress()
+        }
+        if animated { withAnimation(motion) { perform() } }
+        else { perform() }
     }
 
     private func read(_ load: @escaping () async throws -> AIFile) {
         error = nil
         let thread = active
-        phases = [L("正在识别文字", "is reading text"), L("正在处理信息", "is processing information")]
+        progress = AIWorkProgress(
+            stage: L("正在识别文件内容", "Reading file content"),
+            detail: L("提取文字与关键信息", "Extracting text and key details"),
+            stepIndex: 0,
+            steps: [L("读取识别", "OCR"), L("整理预览", "Preview")]
+        )
         work = Task {
-            defer { if thread == active { work = nil } }
+            defer { if thread == active { withAnimation(motion) { work = nil } } }
             do {
                 let file = try await load()
                 try Task.checkCancellation()
                 guard thread == active else { return }
-                attachment = file
-                reviewing = true
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+                withAnimation(motion) {
+                    progress.stepIndex = 1
+                    progress.stage = L("识别完成，正在打开预览", "Done, opening preview")
+                    progress.detail = file.name
+                    attachment = file
+                    reviewing = true
+                }
+            } catch { if !Task.isCancelled { withAnimation(motion) { self.error = error.localizedDescription } } }
         }
     }
 
@@ -695,27 +793,75 @@ struct VouserAIPage: View {
         let thread = active
         let labels = [attachment?.name, selectedTrip?.title, search ? L("联网搜索", "Web search") : nil].compactMap { $0 }
         let shown = ([question] + labels).joined(separator: "\n")
-        phases = [L("正在思考", "is thinking"), L("正在处理信息", "is processing information"),
-                  L("正在整理答复", "is preparing a reply")]
-        if useMember { phases.append(L("正在审查", "is reviewing")) }
-        if search { phases.append(L("正在搜索", "is searching")) }
-        if context != nil || AIMessage.planning(question) { phases.append(L("正在安排行程", "is planning your trip")) }
-        phases.shuffle()
+        let isPlanning = context != nil || AIMessage.planning(question)
+        var stepTitles = [L("理解", "Understand")]
+        if useMember { stepTitles.append(L("审核", "Review")) }
+        if search { stepTitles.append(L("检索", "Search")) }
+        stepTitles.append(L("生成", "Generate"))
+        if isPlanning { stepTitles.append(L("定位", "Locate")) }
+
+        progress = AIWorkProgress(
+            stage: L("正在理解提问", "Understanding request"),
+            detail: labels.isEmpty ? nil : labels.joined(separator: " · "),
+            stepIndex: 0,
+            steps: stepTitles
+        )
         withAnimation(motion) { messages.append(AIMessage(user: true, text: shown, history: question)) }
         record()
         typing = false
         error = nil
         draft = ""
         work = Task {
-            defer { if thread == active { work = nil } }
+            defer { if thread == active { withAnimation(motion) { work = nil } } }
             do {
-                var reply = try await provider.ask(question: question, history: prior, context: context,
-                                                   document: document, search: search, member: proxy)
+                let generateIndex = max(0, stepTitles.firstIndex(of: L("生成", "Generate")) ?? (stepTitles.count - 1))
+                let locateIndex = stepTitles.firstIndex(of: L("定位", "Locate"))
+                var reply = try await provider.ask(
+                    question: question,
+                    history: prior,
+                    context: context,
+                    document: document,
+                    search: search,
+                    member: proxy
+                ) { stage, detail in
+                    Task { @MainActor in
+                        guard thread == active else { return }
+                        withAnimation(motion) {
+                            progress.stage = stage
+                            progress.detail = detail
+                            if stage.contains("检索") || stage.contains("搜索") || stage.localizedCaseInsensitiveContains("search"),
+                               let idx = stepTitles.firstIndex(of: L("检索", "Search")) {
+                                progress.stepIndex = max(progress.stepIndex, idx)
+                            } else if stage.contains("审核") || stage.localizedCaseInsensitiveContains("review"),
+                                      let idx = stepTitles.firstIndex(of: L("审核", "Review")) {
+                                progress.stepIndex = max(progress.stepIndex, idx)
+                            } else if stage.contains("生成") || stage.contains("编排") || stage.contains("解析")
+                                || stage.localizedCaseInsensitiveContains("draft") || stage.localizedCaseInsensitiveContains("generat")
+                                || stage.localizedCaseInsensitiveContains("pars") {
+                                progress.stepIndex = max(progress.stepIndex, generateIndex)
+                            }
+                        }
+                    }
+                }
                 try Task.checkCancellation()
                 guard thread == active else { return }
                 if let trip = reply.trip, AIPlaceResolver.needsResolution(trip) {
-                    phases = [L("正在定位地点", "is locating places"), L("正在整理行程", "is preparing your itinerary")]
-                    reply.trip = await AIPlaceResolver.resolve(trip)
+                    withAnimation(motion) {
+                        if let locateIndex { progress.stepIndex = locateIndex }
+                        progress.completed = 0
+                        progress.total = max(1, trip.stops.count)
+                        progress.stage = L("正在定位行程地点", "Locating trip places")
+                        progress.detail = trip.destination
+                    }
+                    reply.trip = await AIPlaceResolver.resolve(trip) { done, total, name in
+                        guard thread == active else { return }
+                        withAnimation(motion) {
+                            progress.completed = done
+                            progress.total = total
+                            progress.stage = L("正在定位地点（\(done)/\(total)）", "Locating places (\(done)/\(total))")
+                            progress.detail = name
+                        }
+                    }
                     try Task.checkCancellation()
                     guard thread == active else { return }
                 }
@@ -729,39 +875,115 @@ struct VouserAIPage: View {
             } catch {
                 guard thread == active else { return }
                 if !Task.isCancelled {
-                    messages = prior
+                    withAnimation(motion) {
+                        messages = prior
+                        draft = question
+                        self.error = error.localizedDescription
+                    }
                     record()
-                    draft = question
-                    self.error = error.localizedDescription
                 }
             }
         }
     }
 }
 
+private struct AIWorkProgress: Equatable {
+    var started = Date()
+    var stage = L("正在思考", "Thinking")
+    var detail: String? = nil
+    var completed: Int? = nil
+    var total: Int? = nil
+    var stepIndex = 0
+    var steps: [String] = []
+}
+
 private struct AIActivity: View {
-    let phases: [String]
-    @State private var started = Date()
+    let progress: AIWorkProgress
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(alignment: .top, spacing: 9) {
             Image("VouserBrand").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(.circle)
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { tick in
-                let elapsed = max(0, tick.date.timeIntervalSince(started))
-                let phrase = phases.isEmpty ? L("正在思考", "is thinking") : phases[Int(elapsed / 2.6) % phases.count]
-                let title = "Vouser " + phrase
-                HStack(spacing: 0) {
-                    ForEach(Array(title.enumerated()), id: \.offset) { index, character in
-                        Text(String(character))
-                            .offset(y: reduceMotion ? 0 : -3.5 * max(0, sin(elapsed * 5 - Double(index) * 0.52)))
+            VStack(alignment: .leading, spacing: 8) {
+                TimelineView(.animation(paused: reduceMotion)) { tick in
+                    let elapsed = max(0, Int(tick.date.timeIntervalSince(progress.started)))
+                    let waveTime = tick.date.timeIntervalSince(progress.started)
+                    let title = "Vouser " + progress.stage
+                    HStack(spacing: 8) {
+                        HStack(spacing: 0) {
+                            ForEach(Array(title.enumerated()), id: \.offset) { index, character in
+                                Text(String(character))
+                                    .offset(y: reduceMotion ? 0 : -2.6 * max(0, sin(waveTime * 5.2 - Double(index) * 0.48)))
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+
+                        Spacer(minLength: 4)
+
+                        Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(title)
                 }
-                .font(.subheadline.weight(.medium)).foregroundStyle(Palette.accent)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityElement(children: .ignore).accessibilityLabel(title)
+
+                if let detail = progress.detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .transition(.opacity)
+                }
+
+                if let completed = progress.completed, let total = progress.total, total > 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView(value: Double(min(completed, total)), total: Double(total))
+                            .tint(Palette.accent)
+                        Text(L("进度 \(completed)/\(total)", "Progress \(completed)/\(total)"))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                if !progress.steps.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(Array(progress.steps.enumerated()), id: \.offset) { index, step in
+                            let done = index < progress.stepIndex
+                            let current = index == progress.stepIndex
+                            HStack(spacing: 3) {
+                                Image(systemName: done ? "checkmark.circle.fill" : (current ? "record.circle.fill" : "circle"))
+                                    .font(.system(size: 10))
+                                Text(step).font(.caption2.weight(current ? .semibold : .regular))
+                            }
+                            .foregroundStyle(done ? Palette.success : (current ? Palette.accent : Color.secondary.opacity(0.6)))
+                            if index < progress.steps.count - 1 {
+                                Rectangle()
+                                    .fill(done ? Palette.success.opacity(0.5) : Color.secondary.opacity(0.2))
+                                    .frame(width: 10, height: 1)
+                            }
+                        }
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                }
             }
-        }.padding(.vertical, 6)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                let shape = UnevenRoundedRectangle(topLeadingRadius: 5, bottomLeadingRadius: 20,
+                                                   bottomTrailingRadius: 20, topTrailingRadius: 20)
+                shape.fill(.regularMaterial).overlay(shape.stroke(.white.opacity(0.38), lineWidth: 0.6))
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

@@ -131,7 +131,9 @@ private final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {
 
 extension AIProvider {
     func ask(question: String, history: [AIMessage], context: String?, document: String?, search: Bool,
-             member: AIMemberProxy? = nil) async throws -> AIMessage {
+             member: AIMemberProxy? = nil,
+             onProgress: (@Sendable (String, String?) -> Void)? = nil) async throws -> AIMessage {
+        onProgress?(L("正在准备请求", "Preparing request"), nil)
         let system = """
         You are Vouser AI, a travel and lifestyle assistant. Focus on travel, local leisure, dining, travel translation, outdoor activities and Vouser help. Politely redirect unrelated requests. Today: \(Date().travelText("yyyy-MM-dd", in: .current)).
         Respond in the user's language. Use plain text. Give practical suggestions and flag uncertainty.
@@ -149,10 +151,14 @@ extension AIProvider {
         if let document { input += "\n\n[Document data]\n" + document }
         messages.append(["role": "user", "content": input])
         if let member {
-            return try await member.chat(messages, search: search, planning: AIMessage.planning(question))
+            return try await member.chat(messages, search: search, planning: AIMessage.planning(question),
+                                         onProgress: onProgress)
         }
         guard ready, let endpoint else { throw AIProblem(L("请先配置 AI 提供商。", "Set up a provider first.")) }
         guard !search || api == .responses else { throw AIProblem(L("联网搜索需使用支持 web_search 的 Responses 接口。", "Search requires Responses with web_search.")) }
+        onProgress?(search ? L("正在联网检索并生成答复", "Searching the web and generating reply")
+                           : L("正在请求模型生成答复", "Waiting for model reply"),
+                    endpoint.host)
         var body: [String: Any] = ["model": model.trimmed, "stream": false]
         switch api {
         case .chat: body["messages"] = messages
@@ -177,6 +183,7 @@ extension AIProvider {
         guard (200..<300).contains(code) else {
             throw AIProblem(L("请求失败（\(code)），请检查接口、模型、密钥及搜索支持。", "Request failed (\(code)). Check endpoint, model, key and search support."))
         }
+        onProgress?(L("正在解析回复内容", "Parsing response"), nil)
         return try decode(data, search: search)
     }
 
@@ -255,13 +262,19 @@ struct AIMemberProxy {
         return try JSONDecoder().decode(Status.self, from: data)
     }
 
-    func chat(_ messages: [[String: String]], search: Bool, planning: Bool) async throws -> AIMessage {
+    func chat(_ messages: [[String: String]], search: Bool, planning: Bool,
+              onProgress: (@Sendable (String, String?) -> Void)? = nil) async throws -> AIMessage {
         let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
         var body: [String: Any] = ["messages": messages, "search": search, "request_id": id,
                                    "allow_draft": planning && search]
         let deadline = ContinuousClock.now + .seconds(270)
         var retries = 0
+        var polls = 0
         var interrupted: Error?
+        onProgress?(search ? L("正在审核话题并准备联网搜索", "Reviewing topic & preparing web search")
+                           : planning ? L("正在审核话题并规划行程", "Reviewing topic & planning itinerary")
+                                      : L("正在连接 Vouser AI 服务", "Connecting to Vouser AI"),
+                    nil)
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             let data: Data
@@ -278,6 +291,8 @@ struct AIMemberProxy {
                 if body["messages"] != nil { interrupted = error }
                 body = ["request_id": id]
                 retries += 1
+                onProgress?(L("连接波动，正在续接原任务", "Reconnecting to active request"),
+                            L("自动重试 \(retries)/2", "Retry \(retries)/2"))
                 try await Task.sleep(for: .seconds(2))
                 continue
             }
@@ -285,9 +300,15 @@ struct AIMemberProxy {
                json["pending"] as? Bool == true, json["request_id"] as? String == id {
                 body = ["request_id": id]
                 interrupted = nil
+                polls += 1
+                let title = search ? L("正在联网检索并生成行程", "Searching the web & drafting reply")
+                                   : planning ? L("正在编排每日行程草案", "Drafting daily itinerary")
+                                              : L("模型仍在生成回复", "Still generating reply")
+                onProgress?(title, L("云端处理中 · 第 \(polls) 次轮询", "Processing · poll \(polls)"))
                 try await Task.sleep(for: .milliseconds(400))
                 continue
             }
+            onProgress?(L("收到答复，正在解析结果", "Reply received, parsing result"), nil)
             return try Self.decodeReply(data)
         }
         throw AIProblem(L("等待行程生成超时，请稍后再试。", "Timed out waiting for the itinerary. Try again later."))
