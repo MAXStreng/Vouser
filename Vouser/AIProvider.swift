@@ -74,6 +74,58 @@ struct AIConversation: Identifiable, Codable {
     func transcript(name: String) -> String {
         messages.map { ($0.user ? name : "Vouser") + "\n" + $0.shareText }.joined(separator: "\n\n")
     }
+
+    func markdownTranscript(name: String) -> String {
+        let headerTitle = title.trimmed.isEmpty ? "Vouser AI" : title.trimmed
+        var lines: [String] = [
+            "# \(headerTitle)",
+            "",
+            "- \(L("导出时间", "Exported")): \(Date().travelText("yyyy-MM-dd HH:mm", in: .current))",
+            ""
+        ]
+        for message in messages {
+            let role = message.user ? name : "Vouser"
+            lines.append("## \(role)")
+            lines.append("")
+            if !message.text.trimmed.isEmpty {
+                lines.append(message.text)
+                lines.append("")
+            }
+            if let trip = message.trip {
+                lines.append("### \(trip.title)")
+                lines.append("")
+                lines.append(AIPlan.context(trip))
+                lines.append("")
+            }
+            if !message.sources.isEmpty {
+                lines.append(L("**参考来源**", "**Sources**"))
+                for (index, url) in message.sources.enumerated() {
+                    lines.append("\(index + 1). [\(url.host ?? url.absoluteString)](\(url.absoluteString))")
+                }
+                lines.append("")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    func markdownFileURL(name: String) -> URL? {
+        let rawTitle = title.trimmed.isEmpty ? "Vouser-AI" : title.trimmed
+        let invalid = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        let safeBase = rawTitle
+            .components(separatedBy: invalid)
+            .joined(separator: "-")
+            .trimmed
+        let filename = (safeBase.isEmpty ? "Vouser-AI" : String(safeBase.prefix(40))) + ".md"
+        let folder = FileManager.default.temporaryDirectory.appending(path: "VouserAIExports", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: filename)
+        do {
+            try markdownTranscript(name: name).write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension AIMessage {

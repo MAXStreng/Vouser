@@ -10,21 +10,30 @@ struct AIFile: Identifiable {
     let name: String
     var text: String
 
+    static let maxBytes = 20 * 1024 * 1024
+
     static func read(_ url: URL) async throws -> Self {
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
-        let info = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-        guard let size = info.fileSize, size <= 20 * 1024 * 1024 else {
+        let info = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+        if let size = info?.fileSize, size > Self.maxBytes {
             throw AIProblem(L("请选择不超过 20 MB 的文件。", "Choose a file up to 20 MB."))
         }
         let data = try Data(contentsOf: url)
-        let type = info.contentType ?? UTType(filenameExtension: url.pathExtension)
+        let type = info?.contentType ?? UTType(filenameExtension: url.pathExtension)
         return try await extract(data, type: type, name: url.lastPathComponent)
     }
 
     static func extract(_ data: Data, type: UTType?, name: String) async throws -> Self {
-        guard data.count <= 20 * 1024 * 1024 else {
+        guard data.count <= Self.maxBytes else {
             throw AIProblem(L("请选择不超过 20 MB 的文件。", "Choose a file up to 20 MB."))
+        }
+        let supported: [UTType] = [.pdf, .image, .text, .plainText, .utf8PlainText, .rtf, .json, .commaSeparatedText, .html, .xml]
+        if let type,
+           !supported.contains(where: { type.conforms(to: $0) }),
+           type.preferredFilenameExtension?.lowercased() != "md" {
+            throw AIProblem(L("仅支持常见的 PDF、图片或文本文件（如 TXT、MD、JSON、CSV、RTF、HTML）。",
+                              "Only common PDF, image or text files (TXT, MD, JSON, CSV, RTF, HTML) are supported."))
         }
         var text = ""
         if type?.conforms(to: .pdf) == true {

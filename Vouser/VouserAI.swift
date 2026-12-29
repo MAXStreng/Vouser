@@ -1,3 +1,4 @@
+import CoreLocation
 import CryptoKit
 import SwiftUI
 import PhotosUI
@@ -26,13 +27,24 @@ struct AISettingsPage: View {
     @State private var clear = false
     @State private var membership = false
 
+    private var memberStatusText: String {
+        guard account.isMember else { return L("会员专享", "Pro only") }
+        if let status, status.enabled {
+            return L("已开通 · 剩余 \(status.remaining)/\(status.daily_limit)",
+                     "Active · \(status.remaining)/\(status.daily_limit) left")
+        }
+        return L("已开通", "Active")
+    }
+
     var body: some View {
         Form {
             Section {
                 HStack {
                     Label("Vouser Pro", systemImage: "sparkles")
                     Spacer()
-                    Text(account.isMember ? L("已开通", "Active") : L("会员专享", "Pro only")).foregroundStyle(.secondary)
+                    Text(memberStatusText)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
                 if account.isMember || useMember {
                     Toggle(L("使用 Vouser 配置", "Use Vouser provider"), isOn: Binding(
@@ -44,9 +56,6 @@ struct AISettingsPage: View {
                             error = nil
                         }
                     ))
-                    if let status {
-                        Text(status.label).font(.footnote).foregroundStyle(.secondary)
-                    }
                     Button {
                         testMemberConnection()
                     } label: {
@@ -226,6 +235,11 @@ struct VouserAIPage: View {
     @State private var reviewing = false
     @State private var importing = false
     @State private var photo: PhotosPickerItem?
+    @State private var showingCamera = false
+    @State private var cameraIssue: CameraPermissionIssue?
+    @StateObject private var locator = MapLocationAccess()
+    @State private var requestingLocation = false
+    @State private var currentLocationText: String?
     @State private var settings = false
     @State private var membership = false
     @State private var work: Task<Void, Never>?
@@ -344,6 +358,29 @@ struct VouserAIPage: View {
         )
     }
 
+    private static let supportedFileTypes: [UTType] = {
+        var types: [UTType] = [
+            .pdf,
+            .image,
+            .jpeg,
+            .png,
+            .heic,
+            .webP,
+            .plainText,
+            .utf8PlainText,
+            .text,
+            .rtf,
+            .json,
+            .commaSeparatedText,
+            .html,
+            .xml
+        ]
+        if let md = UTType(filenameExtension: "md") {
+            types.append(md)
+        }
+        return types
+    }()
+
     var body: some View {
         ZStack(alignment: .leading) {
             NavigationStack {
@@ -361,6 +398,14 @@ struct VouserAIPage: View {
                             }.disabled(work != nil)
                         }
                         ToolbarItemGroup(placement: .topBarTrailing) {
+                            if !messages.isEmpty,
+                               let mdURL = AIConversation(id: active, messages: messages).markdownFileURL(name: displayName) {
+                                ShareLink(item: mdURL) {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
+                                .accessibilityLabel(L("导出 Markdown", "Export Markdown"))
+                                .disabled(work != nil)
+                            }
                             Button(L("新对话", "New chat"), systemImage: "square.and.pencil") { reset() }
                                 .disabled(work != nil)
                             Button(L("设置", "Settings"), systemImage: "gearshape") { settings = true }.disabled(work != nil)
@@ -384,8 +429,40 @@ struct VouserAIPage: View {
         .animation(motion, value: error != nil)
         .animation(motion, value: attachment?.name)
         .animation(motion, value: selectedTrip?.id)
+        .animation(motion, value: currentLocationText)
         .animation(motion, value: search)
         .animation(motion, value: work != nil)
+        .nativeCameraCapture(isPresented: $showingCamera, issue: $cameraIssue) { image in
+            guard let data = image.jpegData(compressionQuality: 0.85) else {
+                withAnimation(motion) { self.error = L("无法读取拍摄的照片。", "Could not read captured photo.") }
+                return
+            }
+            read { try await AIFile.extract(data, type: .image, name: L("拍摄照片", "Captured Photo")) }
+        }
+        .onChange(of: locator.fix) { _, location in
+            guard requestingLocation, let location else { return }
+            requestingLocation = false
+            let coordText = String(format: "%.4f, %.4f", location.coordinate.latitude, location.coordinate.longitude)
+            Task { @MainActor in
+                var label = coordText
+                if let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first {
+                    let parts = [placemark.administrativeArea, placemark.locality, placemark.subLocality, placemark.name]
+                        .compactMap { $0?.trimmed }.filter { !$0.isEmpty }
+                    var unique: [String] = []
+                    for part in parts where !unique.contains(part) { unique.append(part) }
+                    if !unique.isEmpty {
+                        label = unique.joined(separator: " ") + " (\(coordText))"
+                    }
+                }
+                withAnimation(motion) { currentLocationText = label }
+            }
+        }
+        .onChange(of: locator.message) { _, msg in
+            if requestingLocation, let msg, !msg.isEmpty {
+                requestingLocation = false
+                withAnimation(motion) { self.error = msg }
+            }
+        }
         .onChange(of: scope, initial: true) { restore() }
         .onChange(of: settings) { if !settings { provider = AIProvider.load() } }
         .photosPicker(isPresented: $photos, selection: $photo, matching: .images)
@@ -406,9 +483,15 @@ struct VouserAIPage: View {
             }
             Button(L("取消", "Cancel"), role: .cancel) {}
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .text]) { result in
-            do { let url = try result.get(); read { try await AIFile.read(url) } }
-            catch { self.error = error.localizedDescription }
+        .fileImporter(isPresented: $importing, allowedContentTypes: Self.supportedFileTypes) { result in
+            do {
+                let url = try result.get()
+                read { try await AIFile.read(url) }
+            } catch {
+                if (error as NSError).code != NSUserCancelledError {
+                    withAnimation(motion) { self.error = error.localizedDescription }
+                }
+            }
         }
         .onChange(of: photo) {
             guard let photo else { return }
@@ -605,7 +688,13 @@ struct VouserAIPage: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            ShareLink(item: chat.transcript(name: displayName))
+                            if let mdURL = chat.markdownFileURL(name: displayName) {
+                                ShareLink(item: mdURL) {
+                                    Label(L("分享 Markdown（.md）", "Share Markdown (.md)"), systemImage: "square.and.arrow.up")
+                                }
+                            } else {
+                                ShareLink(item: chat.markdownTranscript(name: displayName))
+                            }
                             Button(L("删除对话", "Delete chat"), systemImage: "trash", role: .destructive) { deleteChat = chat.id }
                         }
                     }
@@ -723,8 +812,36 @@ struct VouserAIPage: View {
 
     private var tools: some View {
         Menu {
-            Button(L("导入文件", "Attach file"), systemImage: "doc") { importing = true }
-            Button(L("照片", "Photo"), systemImage: "photo") { photos = true }
+            Button(L("导入文件", "Attach file"), systemImage: "doc") {
+                typing = false
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(180))
+                    importing = true
+                }
+            }
+            Button(L("拍照", "Take photo"), systemImage: "camera") {
+                typing = false
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(180))
+                    CameraPermission.requestAndPresent(
+                        onReady: { showingCamera = true },
+                        onIssue: { cameraIssue = $0 }
+                    )
+                }
+            }
+            Button(L("照片", "Photo"), systemImage: "photo") {
+                typing = false
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(180))
+                    photos = true
+                }
+            }
+            Button(L("发送当前位置", "Share current location"), systemImage: "location.fill") {
+                typing = false
+                error = nil
+                requestingLocation = true
+                locator.locate()
+            }
             Menu {
                 Button(L("不附带行程", "No itinerary"), systemImage: "minus.circle") { tripID = nil }
                 ForEach(store.trips) { trip in
@@ -756,10 +873,15 @@ struct VouserAIPage: View {
                     Button(L("移除", "Remove"), systemImage: "xmark.circle") { attachment = nil }.labelStyle(.iconOnly)
                 }.font(.subheadline).padding(.horizontal, 9).disabled(work != nil)
             }
-            if selectedTrip != nil || search {
+            if selectedTrip != nil || search || currentLocationText != nil {
                 HStack {
                     if let trip = selectedTrip {
                         Button(trip.title, systemImage: "xmark.circle.fill") { tripID = nil }.lineLimit(1)
+                    }
+                    if let loc = currentLocationText {
+                        Button(L("当前位置", "Location") + ": " + loc, systemImage: "location.fill") {
+                            currentLocationText = nil
+                        }.lineLimit(1).tint(Palette.accent)
                     }
                     if search {
                         Button(L("联网搜索", "Web search"), systemImage: "xmark.circle.fill") { search = false }
@@ -788,8 +910,8 @@ struct VouserAIPage: View {
                         .background(Palette.accent, in: .circle)
                 }
                 .accessibilityLabel(work == nil ? L("发送", "Send") : L("停止", "Stop"))
-                .disabled(work == nil && draft.trimmed.isEmpty && attachment == nil)
-                .opacity(work == nil && draft.trimmed.isEmpty && attachment == nil ? 0.38 : 1)
+                .disabled(work == nil && draft.trimmed.isEmpty && attachment == nil && currentLocationText == nil)
+                .opacity(work == nil && draft.trimmed.isEmpty && attachment == nil && currentLocationText == nil ? 0.38 : 1)
             }.buttonStyle(.plain)
             if !useMember, let host = provider.endpoint?.host {
                 Text(host + " · " + provider.model).font(.caption2).foregroundStyle(.secondary)
@@ -1012,6 +1134,8 @@ struct VouserAIPage: View {
         let perform = {
             active = UUID()
             tripID = nil
+            currentLocationText = nil
+            requestingLocation = false
             messages = []
             attachment = nil
             draft = ""
@@ -1060,13 +1184,24 @@ struct VouserAIPage: View {
         guard useMember || provider.ready else { settings = true; return }
         if useMember && !VouserAccountStore.shared.isMember { membership = true; return }
         let proxy = useMember ? AIMemberProxy.current : nil
-        let question = draft.trimmed.isEmpty ? L("请从文件中提取旅行信息。", "Extract travel information from this file.") : draft.trimmed
+        let rawQuestion = draft.trimmed.isEmpty
+            ? (attachment != nil
+                ? L("请从文件中提取旅行信息。", "Extract travel information from this file.")
+                : L("请根据我的当前位置提供周边出行与美食建议。", "Suggest nearby places and dining based on my current location."))
+            : draft.trimmed
+        let locationNote = currentLocationText.map { L("\n[当前位置：\($0)]", "\n[Current location: \($0)]") } ?? ""
+        let question = rawQuestion + locationNote
         let context = selectedTrip.map(AIPlan.context)
         let document = attachment?.text
         let prior = messages
         let thread = active
-        let labels = [attachment?.name, selectedTrip?.title, search ? L("联网搜索", "Web search") : nil].compactMap { $0 }
-        let shown = ([question] + labels).joined(separator: "\n")
+        let labels = [
+            attachment?.name,
+            selectedTrip?.title,
+            currentLocationText.map { L("位置：\($0)", "Location: \($0)") },
+            search ? L("联网搜索", "Web search") : nil
+        ].compactMap { $0 }
+        let shown = ([rawQuestion] + labels).joined(separator: "\n")
         let isPlanning = context != nil || AIMessage.planning(question)
         var stepTitles = [L("理解", "Understand")]
         if useMember { stepTitles.append(L("审核", "Review")) }
@@ -1085,6 +1220,7 @@ struct VouserAIPage: View {
         typing = false
         error = nil
         draft = ""
+        currentLocationText = nil
         let requestID = proxy != nil ? UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") : nil
         if let requestID {
             savePendingJob(PendingMemberJob(
