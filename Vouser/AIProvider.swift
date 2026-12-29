@@ -472,6 +472,10 @@ struct AIMemberProxy {
         var request = URLRequest(url: server.appending(path: "api/v1/ai/" + action), timeoutInterval: 120)
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue(String(build), forHTTPHeaderField: "X-Vouser-Build")
+        if let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+           !shortVersion.isEmpty {
+            request.setValue(shortVersion, forHTTPHeaderField: "X-Vouser-Version")
+        }
         if let body {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

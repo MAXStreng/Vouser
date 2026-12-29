@@ -300,6 +300,7 @@ final class CompanionStore {
         req.httpMethod = method
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         req.setValue(String(VouserServerConfig.currentBuild), forHTTPHeaderField: "X-Vouser-Build")
+        req.setValue(VouserServerConfig.currentVersion, forHTTPHeaderField: "X-Vouser-Version")
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)

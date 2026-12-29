@@ -696,14 +696,50 @@ class VouserHandler(BaseHTTPRequestHandler):
                 return None
         return None
 
+    def extract_client_version(self) -> str | None:
+        raw_header = (self.headers.get("X-Vouser-Version") or "").strip()
+        if raw_header:
+            return raw_header
+        return None
+
+    @staticmethod
+    def parse_semver(raw: str | None) -> tuple[int, int, int] | None:
+        cleaned = (raw or "").strip()
+        if not cleaned:
+            return None
+        parts = cleaned.split(".")
+        nums: list[int] = []
+        for p in parts:
+            digits = p.strip()
+            if not digits.isdigit():
+                return None
+            nums.append(int(digits))
+        while len(nums) < 3:
+            nums.append(0)
+        return (nums[0], nums[1], nums[2])
+
     def reject_if_outdated_client(self, path: str) -> bool:
         policy = get_runtime_version_policy()
         min_build = int(policy.get("min_build", 0) or 0)
-        if min_build <= 0:
+        min_ver_raw = (policy.get("min_version") or "").strip()
+        min_ver = self.parse_semver(min_ver_raw)
+        if min_build <= 0 and min_ver is None:
             return False
+
         client_build = self.extract_client_build()
-        if client_build is None or client_build >= min_build:
-            return False
+        client_ver = self.parse_semver(self.extract_client_version())
+
+        if client_ver is not None and min_ver is not None:
+            if client_ver > min_ver:
+                return False
+            if client_ver == min_ver:
+                if min_build <= 0 or client_build is None or client_build >= min_build:
+                    return False
+            # client_ver < min_ver -> rejected below
+        else:
+            if min_build <= 0 or client_build is None or client_build >= min_build:
+                return False
+
         payload = {
             "error": "version_unsupported",
             "min_build": min_build,
@@ -712,7 +748,8 @@ class VouserHandler(BaseHTTPRequestHandler):
             "message": policy["update_message"],
         }
         # Legacy Beta builds (< 44) force-logout immediately when /api/v1/user/me returns 401.
-        status = 401 if (path == "/api/v1/user/me" and client_build < 44) else 426
+        is_legacy_beta = (client_ver is None and client_build is not None and client_build < 44)
+        status = 401 if (path == "/api/v1/user/me" and is_legacy_beta) else 426
         self.send_json(status, payload)
         return True
 

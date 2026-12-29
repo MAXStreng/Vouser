@@ -6,7 +6,7 @@ work=$(mktemp -d "$HOME/vouser-companions.XXXXXXXX")
 cd "$work"
 cat > SHA256SUMS <<'SUMS'
 616ac136f2a086c2cf25944de525809078e230e555487525f8643547a51d2c4f  vouser_companions.py
-ae9b65c88c3344f7fa6e8196e967bf796fa7b22112a1d535685abafdd624f3c6  vouser_server.py
+6675d0116f464a6ca33f4902bbd115a7aa58b43fb60ac51b18075aace66b1b15  vouser_server.py
 450f7a5f2b78f46389cd5bd6f684e0b5111e6cf5d50d4e5a241de5b6b75164a2  test_vouser_companions.py
 SUMS
 while read -r hash f; do
