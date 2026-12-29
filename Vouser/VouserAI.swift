@@ -1,6 +1,7 @@
 import CryptoKit
 import SwiftUI
 import PhotosUI
+import UIKit
 import UniformTypeIdentifiers
 
 private extension AIMemberProxy {
@@ -124,7 +125,9 @@ struct VouserAIPage: View {
     @State private var tripID: UUID?
     @State private var progress = AIWorkProgress()
     @State private var closing = false
+    @State private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     private var displayName: String {
         let account = VouserAccountStore.shared.currentUser?.username.trimmed ?? ""
@@ -195,7 +198,9 @@ struct VouserAIPage: View {
     }
 
     private func closeAssistant() {
+        savePendingJob(nil)
         work?.cancel()
+        endBackgroundExecution()
         if reduceMotion {
             dismiss()
             return
@@ -299,7 +304,152 @@ struct VouserAIPage: View {
         .sheet(isPresented: $membership) { MembershipPromoSheet() }
         .onChange(of: useMember) { status = nil }
         .task(id: useMember && !settings) { await refreshQuota() }
-        .onDisappear { work?.cancel() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background, work != nil {
+                beginBackgroundExecution()
+            } else if phase == .active {
+                endBackgroundExecution()
+                resumePendingMemberJobIfNeeded()
+            }
+        }
+        .onAppear {
+            resumePendingMemberJobIfNeeded()
+        }
+    }
+
+    private struct PendingMemberJob: Codable {
+        let requestID: String
+        let conversationID: UUID
+        let question: String
+        let search: Bool
+        let document: Bool
+        let itinerary: Bool
+        let planning: Bool
+        let started: Date
+    }
+
+    private var pendingJobKey: String { "pendingAI." + scope }
+
+    private func savePendingJob(_ job: PendingMemberJob?) {
+        if let job, let data = try? JSONEncoder().encode(job) {
+            UserDefaults.standard.set(data, forKey: pendingJobKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: pendingJobKey)
+        }
+    }
+
+    private func loadPendingJob() -> PendingMemberJob? {
+        guard let data = UserDefaults.standard.data(forKey: pendingJobKey) else { return nil }
+        return try? JSONDecoder().decode(PendingMemberJob.self, from: data)
+    }
+
+    private func beginBackgroundExecution() {
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "VouserAI") {
+            // System is about to suspend the app: end the task cleanly without clearing PendingMemberJob
+            // so returning to the foreground seamlessly resumes polling the same request_id.
+            Task { @MainActor in
+                endBackgroundExecution()
+            }
+        }
+    }
+
+    private func endBackgroundExecution() {
+        guard backgroundTaskID != .invalid else { return }
+        let id = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    private func resumePendingMemberJobIfNeeded() {
+        guard work == nil, loadedScope == scope, useMember,
+              let job = loadPendingJob() else { return }
+        // Server keeps completed jobs in memory for ~90s; don't infinitely retry very old entries.
+        guard Date().timeIntervalSince(job.started) < 360 else {
+            savePendingJob(nil)
+            return
+        }
+        guard job.conversationID == active else { return }
+        let proxy = AIMemberProxy.current
+        let thread = active
+        var stepTitles = [L("理解", "Understand"), L("审核", "Review")]
+        if job.search { stepTitles.append(L("检索", "Search")) }
+        stepTitles.append(L("生成", "Generate"))
+        if job.planning { stepTitles.append(L("定位", "Locate")) }
+
+        progress = AIWorkProgress(
+            started: job.started,
+            stage: L("正在取回后台生成的答复", "Resuming background reply"),
+            detail: L("已自动续接原任务（不会重复扣额度）", "Reconnecting without double charging"),
+            stepIndex: max(0, stepTitles.firstIndex(of: L("生成", "Generate")) ?? 0),
+            steps: stepTitles
+        )
+        beginBackgroundExecution()
+        work = Task {
+            defer {
+                if thread == active {
+                    withAnimation(motion) { work = nil }
+                }
+                endBackgroundExecution()
+            }
+            do {
+                let generateIndex = max(0, stepTitles.firstIndex(of: L("生成", "Generate")) ?? (stepTitles.count - 1))
+                let locateIndex = stepTitles.firstIndex(of: L("定位", "Locate"))
+                var reply = try await proxy.resume(
+                    requestID: job.requestID,
+                    search: job.search,
+                    planning: job.planning
+                ) { stage, detail in
+                    Task { @MainActor in
+                        guard thread == active else { return }
+                        withAnimation(motion) {
+                            progress.stage = stage
+                            progress.detail = detail
+                            progress.stepIndex = max(progress.stepIndex, generateIndex)
+                        }
+                    }
+                }
+                try Task.checkCancellation()
+                guard thread == active else { return }
+                savePendingJob(nil)
+                if let trip = reply.trip, AIPlaceResolver.needsResolution(trip) {
+                    withAnimation(motion) {
+                        if let locateIndex { progress.stepIndex = locateIndex }
+                        progress.completed = 0
+                        progress.total = max(1, trip.stops.count)
+                        progress.stage = L("正在定位行程地点", "Locating trip places")
+                        progress.detail = trip.destination
+                    }
+                    reply.trip = await AIPlaceResolver.resolve(trip) { done, total, name in
+                        guard thread == active else { return }
+                        withAnimation(motion) {
+                            progress.completed = done
+                            progress.total = total
+                            progress.stage = L("正在定位地点（\(done)/\(total)）", "Locating places (\(done)/\(total))")
+                            progress.detail = name
+                        }
+                    }
+                    try Task.checkCancellation()
+                    guard thread == active else { return }
+                }
+                reply.prepare(question: job.question, document: job.document, itinerary: job.itinerary, search: job.search)
+                withAnimation(motion) {
+                    messages.append(reply)
+                    if reply.trip != nil { attachment = nil }
+                    work = nil
+                }
+                record()
+            } catch {
+                guard thread == active else { return }
+                if !Task.isCancelled {
+                    savePendingJob(nil)
+                    withAnimation(motion) {
+                        draft = job.question
+                        self.error = error.localizedDescription
+                    }
+                }
+            }
+        }
     }
 
     private var historyPanel: some View {
@@ -507,7 +657,11 @@ struct VouserAIPage: View {
                     .padding(.leading, 10).padding(.vertical, 9)
                 tools
                 Button {
-                    if let work { work.cancel() } else { send() }
+                    if let work {
+                        savePendingJob(nil)
+                        work.cancel()
+                        endBackgroundExecution()
+                    } else { send() }
                 } label: {
                     Image(systemName: work == nil ? "arrow.up" : "stop.fill")
                         .font(.body.bold()).foregroundStyle(.white).frame(width: 38, height: 38)
@@ -811,8 +965,25 @@ struct VouserAIPage: View {
         typing = false
         error = nil
         draft = ""
+        let requestID = proxy != nil ? UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") : nil
+        if let requestID {
+            savePendingJob(PendingMemberJob(
+                requestID: requestID,
+                conversationID: thread,
+                question: question,
+                search: search,
+                document: document != nil,
+                itinerary: context != nil,
+                planning: isPlanning,
+                started: Date()
+            ))
+        }
+        beginBackgroundExecution()
         work = Task {
-            defer { if thread == active { withAnimation(motion) { work = nil } } }
+            defer {
+                if thread == active { withAnimation(motion) { work = nil } }
+                endBackgroundExecution()
+            }
             do {
                 let generateIndex = max(0, stepTitles.firstIndex(of: L("生成", "Generate")) ?? (stepTitles.count - 1))
                 let locateIndex = stepTitles.firstIndex(of: L("定位", "Locate"))
@@ -822,7 +993,8 @@ struct VouserAIPage: View {
                     context: context,
                     document: document,
                     search: search,
-                    member: proxy
+                    member: proxy,
+                    requestID: requestID
                 ) { stage, detail in
                     Task { @MainActor in
                         guard thread == active else { return }
@@ -845,6 +1017,7 @@ struct VouserAIPage: View {
                 }
                 try Task.checkCancellation()
                 guard thread == active else { return }
+                savePendingJob(nil)
                 if let trip = reply.trip, AIPlaceResolver.needsResolution(trip) {
                     withAnimation(motion) {
                         if let locateIndex { progress.stepIndex = locateIndex }
@@ -875,6 +1048,7 @@ struct VouserAIPage: View {
             } catch {
                 guard thread == active else { return }
                 if !Task.isCancelled {
+                    savePendingJob(nil)
                     withAnimation(motion) {
                         messages = prior
                         draft = question

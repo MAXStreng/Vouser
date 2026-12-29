@@ -131,7 +131,7 @@ private final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {
 
 extension AIProvider {
     func ask(question: String, history: [AIMessage], context: String?, document: String?, search: Bool,
-             member: AIMemberProxy? = nil,
+             member: AIMemberProxy? = nil, requestID: String? = nil,
              onProgress: (@Sendable (String, String?) -> Void)? = nil) async throws -> AIMessage {
         onProgress?(L("正在准备请求", "Preparing request"), nil)
         let system = """
@@ -152,7 +152,7 @@ extension AIProvider {
         messages.append(["role": "user", "content": input])
         if let member {
             return try await member.chat(messages, search: search, planning: AIMessage.planning(question),
-                                         onProgress: onProgress)
+                                         requestID: requestID, onProgress: onProgress)
         }
         guard ready, let endpoint else { throw AIProblem(L("请先配置 AI 提供商。", "Set up a provider first.")) }
         guard !search || api == .responses else { throw AIProblem(L("联网搜索需使用支持 web_search 的 Responses 接口。", "Search requires Responses with web_search.")) }
@@ -263,18 +263,32 @@ struct AIMemberProxy {
     }
 
     func chat(_ messages: [[String: String]], search: Bool, planning: Bool,
+              requestID: String? = nil,
               onProgress: (@Sendable (String, String?) -> Void)? = nil) async throws -> AIMessage {
-        let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
-        var body: [String: Any] = ["messages": messages, "search": search, "request_id": id,
+        let id = (requestID?.isEmpty == false ? requestID! : UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: ""))
+        let body: [String: Any] = ["messages": messages, "search": search, "request_id": id,
                                    "allow_draft": planning && search]
-        let deadline = ContinuousClock.now + .seconds(270)
-        var retries = 0
-        var polls = 0
-        var interrupted: Error?
         onProgress?(search ? L("正在审核话题并准备联网搜索", "Reviewing topic & preparing web search")
                            : planning ? L("正在审核话题并规划行程", "Reviewing topic & planning itinerary")
                                       : L("正在连接 Vouser AI 服务", "Connecting to Vouser AI"),
                     nil)
+        return try await poll(id: id, initialBody: body, search: search, planning: planning, onProgress: onProgress)
+    }
+
+    func resume(requestID: String, search: Bool, planning: Bool,
+                onProgress: (@Sendable (String, String?) -> Void)? = nil) async throws -> AIMessage {
+        onProgress?(L("已回到前台，正在取回后台生成的答复", "Resuming background reply"), nil)
+        return try await poll(id: requestID, initialBody: ["request_id": requestID],
+                              search: search, planning: planning, onProgress: onProgress)
+    }
+
+    private func poll(id: String, initialBody: [String: Any], search: Bool, planning: Bool,
+                      onProgress: (@Sendable (String, String?) -> Void)? = nil) async throws -> AIMessage {
+        var body = initialBody
+        let deadline = ContinuousClock.now + .seconds(270)
+        var retries = 0
+        var polls = 0
+        var interrupted: Error?
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             let data: Data
