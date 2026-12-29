@@ -133,7 +133,7 @@ struct CompanionMessage: Codable, Identifiable, Equatable {
     var localFileName: String?
     var savedLocally: Bool = false
 
-    var isOutgoing: Bool {
+    @MainActor var isOutgoing: Bool {
         fromUID == VouserAccountStore.shared.uid
     }
 

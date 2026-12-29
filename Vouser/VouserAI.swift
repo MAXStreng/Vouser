@@ -242,7 +242,7 @@ struct VouserAIPage: View {
     @State private var importing = false
     @State private var photo: PhotosPickerItem?
     @State private var showingCamera = false
-    @State private var cameraIssue: CameraPermissionIssue?
+    @State private var cameraIssue: CameraPermission.Issue?
     @StateObject private var locator = MapLocationAccess()
     @State private var requestingLocation = false
     @State private var currentLocationText: String?
@@ -356,6 +356,9 @@ struct VouserAIPage: View {
     }
 
     private var selectedTrip: Trip? { tripID.flatMap { store.trip($0) } }
+    private var currentMarkdownURL: URL? {
+        AIConversation(id: active, messages: messages).markdownFileURL(name: displayName)
+    }
     private var motion: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86) }
     private var panelTransition: AnyTransition {
         reduceMotion ? .opacity : .asymmetric(
@@ -404,8 +407,7 @@ struct VouserAIPage: View {
                             }.disabled(work != nil)
                         }
                         ToolbarItemGroup(placement: .topBarTrailing) {
-                            if !messages.isEmpty,
-                               let mdURL = AIConversation(id: active, messages: messages).markdownFileURL(name: displayName) {
+                            if !messages.isEmpty, let mdURL = currentMarkdownURL {
                                 ShareLink(item: mdURL) {
                                     Image(systemName: "square.and.arrow.up")
                                 }
