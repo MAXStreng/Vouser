@@ -1082,8 +1082,8 @@ struct PlaceSearchSheet: View {
                                 translationOffer = nil
                                 translationNotice = L("已使用系统翻译「\(translated)」检索",
                                                       "Searched with translated \"\(translated)\"")
-                                search(overrideQuery: translated,
-                                       localLanguageCode: offer.targetLanguageCode,
+                                search(localLanguageCode: offer.targetLanguageCode,
+                                       overrideQuery: translated,
                                        allowTranslationFallback: false)
                             } else {
                                 error = L("系统翻译未能生成不同语言关键词，请尝试手动输入当地语言或英文。",
@@ -2291,8 +2291,8 @@ struct PlaceSearchSheet: View {
                         translationNotice = L("已自动按\(offer.targetDisplayName)「\(translated)」检索",
                                               "Auto-translated to \(offer.targetDisplayName): \"\(translated)\"")
                         translationOffer = nil
-                        search(overrideQuery: translated,
-                               localLanguageCode: offer.targetLanguageCode,
+                        search(localLanguageCode: offer.targetLanguageCode,
+                               overrideQuery: translated,
                                allowTranslationFallback: false)
                         return
                     }
