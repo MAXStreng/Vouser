@@ -225,6 +225,77 @@ extension AIProvider {
             return AIMessage(user: false, text: error.localizedDescription, sources: sources, history: raw)
         }
     }
+
+    var modelsEndpoint: URL? {
+        guard let url = URL(string: base.trimmed), url.scheme?.lowercased() == "https",
+              url.host?.isEmpty == false, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else { return nil }
+        var normalized = url
+        for suffix in ["/chat/completions", "/responses"] {
+            if normalized.path.hasSuffix(suffix) {
+                normalized = normalized.deletingLastPathComponent()
+                if suffix == "/chat/completions" {
+                    normalized = normalized.deletingLastPathComponent()
+                }
+            }
+        }
+        return normalized.path.hasSuffix("/models") ? normalized : normalized.appending(path: "models")
+    }
+
+    func fetchModels() async throws -> [String] {
+        guard let url = modelsEndpoint, !key.trimmed.isEmpty else {
+            throw AIProblem(L("请先填写接口地址和 API Key。", "Enter Base URL and API Key first."))
+        }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue("Bearer " + key.trimmed, forHTTPHeaderField: "Authorization")
+        let session = URLSession(configuration: .ephemeral, delegate: AIRequestDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            throw AIProblem(L("拉取模型失败（HTTP \(code)）。", "Failed to fetch models (HTTP \(code))."))
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["data"] as? [[String: Any]] else {
+            throw AIProblem(L("接口未返回标准模型列表。", "Unexpected models response format."))
+        }
+        let ids = Array(Set(list.compactMap { ($0["id"] as? String)?.trimmed }.filter { !$0.isEmpty })).sorted()
+        guard !ids.isEmpty else {
+            throw AIProblem(L("模型列表为空。", "No models returned."))
+        }
+        return ids
+    }
+
+    func testConnection() async throws -> Int {
+        guard ready, let endpoint else {
+            throw AIProblem(L("请先填写接口地址、模型和 API Key。", "Enter Base URL, Model and API Key first."))
+        }
+        let started = ContinuousClock.now
+        var body: [String: Any] = ["model": model.trimmed, "stream": false]
+        switch api {
+        case .chat:
+            body["messages"] = [["role": "user", "content": "ping"]]
+            body["max_tokens"] = 8
+        case .responses:
+            body["input"] = "ping"
+            body["store"] = false
+            body["max_output_tokens"] = 16
+        }
+        var request = URLRequest(url: endpoint, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + key.trimmed, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let session = URLSession(configuration: .ephemeral, delegate: AIRequestDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (_, response) = try await session.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            throw AIProblem(L("连接失败（HTTP \(code)），请检查地址、模型和密钥。", "Connection failed (HTTP \(code)). Check URL, model and key."))
+        }
+        let elapsed = started.duration(to: .now)
+        return max(1, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+    }
 }
 
 struct AIMemberProxy {

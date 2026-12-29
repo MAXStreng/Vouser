@@ -379,6 +379,11 @@ final class VouserAccountStore {
             currentUser = decoded
         }
         syncProfileDefaults()
+        if currentUser?.isMember == true {
+            Task { @MainActor [weak self] in
+                self?.applyMemberDefaultsIfNotOptedOut()
+            }
+        }
     }
 
     func startSessionHeartbeat() {
@@ -431,8 +436,23 @@ final class VouserAccountStore {
             ThemeManager.shared.select(.indigo)
         }
         MapProviderSettings.shared.enforceAppleOnlyForNonMember()
+        UserDefaults.standard.set(false, forKey: "vouserAIUseMember")
         if ICloudSyncManager.shared.isAutoSyncEnabled {
             ICloudSyncManager.shared.setAutoSyncEnabled(false)
+        }
+    }
+
+    func applyMemberDefaultsIfNotOptedOut() {
+        guard isMember else { return }
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "vouserAIUseMemberUserDisabled") && !defaults.bool(forKey: "vouserAIUseMember") {
+            defaults.set(true, forKey: "vouserAIUseMember")
+        }
+        if !defaults.bool(forKey: "vouserMapUserDisabled") {
+            let current = MapProviderSettings.shared.sources
+            if !current.vouserMainlandRoute || !current.vouserGlobalRoute {
+                MapProviderSettings.shared.applyVouserProDefaults()
+            }
         }
     }
 
@@ -1003,6 +1023,11 @@ final class VouserAccountStore {
         UserDefaults.standard.set(token, forKey: Self.tokenFallbackKey)
         if let data = try? JSONEncoder().encode(user) {
             UserDefaults.standard.set(data, forKey: Self.userDefaultsKey)
+        }
+        if user.isMember {
+            applyMemberDefaultsIfNotOptedOut()
+        } else {
+            enforceNonMemberDefaults()
         }
         syncProfileDefaults()
     }
@@ -1617,8 +1642,8 @@ struct AuthGateView: View {
             .tint(Palette.buttonFill)
             .disabled(store.isBusy)
         }
-        .padding(16)
-        .travelPanel(radius: 24)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
     }
 
     private var quickDivider: some View {

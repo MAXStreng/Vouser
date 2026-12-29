@@ -14,10 +14,15 @@ private extension AIMemberProxy {
 struct AISettingsPage: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("vouserAIUseMember") private var useMember = false
+    @AppStorage("vouserAIUseMemberUserDisabled") private var userDisabledMemberAI = false
     @State private var provider = AIProvider.load()
     @State private var status: AIMemberProxy.Status?
     @State private var account = VouserAccountStore.shared
     @State private var error: String?
+    @State private var testResult: (ok: Bool, text: String)?
+    @State private var testing = false
+    @State private var fetchingModels = false
+    @State private var fetchedModels: [String] = []
     @State private var clear = false
     @State private var membership = false
 
@@ -30,12 +35,31 @@ struct AISettingsPage: View {
                     Text(account.isMember ? L("已开通", "Active") : L("会员专享", "Pro only")).foregroundStyle(.secondary)
                 }
                 if account.isMember || useMember {
-                    Toggle(L("使用 Vouser 配置", "Use Vouser provider"), isOn: $useMember)
-                    if let status { Text(status.label).font(.footnote).foregroundStyle(.secondary) }
+                    Toggle(L("使用 Vouser 配置", "Use Vouser provider"), isOn: Binding(
+                        get: { useMember },
+                        set: { enabled in
+                            useMember = enabled
+                            userDisabledMemberAI = !enabled
+                            testResult = nil
+                            error = nil
+                        }
+                    ))
+                    if let status {
+                        Text(status.label).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        testMemberConnection()
+                    } label: {
+                        HStack {
+                            Label(L("测试连接", "Test connection"), systemImage: "bolt.horizontal.circle")
+                            Spacer()
+                            if testing { ProgressView() }
+                        }
+                    }
+                    .disabled(testing || !useMember)
                 }
                 if !account.isMember { Button(L("了解会员", "Explore Pro")) { membership = true } }
             } header: { Text(L("Vouser 配置", "Vouser provider")) }
-              footer: { Text(L("通过 Vouser 服务器转发给配置的 AI 提供商。每次成功回复计 1 次，按账号共享，北京时间零点重置。不同服务的对话分开保留在本机。", "Vouser forwards requests to its AI provider. Successful replies count once per account. Resets at midnight UTC+8. Chats are stored separately on this device.")) }
             if !useMember {
                 Section {
                     Picker(L("接口格式", "API"), selection: $provider.api) {
@@ -48,27 +72,62 @@ struct AISettingsPage: View {
                                    autocapitalization: .never, disableAutocorrection: true)
                     FormInputField(title: "API Key", text: $provider.key, isSecure: true,
                                    autocapitalization: .never, disableAutocorrection: true)
-                } header: { Text(L("自定义提供商", "Custom provider")) }
-                  footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L("填写兼容 OpenAI 的 HTTPS 基础地址（含版本路径）。联网搜索需要支持 web_search 的 Responses 模型。", "Use an OpenAI-compatible HTTPS base URL including the version path. Search requires Responses with web_search."))
-                        if let url = provider.endpoint { Text(url.absoluteString).textSelection(.enabled) }
-                        Text(L("密钥保存在本机钥匙串。消息、选中的行程摘要和文件文字将发给该提供商，可能产生费用。不同接口的对话分开保存在本机。", "Keys stay in Keychain. Messages, selected itinerary summaries and extracted text go to the provider and may incur fees. Chats are stored separately by endpoint."))
+                    Button {
+                        loadModels()
+                    } label: {
+                        HStack {
+                            Label(L("拉取模型", "Fetch models"), systemImage: "square.stack.3d.down.right")
+                            Spacer()
+                            if fetchingModels { ProgressView() }
+                        }
                     }
-                }
+                    .disabled(fetchingModels || provider.modelsEndpoint == nil || provider.key.trimmed.isEmpty)
+                    if !fetchedModels.isEmpty {
+                        Picker(L("选择模型", "Choose model"), selection: $provider.model) {
+                            ForEach(fetchedModels, id: \.self) { id in
+                                Text(id).tag(id)
+                            }
+                        }
+                    }
+                    Button {
+                        testCustomConnection()
+                    } label: {
+                        HStack {
+                            Label(L("测试连接", "Test connection"), systemImage: "bolt.horizontal.circle")
+                            Spacer()
+                            if testing { ProgressView() }
+                        }
+                    }
+                    .disabled(testing || !provider.ready)
+                } header: { Text(L("自定义提供商", "Custom provider")) }
                 Button(L("清除配置", "Clear configuration"), role: .destructive) { clear = true }
             }
-            if let error { Text(error).foregroundStyle(Palette.danger) }
+            if let testResult {
+                Label(testResult.text, systemImage: testResult.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(testResult.ok ? Palette.success : Palette.danger)
+            }
+            if let error { Text(error).font(.footnote).foregroundStyle(Palette.danger) }
         }
         .settingsPage("Vouser AI")
+        .onAppear {
+            if account.isMember && !userDisabledMemberAI && !useMember {
+                useMember = true
+            }
+        }
         .task(id: useMember) {
             error = nil
+            testResult = nil
             guard useMember else { return }
             do { status = try await AIMemberProxy.current.status() }
             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
         .onChange(of: provider.base) { old, new in
-            if old.trimmed != new.trimmed { provider.key = "" }
+            if old.trimmed != new.trimmed {
+                provider.key = ""
+                fetchedModels = []
+                testResult = nil
+            }
         }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -80,9 +139,70 @@ struct AISettingsPage: View {
             }
         }
         .confirmationDialog(L("删除本机 AI 配置和密钥？", "Clear local AI settings and key?"), isPresented: $clear) {
-            Button(L("删除", "Delete"), role: .destructive) { save(AIProvider()) }
+            Button(L("删除", "Delete"), role: .destructive) {
+                fetchedModels = []
+                testResult = nil
+                save(AIProvider())
+            }
         }
         .sheet(isPresented: $membership) { MembershipPromoSheet() }
+    }
+
+    private func testMemberConnection() {
+        testing = true
+        testResult = nil
+        error = nil
+        Task {
+            defer { testing = false }
+            let started = ContinuousClock.now
+            do {
+                let s = try await AIMemberProxy.current.status()
+                status = s
+                let elapsed = started.duration(to: .now)
+                let ms = max(1, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+                testResult = (s.enabled, s.enabled
+                    ? L("连接正常 · \(ms) ms", "Connected · \(ms) ms")
+                    : L("会员 AI 暂未开启", "Pro AI is disabled"))
+            } catch {
+                testResult = (false, error.localizedDescription)
+            }
+        }
+    }
+
+    private func testCustomConnection() {
+        testing = true
+        testResult = nil
+        error = nil
+        let snapshot = provider
+        Task {
+            defer { testing = false }
+            do {
+                let ms = try await snapshot.testConnection()
+                testResult = (true, L("连接成功 · \(ms) ms", "Connected · \(ms) ms"))
+            } catch {
+                testResult = (false, error.localizedDescription)
+            }
+        }
+    }
+
+    private func loadModels() {
+        fetchingModels = true
+        error = nil
+        testResult = nil
+        let snapshot = provider
+        Task {
+            defer { fetchingModels = false }
+            do {
+                let ids = try await snapshot.fetchModels()
+                fetchedModels = ids
+                if provider.model.trimmed.isEmpty, let first = ids.first {
+                    provider.model = first
+                }
+                testResult = (true, L("已拉取 \(ids.count) 个模型", "Fetched \(ids.count) models"))
+            } catch {
+                testResult = (false, error.localizedDescription)
+            }
+        }
     }
 
     private func save(_ value: AIProvider) {

@@ -2964,6 +2964,10 @@ enum AIPlaceResolver {
         let totalCount = max(1, trip.stops.count + (trip.overview?.destination.coordinates == nil && !trip.destination.trimmed.isEmpty ? 1 : 0))
         var completedCount = 0
 
+        // Infer the expected country code from IANA time zone and destination text FIRST,
+        // so Apple Maps / fallback providers NEVER return bogus results from the user's current country (e.g. China).
+        let expectedCountry = inferredCountryCode(zoneID: trip.zoneID, destination: trip.destination)
+
         // 1. Resolve trip destination first to anchor country code and search region.
         var overview = trip.overview ?? TripOverview(
             destination: TravelPlace(name: trip.destination, zoneID: trip.zoneID),
@@ -2973,7 +2977,7 @@ enum AIPlaceResolver {
             onProgress?(completedCount, totalCount, overview.destination.label)
             let resolvedDestination = await resolvePlace(
                 overview.destination,
-                region: "",
+                region: expectedCountry,
                 context: "",
                 biasRegion: nil,
                 isTransportEndpoint: false,
@@ -2981,7 +2985,8 @@ enum AIPlaceResolver {
                 sources: sources,
                 failedRouteProviders: failedRouteProviders
             )
-            if resolvedDestination.coordinates != nil {
+            if resolvedDestination.coordinates != nil,
+               expectedCountry.isEmpty || WorldwidePlaceSearch.matchesRegion(resolvedDestination, region: expectedCountry) {
                 overview.destination = resolvedDestination
                 trip.overview = overview
             }
@@ -2991,10 +2996,23 @@ enum AIPlaceResolver {
             trip.overview = overview
         }
 
-        let destinationCountry = overview.destination.countryCode?.trimmed.uppercased() ?? ""
-        let destinationBias: MKCoordinateRegion? = overview.destination.coordinate.map {
-            MKCoordinateRegion(center: $0, latitudinalMeters: 80_000, longitudinalMeters: 80_000)
-        }
+        let destinationCountry = expectedCountry.isEmpty
+            ? (overview.destination.countryCode?.trimmed.uppercased() ?? "")
+            : expectedCountry
+        let destinationBias: MKCoordinateRegion? = {
+            if let coord = overview.destination.coordinate {
+                return MKCoordinateRegion(center: coord, latitudinalMeters: 80_000, longitudinalMeters: 80_000)
+            }
+            if !destinationCountry.isEmpty,
+               let bounds = WorldCityCatalog.bundled?.countryBounds(for: destinationCountry) {
+                return MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(latitude: bounds.anchorLatitude, longitude: bounds.anchorLongitude),
+                    span: MKCoordinateSpan(latitudeDelta: min(bounds.latitudeDelta, 2.5),
+                                           longitudeDelta: min(bounds.longitudeDelta, 2.5))
+                )
+            }
+            return nil
+        }()
         let destinationContext = trip.destination.trimmed
 
         // 2. Resolve unlocated stops (and transport endpoints) in bounded batches.
@@ -3175,11 +3193,12 @@ enum AIPlaceResolver {
                 scope: scope,
                 biasRegion: effectiveBias
             )
-            if let item = appleResult.items.first {
-                let hit = TravelPlace(mapItem: item)
-                if hit.coordinates != nil {
-                    return merged(original: place, resolved: hit)
-                }
+            if let hit = bestMatch(
+                from: appleResult.items.map(TravelPlace.init(mapItem:)),
+                region: targetRegion,
+                biasRegion: effectiveBias
+            ) {
+                return merged(original: place, resolved: hit)
             }
 
             guard !Task.isCancelled else { return place }
@@ -3193,8 +3212,12 @@ enum AIPlaceResolver {
                 biasRegion: effectiveBias,
                 skipApple: true,
                 priorOnlineSucceeded: appleResult.succeeded
-            ), let first = hits.first(where: { $0.place.coordinates != nil }) {
-                return merged(original: place, resolved: first.place)
+            ), let best = bestMatch(
+                from: hits.map(\.place),
+                region: targetRegion,
+                biasRegion: effectiveBias
+            ) {
+                return merged(original: place, resolved: best)
             }
         }
 
@@ -3214,11 +3237,12 @@ enum AIPlaceResolver {
                 scope: scope,
                 biasRegion: effectiveBias
             )
-            if let item = appleRetry.items.first {
-                let hit = TravelPlace(mapItem: item)
-                if hit.coordinates != nil {
-                    return merged(original: place, resolved: hit)
-                }
+            if let hit = bestMatch(
+                from: appleRetry.items.map(TravelPlace.init(mapItem:)),
+                region: targetRegion,
+                biasRegion: effectiveBias
+            ) {
+                return merged(original: place, resolved: hit)
             }
             if let hits = try? await WorldwidePlaceSearch.shared.find(
                 translated,
@@ -3230,11 +3254,89 @@ enum AIPlaceResolver {
                 biasRegion: effectiveBias,
                 skipApple: true,
                 priorOnlineSucceeded: appleRetry.succeeded
-            ), let first = hits.first(where: { $0.place.coordinates != nil }) {
-                return merged(original: place, resolved: first.place)
+            ), let best = bestMatch(
+                from: hits.map(\.place),
+                region: targetRegion,
+                biasRegion: effectiveBias
+            ) {
+                return merged(original: place, resolved: best)
             }
         }
         return place
+    }
+
+    private static func bestMatch(
+        from candidates: [TravelPlace],
+        region: String,
+        biasRegion: MKCoordinateRegion?
+    ) -> TravelPlace? {
+        let valid = candidates.filter { place in
+            guard place.coordinates != nil else { return false }
+            if !region.isEmpty {
+                return WorldwidePlaceSearch.matchesRegion(place, region: region)
+            }
+            return true
+        }
+        guard !valid.isEmpty else { return nil }
+        guard let center = biasRegion?.center else { return valid.first }
+        let anchor = CLLocation(latitude: center.latitude, longitude: center.longitude)
+        return valid.min { lhs, rhs in
+            let d1 = lhs.coordinate.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: anchor) } ?? .greatestFiniteMagnitude
+            let d2 = rhs.coordinate.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: anchor) } ?? .greatestFiniteMagnitude
+            return d1 < d2
+        }
+    }
+
+    private static func inferredCountryCode(zoneID: String, destination: String) -> String {
+        let text = destination.lowercased()
+        let hints: [(String, [String])] = [
+            ("KR", ["韩国", "南韩", "济州", "首尔", "釜山", "korea", "jeju", "seoul", "busan"]),
+            ("JP", ["日本", "东京", "大阪", "京都", "北海道", "冲绳", "福冈", "奈良", "japan", "tokyo", "osaka", "kyoto", "hokkaido", "okinawa"]),
+            ("TH", ["泰国", "曼谷", "普吉", "清迈", "芭堤雅", "thailand", "bangkok", "phuket", "chiang mai"]),
+            ("SG", ["新加坡", "singapore"]),
+            ("MY", ["马来西亚", "吉隆坡", "槟城", "亚庇", "malaysia", "kuala lumpur", "penang"]),
+            ("VN", ["越南", "河内", "胡志明", "岘港", "芽庄", "vietnam", "hanoi", "saigon", "da nang"]),
+            ("ID", ["印尼", "印度尼西亚", "巴厘岛", "雅加达", "indonesia", "bali", "jakarta"]),
+            ("PH", ["菲律宾", "马尼拉", "宿务", "长滩", "philippines", "manila", "cebu", "boracay"]),
+            ("HK", ["香港", "hong kong"]),
+            ("MO", ["澳门", "macau", "macao"]),
+            ("TW", ["台湾", "台北", "高雄", "台南", "花莲", "taiwan", "taipei"]),
+            ("CN", ["中国", "北京", "上海", "广州", "深圳", "杭州", "成都", "重庆", "西安", "南京", "武汉", "厦门", "青岛", "三亚", "丽江", "china"]),
+            ("FR", ["法国", "巴黎", "尼斯", "france", "paris", "nice"]),
+            ("GB", ["英国", "伦敦", "爱丁堡", "united kingdom", "london", "edinburgh"]),
+            ("IT", ["意大利", "罗马", "米兰", "威尼斯", "佛罗伦萨", "italy", "rome", "milan", "venice", "florence"]),
+            ("ES", ["西班牙", "马德里", "巴塞罗那", "塞维利亚", "spain", "madrid", "barcelona"]),
+            ("DE", ["德国", "柏林", "慕尼黑", "法兰克福", "germany", "berlin", "munich"]),
+            ("CH", ["瑞士", "苏黎世", "日内瓦", "因特拉肯", "switzerland", "zurich", "geneva"]),
+            ("NL", ["荷兰", "阿姆斯特丹", "netherlands", "amsterdam"]),
+            ("AT", ["奥地利", "维也纳", "萨尔茨堡", "austria", "vienna"]),
+            ("CZ", ["捷克", "布拉格", "czech", "prague"]),
+            ("GR", ["希腊", "雅典", "圣托里尼", "greece", "athens", "santorini"]),
+            ("TR", ["土耳其", "伊斯坦布尔", "卡帕多奇亚", "turkey", "türkiye", "istanbul"]),
+            ("PT", ["葡萄牙", "里斯本", "波尔图", "portugal", "lisbon", "porto"]),
+            ("US", ["美国", "纽约", "洛杉矶", "旧金山", "拉斯维加斯", "夏威夷", "西雅图", "united states", "new york", "los angeles", "san francisco", "hawaii"]),
+            ("CA", ["加拿大", "温哥华", "多伦多", "canada", "vancouver", "toronto"]),
+            ("AU", ["澳大利亚", "澳洲", "悉尼", "墨尔本", "australia", "sydney", "melbourne"]),
+            ("NZ", ["新西兰", "奥克兰", "皇后镇", "new zealand", "auckland", "queenstown"]),
+            ("AE", ["阿联酋", "迪拜", "阿布扎比", "dubai", "abu dhabi", "uae"])
+        ]
+        for (code, words) in hints {
+            if words.contains(where: { text.contains($0) }) { return code }
+        }
+        let zones: [String: String] = [
+            "Asia/Seoul": "KR", "Asia/Tokyo": "JP", "Asia/Shanghai": "CN", "Asia/Chongqing": "CN",
+            "Asia/Hong_Kong": "HK", "Asia/Macau": "MO", "Asia/Taipei": "TW",
+            "Asia/Bangkok": "TH", "Asia/Singapore": "SG", "Asia/Kuala_Lumpur": "MY",
+            "Asia/Ho_Chi_Minh": "VN", "Asia/Jakarta": "ID", "Asia/Makassar": "ID", "Asia/Manila": "PH",
+            "Asia/Dubai": "AE", "Europe/Paris": "FR", "Europe/London": "GB", "Europe/Rome": "IT",
+            "Europe/Madrid": "ES", "Europe/Berlin": "DE", "Europe/Zurich": "CH", "Europe/Amsterdam": "NL",
+            "Europe/Vienna": "AT", "Europe/Prague": "CZ", "Europe/Athens": "GR", "Europe/Istanbul": "TR",
+            "Europe/Lisbon": "PT", "Europe/Moscow": "RU", "America/New_York": "US",
+            "America/Los_Angeles": "US", "America/Chicago": "US", "America/Denver": "US",
+            "Pacific/Honolulu": "US", "America/Toronto": "CA", "America/Vancouver": "CA",
+            "Australia/Sydney": "AU", "Australia/Melbourne": "AU", "Pacific/Auckland": "NZ"
+        ]
+        return zones[zoneID] ?? ""
     }
 
     private static func merged(original: TravelPlace, resolved: TravelPlace) -> TravelPlace {

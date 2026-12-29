@@ -172,6 +172,9 @@ final class MapProviderSettings {
     }
 
     func setSource(_ option: WritableKeyPath<MapSourceOptions, Bool>, enabled: Bool) {
+        if option == \.vouserMainlandRoute || option == \.vouserGlobalRoute {
+            UserDefaults.standard.set(!enabled, forKey: "vouserMapUserDisabled")
+        }
         var updated = sources
         updated[keyPath: option] = enabled
         guard let data = try? JSONEncoder().encode(updated) else { return }
