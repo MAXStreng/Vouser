@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import vouser_ai
+import vouser_companions
 import hashlib
 import hmac
 import json
@@ -29,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlparse
 
 PORT = int(os.environ.get("VOUSER_PORT", "8080"))
 HOST = os.environ.get("VOUSER_HOST", "0.0.0.0")
@@ -251,6 +252,7 @@ def init_db() -> None:
                 """
             )
             conn.executescript(vouser_ai.SCHEMA)
+            conn.executescript(vouser_companions.SCHEMA)
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "membership_plan" not in cols:
                 conn.execute("ALTER TABLE users ADD COLUMN membership_plan TEXT NOT NULL DEFAULT 'free'")
@@ -799,6 +801,10 @@ class VouserHandler(BaseHTTPRequestHandler):
             self.handle_ai()
             return
 
+        if path.startswith("/api/v1/companions/"):
+            self.handle_companions_get(path, parsed)
+            return
+
         if path == "/api/v1/user/me":
             with _DB_LOCK:
                 conn = get_conn()
@@ -831,6 +837,15 @@ class VouserHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/ai/chat":
             self.handle_ai(body=self.read_json(1048576))
+            return
+        if path == "/api/v1/companions/file/upload":
+            self.handle_companions_post(path, self.read_json(30 * 1024 * 1024))
+            return
+        if path in ("/api/v1/companions/trip/share", "/api/v1/companions/trip/push"):
+            self.handle_companions_post(path, self.read_json(16 * 1024 * 1024))
+            return
+        if path.startswith("/api/v1/companions/"):
+            self.handle_companions_post(path, self.read_json(512 * 1024))
             return
         body = self.read_json()
 
@@ -1487,6 +1502,104 @@ class VouserHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store" if ext == ".html" else "public, max-age=31536000, immutable")
         self.end_headers()
         self.wfile.write(raw)
+
+    def handle_companions_get(self, path: str, parsed) -> None:
+        qs = parse_qs(parsed.query)
+        with _DB_LOCK:
+            conn = get_conn()
+            try:
+                user, session = self.authenticate(conn)
+                if user is None or session is None:
+                    self.send_json(401, {"error": "session_revoked", "message": "登录状态已失效，请重新登录。"})
+                    return
+                uid = user["uid"]
+                if path == "/api/v1/companions/state":
+                    data = vouser_companions.get_state(conn, uid)
+                    conn.commit()
+                    self.send_json(200, data)
+                elif path == "/api/v1/companions/lookup":
+                    target = (qs.get("uid") or [""])[0]
+                    data = vouser_companions.lookup_user(conn, uid, target)
+                    conn.commit()
+                    self.send_json(200, data)
+                elif path == "/api/v1/companions/sync":
+                    raw_files = (qs.get("file_ids") or [""])[0]
+                    tracked = [x for x in raw_files.split(",") if x.strip()]
+                    data = vouser_companions.sync(conn, uid, tracked)
+                    conn.commit()
+                    self.send_json(200, data)
+                elif path == "/api/v1/companions/trip/sync":
+                    data = vouser_companions.sync_trips(conn, uid)
+                    data["ok"] = True
+                    conn.commit()
+                    self.send_json(200, data)
+                elif path == "/api/v1/companions/file/download":
+                    file_id = (qs.get("file_id") or [""])[0]
+                    raw, filename, mime = vouser_companions.download_file(conn, uid, file_id)
+                    conn.commit()
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime or "application/octet-stream")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("X-Vouser-Filename", quote(filename))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                else:
+                    self.send_json(404, {"error": "not_found"})
+            except vouser_companions.CompanionProblem as exc:
+                conn.rollback()
+                self.send_json(exc.status, {"error": exc.code, "message": exc.message})
+            except Exception as exc:
+                conn.rollback()
+                self.send_json(500, {"error": "companions_error", "message": f"旅行伙伴服务异常：{type(exc).__name__}"})
+            finally:
+                conn.close()
+
+    def handle_companions_post(self, path: str, body: dict) -> None:
+        with _DB_LOCK:
+            conn = get_conn()
+            try:
+                user, session = self.authenticate(conn)
+                if user is None or session is None:
+                    self.send_json(401, {"error": "session_revoked", "message": "登录状态已失效，请重新登录。"})
+                    return
+                uid = user["uid"]
+                if path == "/api/v1/companions/request":
+                    data = vouser_companions.send_request(conn, uid, body)
+                elif path == "/api/v1/companions/respond":
+                    data = vouser_companions.respond_request(conn, uid, body)
+                elif path == "/api/v1/companions/remove":
+                    data = vouser_companions.remove_friend(conn, uid, body)
+                elif path == "/api/v1/companions/send":
+                    data = vouser_companions.send_message(conn, uid, body)
+                elif path == "/api/v1/companions/read":
+                    data = vouser_companions.mark_read(conn, uid, body)
+                elif path == "/api/v1/companions/file/upload":
+                    data = vouser_companions.upload_file(conn, uid, body)
+                elif path == "/api/v1/companions/file/saved":
+                    data = vouser_companions.mark_file_saved(conn, uid, body)
+                elif path == "/api/v1/companions/trip/share":
+                    data = vouser_companions.share_trip(conn, uid, body)
+                elif path == "/api/v1/companions/trip/apply":
+                    data = vouser_companions.apply_trip_collab(conn, uid, body)
+                elif path == "/api/v1/companions/trip/manage":
+                    data = vouser_companions.manage_trip_collab(conn, uid, body)
+                elif path == "/api/v1/companions/trip/push":
+                    data = vouser_companions.push_trip_update(conn, uid, body)
+                elif path == "/api/v1/companions/trip/revoke":
+                    data = vouser_companions.revoke_trip(conn, uid, body)
+                else:
+                    self.send_json(404, {"error": "not_found"})
+                    return
+                conn.commit()
+                self.send_json(200, data)
+            except vouser_companions.CompanionProblem as exc:
+                conn.rollback()
+                self.send_json(exc.status, {"error": exc.code, "message": exc.message})
+            except Exception as exc:
+                conn.rollback()
+                self.send_json(500, {"error": "companions_error", "message": f"旅行伙伴服务异常：{type(exc).__name__}"})
+            finally:
+                conn.close()
 
     def handle_ai(self, admin=False, body=None):
         if admin and not self.is_admin_authenticated():

@@ -4866,6 +4866,57 @@ final class TravelLedgerStore {
         books.filter(\.isArchived)
     }
 
+    func book(linkedTo tripID: UUID) -> TravelLedgerBook? {
+        books.first { $0.linkedTripID == tripID && !$0.isArchived }
+            ?? books.first { $0.linkedTripID == tripID }
+    }
+
+    @discardableResult
+    func createLinkedBook(for trip: Trip) -> TravelLedgerBook {
+        if let existing = book(linkedTo: trip.id) { return existing }
+        let newBook = TravelLedgerBook(
+            name: trip.title.trimmed.isEmpty ? trip.destination : trip.title,
+            subtitle: trip.destination,
+            linkedTripID: trip.id
+        )
+        books.append(newBook)
+        persist()
+        return newBook
+    }
+
+    func ensureCollaborators(_ collaborators: [TripCollaborationMeta.Collaborator], in tripID: UUID) {
+        guard let idx = books.firstIndex(where: { $0.linkedTripID == tripID }) else { return }
+        var changed = false
+        for person in collaborators where person.role == "edit" || person.role == "view" {
+            let trimmed = person.username.trimmed
+            guard !trimmed.isEmpty else { continue }
+            if !books[idx].members.contains(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                let tone = WalletCardTone.allCases[books[idx].members.count % WalletCardTone.allCases.count]
+                books[idx].members.append(LedgerMember(name: trimmed, isSelf: false, colorTone: tone))
+                changed = true
+            }
+        }
+        if changed {
+            books[idx].updatedAt = Date()
+            persist()
+        }
+    }
+
+    func applySyncedBook(_ synced: TravelLedgerBook) {
+        if let idx = books.firstIndex(where: { $0.id == synced.id || ($0.linkedTripID != nil && $0.linkedTripID == synced.linkedTripID) }) {
+            books[idx] = synced
+        } else {
+            books.append(synced)
+        }
+        persist()
+    }
+
+    func removeLinkedBook(for tripID: UUID) {
+        let before = books.count
+        books.removeAll { $0.linkedTripID == tripID }
+        if books.count != before { persist() }
+    }
+
     func migrateLegacyExpensesIfNeeded(_ expenses: [TravelExpense]) {
         guard !UserDefaults.standard.bool(forKey: Self.migrationKey) else { return }
         UserDefaults.standard.set(true, forKey: Self.migrationKey)
@@ -5566,7 +5617,7 @@ private struct LedgerReceiptPreview: Identifiable {
     let initialIndex: Int
 }
 
-private struct LedgerBookDetailPage: View {
+struct LedgerBookDetailPage: View {
     @Environment(TripStore.self) private var tripStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme

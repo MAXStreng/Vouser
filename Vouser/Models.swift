@@ -513,6 +513,58 @@ struct ChecklistItem: Codable, Identifiable {
     }
 }
 
+struct TripCollaborationMeta: Codable, Equatable, Hashable {
+    enum Role: String, Codable, Hashable {
+        case owner, edit, view
+
+        var label: String {
+            switch self {
+            case .owner: L("创建者", "Owner")
+            case .edit: L("协作", "Edit")
+            case .view: L("查看", "View")
+            }
+        }
+    }
+
+    struct Collaborator: Codable, Identifiable, Equatable, Hashable {
+        let uid: String
+        var username: String
+        var role: String // "pending" | "edit" | "view"
+        var updatedAt: Int? = nil
+
+        var id: String { uid }
+
+        enum CodingKeys: String, CodingKey {
+            case uid, username, role
+            case updatedAt = "updated_at"
+        }
+
+        var roleLabel: String {
+            switch role {
+            case "edit": L("协作编辑", "Can Edit")
+            case "view": L("仅查看", "View Only")
+            default: L("待同意", "Pending")
+            }
+        }
+    }
+
+    var shareID: String
+    var ownerUID: String
+    var ownerUsername: String
+    var role: Role
+    var isActive: Bool
+    var collaborators: [Collaborator] = []
+    var version: Int = 1
+
+    var activeCollaborators: [Collaborator] {
+        collaborators.filter { $0.role == "edit" || $0.role == "view" }
+    }
+
+    var pendingCollaborators: [Collaborator] {
+        collaborators.filter { $0.role == "pending" }
+    }
+}
+
 struct Trip: Codable, Identifiable {
     var id = UUID()
     var title = ""
@@ -530,6 +582,7 @@ struct Trip: Codable, Identifiable {
     var pinnedAt: Date?
     var returnedAt: Date?
     var listPosition: Int?
+    var collaboration: TripCollaborationMeta? = nil
 
     enum ListGroup: Int {
         case pinned, current, history

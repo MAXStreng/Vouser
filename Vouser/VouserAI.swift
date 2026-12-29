@@ -169,10 +169,12 @@ struct AISettingsPage: View {
                 status = s
                 let elapsed = started.duration(to: .now)
                 let ms = max(1, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+                DeveloperLog.shared.record("Vouser AI", "会员测试连接 enabled=\(s.enabled) latency=\(ms)ms")
                 testResult = (s.enabled, s.enabled
                     ? L("连接正常 · \(ms) ms", "Connected · \(ms) ms")
                     : L("会员 AI 暂未开启", "Pro AI is disabled"))
             } catch {
+                DeveloperLog.shared.failure("Vouser AI", "会员测试连接失败", error)
                 testResult = (false, error.localizedDescription)
             }
         }
@@ -187,8 +189,10 @@ struct AISettingsPage: View {
             defer { testing = false }
             do {
                 let ms = try await snapshot.testConnection()
+                DeveloperLog.shared.record("Vouser AI", "自定义提供商测试连接成功 latency=\(ms)ms")
                 testResult = (true, L("连接成功 · \(ms) ms", "Connected · \(ms) ms"))
             } catch {
+                DeveloperLog.shared.failure("Vouser AI", "自定义提供商测试连接失败", error)
                 testResult = (false, error.localizedDescription)
             }
         }
@@ -207,8 +211,10 @@ struct AISettingsPage: View {
                 if provider.model.trimmed.isEmpty, let first = ids.first {
                     provider.model = first
                 }
+                DeveloperLog.shared.record("Vouser AI", "自定义提供商拉取模型成功 count=\(ids.count)")
                 testResult = (true, L("已拉取 \(ids.count) 个模型", "Fetched \(ids.count) models"))
             } catch {
+                DeveloperLog.shared.failure("Vouser AI", "自定义提供商拉取模型失败", error)
                 testResult = (false, error.localizedDescription)
             }
         }
@@ -548,10 +554,12 @@ struct VouserAIPage: View {
 
     private func beginBackgroundExecution() {
         guard backgroundTaskID == .invalid else { return }
+        DeveloperLog.shared.record("Vouser AI", "进入后台，申请继续执行时间")
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "VouserAI") {
             // System is about to suspend the app: end the task cleanly without clearing PendingMemberJob
             // so returning to the foreground seamlessly resumes polling the same request_id.
             Task { @MainActor in
+                DeveloperLog.shared.record("Vouser AI", "系统即将挂起，保留 pending 任务等待回前台续接")
                 endBackgroundExecution()
             }
         }
@@ -580,6 +588,7 @@ struct VouserAIPage: View {
         stepTitles.append(L("生成", "Generate"))
         if job.planning { stepTitles.append(L("定位", "Locate")) }
 
+        DeveloperLog.shared.record("Vouser AI", "回到前台续接 id=\(String(job.requestID.prefix(8))) search=\(job.search) planning=\(job.planning)")
         progress = AIWorkProgress(
             started: job.started,
             stage: L("正在取回后台生成的答复", "Resuming background reply"),
@@ -636,6 +645,7 @@ struct VouserAIPage: View {
                     guard thread == active else { return }
                 }
                 reply.prepare(question: job.question, document: job.document, itinerary: job.itinerary, search: job.search)
+                DeveloperLog.shared.record("Vouser AI", "续接回复完成 sources=\(reply.sources.count) trip=\(reply.trip != nil) charged=\(reply.charged.map(String.init) ?? "nil") fallback=\(reply.searchFallback == true)")
                 withAnimation(motion) {
                     messages.append(reply)
                     if reply.trip != nil { attachment = nil }
@@ -1162,6 +1172,7 @@ struct VouserAIPage: View {
                 let file = try await load()
                 try Task.checkCancellation()
                 guard thread == active else { return }
+                DeveloperLog.shared.record("Vouser AI", "文件识别成功 chars=\(file.text.count)")
                 withAnimation(motion) {
                     progress.stepIndex = 1
                     progress.stage = L("识别完成，正在打开预览", "Done, opening preview")
@@ -1223,6 +1234,7 @@ struct VouserAIPage: View {
         currentLocationText = nil
         let requestID = proxy != nil ? UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") : nil
         if let requestID {
+            DeveloperLog.shared.record("Vouser AI", "发起会员请求 id=\(String(requestID.prefix(8))) search=\(search) planning=\(isPlanning) doc=\(document != nil)")
             savePendingJob(PendingMemberJob(
                 requestID: requestID,
                 conversationID: thread,
@@ -1295,6 +1307,7 @@ struct VouserAIPage: View {
                     guard thread == active else { return }
                 }
                 reply.prepare(question: question, document: document != nil, itinerary: context != nil, search: search)
+                DeveloperLog.shared.record("Vouser AI", "回复完成 mode=\(proxy != nil ? "member" : "custom") sources=\(reply.sources.count) trip=\(reply.trip != nil) charged=\(reply.charged.map(String.init) ?? "nil") fallback=\(reply.searchFallback == true)")
                 withAnimation(motion) {
                     messages.append(reply)
                     if reply.trip != nil { attachment = nil }
@@ -1305,6 +1318,7 @@ struct VouserAIPage: View {
                 guard thread == active else { return }
                 if !Task.isCancelled {
                     savePendingJob(nil)
+                    DeveloperLog.shared.failure("Vouser AI", "请求失败", error)
                     withAnimation(motion) {
                         messages = prior
                         draft = question

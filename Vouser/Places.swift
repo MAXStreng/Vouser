@@ -2967,6 +2967,7 @@ enum AIPlaceResolver {
         // Infer the expected country code from IANA time zone and destination text FIRST,
         // so Apple Maps / fallback providers NEVER return bogus results from the user's current country (e.g. China).
         let expectedCountry = inferredCountryCode(zoneID: trip.zoneID, destination: trip.destination)
+        DeveloperLog.shared.record("Vouser AI", "开始定位目的地=\(trip.destination) zone=\(trip.zoneID) country=\(expectedCountry.isEmpty ? "auto" : expectedCountry) stops=\(trip.stops.count)")
 
         // 1. Resolve trip destination first to anchor country code and search region.
         var overview = trip.overview ?? TripOverview(

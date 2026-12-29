@@ -29,6 +29,9 @@ struct Dashboard: View {
     @State private var hideCompleted = false
     @State private var activeSheet: DashboardSheet?
     @State private var showingAlbum = false
+    @State private var showingLedger = false
+    @State private var activeLedgerID: UUID?
+    @State private var showingCollabSheet = false
 
     private struct QuickScheduleTarget: Identifiable {
         let id: UUID
@@ -79,7 +82,16 @@ struct Dashboard: View {
                     TripCover(trip: trip, progress: trip.progress(at: now),
                               routeTitle: L("旅行相册", "Trip Album"),
                               routeIcon: "photo.on.rectangle.angled",
-                              openRoute: { showingAlbum = true })
+                              openRoute: { showingAlbum = true },
+                              secondaryRouteTitle: L("旅行账本", "Trip Ledger"),
+                              secondaryRouteIcon: "book.closed.fill",
+                              openSecondaryRoute: {
+                                  let book = TravelLedgerStore.shared.book(linkedTo: trip.id)
+                                      ?? TravelLedgerStore.shared.createLinkedBook(for: trip)
+                                  activeLedgerID = book.id
+                                  showingLedger = true
+                              },
+                              onManageCollaboration: { showingCollabSheet = true })
                     if current == today, let next, !todayStops.isEmpty {
                         nextCardPager(stops: todayStops, next: next, now: now)
                     }
@@ -135,6 +147,14 @@ struct Dashboard: View {
                 }
             }
             .scrollIndicators(.hidden)
+        }
+        .navigationDestination(isPresented: $showingLedger) {
+            if let bookID = activeLedgerID {
+                LedgerBookDetailPage(bookID: bookID)
+            }
+        }
+        .sheet(isPresented: $showingCollabSheet) {
+            TripCollaborationManageSheet(trip: trip)
         }
         .navigationDestination(isPresented: $showingAlbum) {
             TripAlbumPage(trip: trip)

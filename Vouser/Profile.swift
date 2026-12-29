@@ -10,6 +10,7 @@ struct ProfilePage: View {
     @AppStorage("profileBio") private var bio = ""
     @AppStorage("profileAvatar") private var avatar = Data()
     @State private var account = VouserAccountStore.shared
+    @State private var companions = CompanionStore.shared
     @State private var showingGuestProfileAlert = false
 
     private var displayName: String {
@@ -34,6 +35,33 @@ struct ProfilePage: View {
                     VStack(spacing: 20) {
                         profileCard
                         membershipBanner
+                        NavigationLink {
+                            CompanionsListPage()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.2.fill")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(Palette.accent)
+                                    .accessibilityHidden(true)
+                                Text(L("旅行伙伴", "Companions")).font(.headline)
+                                Spacer()
+                                if companions.totalBadgeCount > 0 {
+                                    Text("\(companions.totalBadgeCount)")
+                                        .font(.caption2.bold().monospacedDigit())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Palette.danger, in: .capsule)
+                                }
+                                chevron
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 15)
+                            .frame(minHeight: 52)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 23))
                         TravelToolCards()
                         NavigationLink {
                             VouserSettingsPage()

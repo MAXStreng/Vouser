@@ -31,6 +31,9 @@ final class TripStore {
             DeveloperLog.shared.failure("本机存储", "读取旅行失败", error)
             storageError = "无法读取本机行程，原文件已保留。"
         }
+        Task { @MainActor [weak self] in
+            if let self { CompanionStore.shared.attachTripStore(self) }
+        }
     }
 
     func trip(_ id: UUID) -> Trip? { trips.first { $0.id == id } }
@@ -40,7 +43,7 @@ final class TripStore {
     }
 
     @discardableResult
-    func save(_ trip: Trip, requestPermission: Bool = false, placeFirstInList: Bool = false) -> Bool {
+    func save(_ trip: Trip, requestPermission: Bool = false, placeFirstInList: Bool = false, fromRemoteSync: Bool = false) -> Bool {
         var updated = trips
         if let index = updated.firstIndex(where: { $0.id == trip.id }) {
             updated[index] = trip
@@ -55,6 +58,13 @@ final class TripStore {
         guard persist(updated) else { return false }
         syncNotifications(requestPermission: requestPermission && trip.schedulesAlerts)
         live.update(trips)
+        if !fromRemoteSync, let collab = trip.collaboration, collab.isActive {
+            if collab.role == .owner && trip.isHistorical {
+                CompanionStore.shared.revokeSharedTrip(trip, reason: "archived")
+            } else if collab.role != .view {
+                CompanionStore.shared.syncTripIfShared(trip)
+            }
+        }
         return true
     }
 
@@ -76,10 +86,14 @@ final class TripStore {
     }
 
     @discardableResult
-    func delete(_ id: UUID) -> Bool {
+    func delete(_ id: UUID, fromRemoteSync: Bool = false) -> Bool {
+        let removed = trips.first { $0.id == id }
         guard persist(trips.filter { $0.id != id }) else { return false }
         syncNotifications()
         live.update(trips)
+        if !fromRemoteSync, let removed, let collab = removed.collaboration, collab.isActive, collab.role == .owner {
+            CompanionStore.shared.revokeSharedTrip(removed, reason: "deleted")
+        }
         return true
     }
 

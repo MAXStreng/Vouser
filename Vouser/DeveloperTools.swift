@@ -202,6 +202,15 @@ final class DeveloperLog {
         events.removeAll()
         UserDefaults.standard.removeObject(forKey: key)
     }
+
+    func clear(area: String) {
+        events.removeAll { $0.area == area }
+        if events.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(events) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
 }
 
 private struct DeveloperToolsPage: View {
@@ -294,6 +303,20 @@ private struct DeveloperToolsPage: View {
                 LabeledContent("实时活动", value: store.live.isEnabled ? L("已允许", "Allowed") : L("已关闭", "Off"))
                 LabeledContent("实时活动失败", value: "\(store.live.failedStopIDs.count)")
                 LabeledContent("最近提醒同步", value: store.reminderSyncFailed ? L("有错误", "Failed") : L("暂无错误", "OK"))
+                LabeledContent("AI 日志", value: "\(log.events.filter { $0.area == "Vouser AI" }.count) 条")
+            }
+            Section("AI 诊断") {
+                NavigationLink {
+                    DeveloperAILogPage()
+                } label: {
+                    HStack {
+                        Label("AI 日志", systemImage: "sparkles.rectangle.stack")
+                        Spacer()
+                        Text("\(log.events.filter { $0.area == "Vouser AI" }.count)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             Section("运行日志") {
                 TerminalLogConsole(events: log.events)
@@ -336,6 +359,48 @@ private struct DeveloperToolsPage: View {
         ]
         let events = log.events.map { "\(formatter.string(from: $0.time)) [\($0.area)] \($0.message)" }
         return (summary + ["", "运行日志"] + events).joined(separator: "\n")
+    }
+}
+
+// MARK: - AI Log Page
+
+private struct DeveloperAILogPage: View {
+    @State private var log = DeveloperLog.shared
+    @State private var showClear = false
+
+    private var aiEvents: [DeveloperLog.Event] {
+        log.events.filter { $0.area == "Vouser AI" }
+    }
+
+    private var report: String {
+        let formatter = ISO8601DateFormatter()
+        let header = [
+            "Vouser \(VouserVersion.label) · AI 日志",
+            "生成于 \(formatter.string(from: .now))",
+            "iOS \(UIDevice.current.systemVersion)",
+            "条数 \(aiEvents.count)"
+        ]
+        let lines = aiEvents.map { "\(formatter.string(from: $0.time)) [\($0.area)] \($0.message)" }
+        return (header + [""] + (lines.isEmpty ? ["暂无 AI 日志"] : lines)).joined(separator: "\n")
+    }
+
+    var body: some View {
+        Form {
+            Section("Vouser AI 日志（已脱敏）") {
+                TerminalLogConsole(events: aiEvents)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                    .listRowBackground(Color.clear)
+                ShareLink(item: report) { Label("分享 AI 日志", systemImage: "square.and.arrow.up") }
+                Button("复制 AI 日志", systemImage: "doc.on.doc") { UIPasteboard.general.string = report }
+                Button("清除 AI 日志", systemImage: "trash", role: .destructive) { showClear = true }
+                    .disabled(aiEvents.isEmpty)
+            }
+        }
+        .settingsPage("AI 日志")
+        .alert("清除 AI 日志？", isPresented: $showClear) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) { log.clear(area: "Vouser AI") }
+        }
     }
 }
 

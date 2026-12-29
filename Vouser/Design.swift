@@ -643,6 +643,10 @@ struct TripCover: View {
     var routeTitle: String?
     var routeIcon: String = "map"
     var openRoute: (() -> Void)?
+    var secondaryRouteTitle: String?
+    var secondaryRouteIcon: String = "book.closed.fill"
+    var openSecondaryRoute: (() -> Void)?
+    var onManageCollaboration: (() -> Void)?
 
     private static let photos: NSCache<NSData, UIImage> = {
         let cache = NSCache<NSData, UIImage>()
@@ -687,15 +691,21 @@ struct TripCover: View {
                             .foregroundStyle(hasPhoto ? .white.opacity(0.87) : Palette.muted)
                     }
                     if let openRoute, let routeTitle {
-                        HStack {
+                        HStack(alignment: .bottom) {
                             if let plan = trip.overview, !plan.origin.label.isEmpty, !plan.destination.label.isEmpty {
                                 Text("\(plan.origin.label) → \(plan.destination.label)")
                                     .font(.caption).lineLimit(1)
                                     .foregroundStyle(hasPhoto ? .white : Palette.ink)
                             }
                             Spacer()
-                            Button(routeTitle, systemImage: routeIcon, action: openRoute)
-                                .font(.caption.weight(.semibold)).buttonStyle(.glass)
+                            VStack(alignment: .trailing, spacing: 6) {
+                                if let openSecondaryRoute, let secondaryRouteTitle {
+                                    Button(secondaryRouteTitle, systemImage: secondaryRouteIcon, action: openSecondaryRoute)
+                                        .font(.caption.weight(.semibold)).buttonStyle(.glass)
+                                }
+                                Button(routeTitle, systemImage: routeIcon, action: openRoute)
+                                    .font(.caption.weight(.semibold)).buttonStyle(.glass)
+                            }
                         }
                     }
                     if showsTripInfo { tripInfo }
@@ -734,6 +744,63 @@ struct TripCover: View {
                             .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
                             .padding(.horizontal, 11).padding(.vertical, 7)
                             .glassEffect(.regular, in: .capsule)
+                    }
+                    if let collab = trip.collaboration, collab.isActive {
+                        HStack {
+                            Spacer()
+                            Button {
+                                onManageCollaboration?()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if collab.role == .owner {
+                                        Text(L("共享协作中", "Shared"))
+                                            .font(.caption2.weight(.semibold))
+                                        if !collab.activeCollaborators.isEmpty {
+                                            HStack(spacing: -6) {
+                                                ForEach(collab.activeCollaborators.prefix(3)) { person in
+                                                    Text(String(person.username.prefix(1)).uppercased())
+                                                        .font(.system(size: 9, weight: .bold))
+                                                        .foregroundStyle(.white)
+                                                        .frame(width: 18, height: 18)
+                                                        .background(Palette.accent, in: .circle)
+                                                        .overlay(Circle().stroke(.white, lineWidth: 1))
+                                                }
+                                            }
+                                        }
+                                        if !collab.pendingCollaborators.isEmpty {
+                                            Text("+\(collab.pendingCollaborators.count)")
+                                                .font(.caption2.bold())
+                                                .foregroundStyle(Palette.amber)
+                                        }
+                                    } else {
+                                        Image(systemName: collab.role == .edit ? "person.2.fill" : "eye.fill")
+                                            .font(.caption2)
+                                        Text(L("由 \(collab.ownerUsername) 创建 · \(collab.role.label)",
+                                               "By \(collab.ownerUsername) · \(collab.role.label)"))
+                                            .font(.caption2.weight(.semibold))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .foregroundStyle(Palette.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .glassEffect(.regular.interactive(), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else if !trip.isExample, let onManageCollaboration {
+                        HStack {
+                            Spacer()
+                            Button(action: onManageCollaboration) {
+                                Label(L("分享协作", "Share"), systemImage: "person.badge.plus")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Palette.ink)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .glassEffect(.regular.interactive(), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
                 .padding(14)
