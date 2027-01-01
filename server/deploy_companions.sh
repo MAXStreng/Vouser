@@ -5,7 +5,7 @@ target=/opt/vouser-api
 work=$(mktemp -d "$HOME/vouser-companions.XXXXXXXX")
 cd "$work"
 cat > SHA256SUMS <<'SUMS'
-f9f3db553818559727d3242dd710049e99f74f64b5b83a7980d22da31898a714  vouser_companions.py
+6543dd417dc0d1bda8284e9e4beb4642f7a91ddb61adba2746ff4089cdda6df9  vouser_companions.py
 6675d0116f464a6ca33f4902bbd115a7aa58b43fb60ac51b18075aace66b1b15  vouser_server.py
 86c41fc1e721948fe5bda62658ca0b20a18da9b3b7f49ba04a6272beb9fb075f  test_vouser_companions.py
 SUMS
@@ -35,4 +35,23 @@ sudo -n systemctl restart vouser-api
 curl --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8080/health
 sudo -n systemctl is-active vouser-api
 trap - ERR
+
+# Ensure Nginx accepts 20 MB base64-encoded uploads (~27 MB JSON body) instead of default 1 MB (HTTP 413)
+if command -v nginx >/dev/null 2>&1 && [ -d /etc/nginx/conf.d ]; then
+  ngx_conf=/etc/nginx/conf.d/vouser-upload-limit.conf
+  echo 'client_max_body_size 32m;' | sudo -n tee "$ngx_conf" >/dev/null
+  if sudo -n nginx -t >/dev/null 2>&1; then
+    sudo -n systemctl reload nginx
+    echo 'Nginx client_max_body_size 32m applied'
+  else
+    sudo -n rm -f "$ngx_conf"
+    echo 'WARNING: nginx -t failed with vouser-upload-limit.conf; please check existing client_max_body_size in /etc/nginx/'
+  fi
+  overrides=$(sudo -n grep -rn "client_max_body_size" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null || true)
+  if [ -n "$overrides" ]; then
+    echo "Nginx client_max_body_size entries:"
+    echo "$overrides"
+  fi
+fi
+
 echo 'Vouser Companions & Collab Server OK'

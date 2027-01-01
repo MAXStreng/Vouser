@@ -12,8 +12,9 @@ ONLINE_WINDOW_SECONDS = 90
 
 ALLOWED_EXTENSIONS = {
     ".pdf",
-    ".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif",
-    ".txt", ".md", ".rtf", ".json", ".csv", ".html", ".htm", ".xml",
+    ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".gif",
+    ".txt", ".md", ".markdown", ".rtf", ".json", ".csv", ".tsv",
+    ".html", ".htm", ".xml", ".yaml", ".yml", ".log",
 }
 
 ALLOWED_MIME_PREFIXES = (

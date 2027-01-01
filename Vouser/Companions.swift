@@ -322,6 +322,10 @@ final class CompanionStore {
         guard (200..<300).contains(code) else {
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             let msg = (json?["message"] as? String)?.trimmed
+            if code == 413 && (msg == nil || msg!.isEmpty) {
+                throw AIProblem(L("文件超出服务器单次请求上限（HTTP 413）。请在服务器 Nginx 中配置 client_max_body_size 32m。",
+                                  "File exceeds the server upload limit (HTTP 413). Configure client_max_body_size 32m in Nginx."))
+            }
             throw AIProblem((msg?.isEmpty == false ? msg! : L("请求失败（HTTP \(code)）。", "Request failed (HTTP \(code)).")))
         }
         return data
@@ -843,12 +847,19 @@ final class CompanionStore {
         guard rawData.count <= AIFile.maxBytes else {
             throw AIProblem(L("文件不能超过 20 MB。", "File must be under 20 MB."))
         }
-        let upData = try await apiRequest(path: "api/v1/companions/file/upload", method: "POST", body: [
-            "to_uid": peerUID,
-            "file_name": filename,
-            "mime_type": mimeType,
-            "data_base64": rawData.base64EncodedString()
-        ], timeout: 90)
+        DeveloperLog.shared.record("旅行伙伴", "开始上传文件 name=\(filename) size=\(rawData.count) mime=\(mimeType)")
+        let upData: Data
+        do {
+            upData = try await apiRequest(path: "api/v1/companions/file/upload", method: "POST", body: [
+                "to_uid": peerUID,
+                "file_name": filename,
+                "mime_type": mimeType,
+                "data_base64": rawData.base64EncodedString()
+            ], timeout: 90)
+        } catch {
+            DeveloperLog.shared.failure("旅行伙伴", "上传文件失败 name=\(filename) size=\(rawData.count)", error)
+            throw error
+        }
         guard let upJSON = try JSONSerialization.jsonObject(with: upData) as? [String: Any],
               let fileID = upJSON["file_id"] as? String else {
             throw AIProblem(L("上传文件失败。", "Failed to upload file."))
@@ -1227,6 +1238,7 @@ struct CompanionChatPage: View {
                     if let error {
                         Text(error).font(.footnote).foregroundStyle(Palette.danger)
                             .padding(.top, 4)
+                            .id("chat-error")
                     }
                     Color.clear.frame(height: 1).id("chat-end")
                 }
@@ -1237,6 +1249,13 @@ struct CompanionChatPage: View {
             .onChange(of: messages.count, initial: true) {
                 withAnimation(.easeOut(duration: 0.22)) {
                     proxy.scrollTo("chat-end", anchor: .bottom)
+                }
+            }
+            .onChange(of: error) {
+                if error != nil {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo("chat-error", anchor: .bottom)
+                    }
                 }
             }
             .onChange(of: store.syncRevision) {
@@ -1256,7 +1275,7 @@ struct CompanionChatPage: View {
                     .allowsHitTesting(false)
             }
         }
-        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: DropFileLoader.acceptedTypes, isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }
         .task(id: peer.uid) {
@@ -1299,15 +1318,22 @@ struct CompanionChatPage: View {
         .onDisappear {
             if store.activePeerUID == peer.uid { store.markConversationOpen(nil) }
         }
-        .fileImporter(isPresented: $importingFile, allowedContentTypes: [.item]) { res in
-            do {
-                let url = try res.get()
+        .sheet(isPresented: $importingFile) {
+            NativeDocumentPicker(contentTypes: [.item]) { url in
+                importingFile = false
                 importLocalFile(url)
-            } catch {
-                if (error as NSError).code != NSUserCancelledError {
-                    self.error = error.localizedDescription
-                }
+            } onCancel: {
+                importingFile = false
             }
+            .ignoresSafeArea()
+        }
+        .alert(L("提示", "Notice"), isPresented: Binding(
+            get: { error != nil },
+            set: { if !$0 { error = nil } }
+        )) {
+            Button(L("好", "OK"), role: .cancel) {}
+        } message: {
+            Text(error ?? "")
         }
         .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in
@@ -1561,62 +1587,35 @@ struct CompanionChatPage: View {
     }
 
     private func importLocalFile(_ url: URL) {
-        let granted = url.startAccessingSecurityScopedResource()
-        // Copy safely to a temp file immediately while the security-scoped URL is accessible.
-        let ext = url.pathExtension
-        let tempCopy = FileManager.default.temporaryDirectory
-            .appending(path: "vouser-send-\(UUID().uuidString)" + (ext.isEmpty ? "" : ".\(ext)"))
-        var copied = false
-        var coordError: NSError?
-        var copyError: Error?
-        let coordinator = NSFileCoordinator()
-        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
+        error = nil
+        sending = true
+        Task {
             do {
-                let info = try? readURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-                if info?.isDirectory == true {
-                    copyError = AIProblem(L("暂不支持直接发送文件夹。", "Folders are not supported."))
-                    return
-                }
-                if let size = info?.fileSize, size > AIFile.maxBytes {
-                    copyError = AIProblem(L("请选择不超过 20 MB 的文件。", "Choose a file up to 20 MB."))
-                    return
-                }
-                try FileManager.default.copyItem(at: readURL, to: tempCopy)
-                copied = true
+                let copied = try await AIFile.copyToTemp(url)
+                sendTempFile(copied.url, displayName: copied.name)
             } catch {
-                copyError = error
+                sending = false
+                DeveloperLog.shared.failure("旅行伙伴", "导入文件失败", error)
+                self.error = error.localizedDescription
             }
         }
-        if granted { url.stopAccessingSecurityScopedResource() }
-        if let err = copyError ?? coordError {
-            try? FileManager.default.removeItem(at: tempCopy)
-            self.error = err.localizedDescription
-            return
-        }
-        guard copied else {
-            self.error = L("无法读取所选文件。", "Could not read selected file.")
-            return
-        }
-        let originalName = url.lastPathComponent
-        sendTempFile(tempCopy, displayName: originalName)
     }
 
     private func sendTempFile(_ tempURL: URL, displayName: String) {
-        let ext = (displayName as NSString).pathExtension.lowercased()
-        let allowedExts: Set<String> = [
-            "pdf", "jpg", "jpeg", "png", "heic", "webp", "gif",
-            "txt", "md", "rtf", "json", "csv", "html", "htm", "xml"
-        ]
-        let type = UTType(filenameExtension: ext)
-        let allowedUTTypes: [UTType] = [.pdf, .image, .text, .plainText, .utf8PlainText, .rtf, .json, .commaSeparatedText, .html, .xml]
-        let typeOK = allowedExts.contains(ext) || (type.map { t in allowedUTTypes.contains { t.conforms(to: $0) } } ?? false)
-        guard typeOK else {
+        let type = UTType(filenameExtension: (displayName as NSString).pathExtension)
+        guard AIFile.isSupported(filename: displayName, type: type) else {
             try? FileManager.default.removeItem(at: tempURL)
-            self.error = L("仅支持常见的 PDF、图片或文本文件（≤20 MB）。", "Only common PDF, image or text files (≤20 MB) are supported.")
+            sending = false
+            let msg = AIFile.unsupportedMessage(for: displayName)
+            DeveloperLog.shared.record("旅行伙伴", "不支持的文件格式 name=\(displayName)")
+            self.error = msg
             return
         }
         Task {
-            defer { try? FileManager.default.removeItem(at: tempURL) }
+            defer {
+                try? FileManager.default.removeItem(at: tempURL)
+                sending = false
+            }
             do {
                 let data = try Data(contentsOf: tempURL)
                 guard !data.isEmpty else {
@@ -1627,10 +1626,9 @@ struct CompanionChatPage: View {
                     self.error = L("请选择不超过 20 MB 的文件。", "Choose a file up to 20 MB.")
                     return
                 }
-                let mime = type?.preferredMIMEType ?? "application/octet-stream"
-                let kind: CompanionMessage.Kind = (type?.conforms(to: .image) == true) ? .image : .file
+                let mime = AIFile.preferredMIMEType(for: displayName, type: type)
+                let kind: CompanionMessage.Kind = AIFile.isImage(filename: displayName, type: type) ? .image : .file
                 sending = true
-                defer { sending = false }
                 try await store.sendFile(data: data, filename: displayName, mimeType: mime, kind: kind, to: peer.uid)
             } catch {
                 self.error = error.localizedDescription
@@ -1639,31 +1637,18 @@ struct CompanionChatPage: View {
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first else { return false }
-        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            provider.loadFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { tempURL, _ in
-                guard let tempURL else { return }
-                let name = tempURL.lastPathComponent
-                let ext = tempURL.pathExtension
-                let copyURL = FileManager.default.temporaryDirectory
-                    .appending(path: "vouser-drop-\(UUID().uuidString)" + (ext.isEmpty ? "" : ".\(ext)"))
-                do {
-                    try FileManager.default.copyItem(at: tempURL, to: copyURL)
-                    Task { @MainActor in
-                        sendTempFile(copyURL, displayName: name)
-                    }
-                } catch {
-                    Task { @MainActor in
-                        self.error = L("无法读取拖入的文件。", "Could not read dropped file.")
-                    }
+        DropFileLoader.load(
+            providers,
+            onFile: { copyURL, displayName in
+                error = nil
+                sending = true
+                sendTempFile(copyURL, displayName: displayName)
+            },
+            onImage: { image in
+                guard let data = image.jpegData(compressionQuality: 0.85) else {
+                    self.error = L("无法读取拖入的图片。", "Could not read dropped image.")
+                    return
                 }
-            }
-            return true
-        }
-        if provider.canLoadObject(ofClass: UIImage.self) {
-            provider.loadObject(ofClass: UIImage.self) { object, _ in
-                guard let image = object as? UIImage,
-                      let data = image.jpegData(compressionQuality: 0.85) else { return }
                 let name = "photo_\(Int(Date().timeIntervalSince1970)).jpg"
                 Task { @MainActor in
                     sending = true
@@ -1674,10 +1659,12 @@ struct CompanionChatPage: View {
                         self.error = error.localizedDescription
                     }
                 }
+            },
+            onError: { message in
+                DeveloperLog.shared.record("旅行伙伴", "拖拽文件失败: \(message)")
+                self.error = message
             }
-            return true
-        }
-        return false
+        )
     }
 }
 

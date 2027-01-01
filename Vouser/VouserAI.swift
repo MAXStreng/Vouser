@@ -492,51 +492,36 @@ struct VouserAIPage: View {
             }
             Button(L("取消", "Cancel"), role: .cancel) {}
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
-            do {
-                let url = try result.get()
+        .sheet(isPresented: $importing) {
+            NativeDocumentPicker(contentTypes: [.item]) { url in
+                importing = false
                 read { try await AIFile.read(url) }
-            } catch {
-                if (error as NSError).code != NSUserCancelledError {
-                    withAnimation(motion) { self.error = error.localizedDescription }
-                }
+            } onCancel: {
+                importing = false
             }
+            .ignoresSafeArea()
         }
-        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                provider.loadFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { tempURL, _ in
-                    guard let tempURL else { return }
-                    let ext = tempURL.pathExtension
-                    let copyURL = FileManager.default.temporaryDirectory
-                        .appending(path: "vouser-ai-drop-\(UUID().uuidString)" + (ext.isEmpty ? "" : ".\(ext)"))
-                    do {
-                        try FileManager.default.copyItem(at: tempURL, to: copyURL)
-                        Task { @MainActor in
-                            read {
-                                defer { try? FileManager.default.removeItem(at: copyURL) }
-                                return try await AIFile.read(copyURL)
-                            }
-                        }
-                    } catch {
-                        Task { @MainActor in
-                            withAnimation(motion) { self.error = L("无法读取拖入的文件。", "Could not read dropped file.") }
-                        }
+        .onDrop(of: DropFileLoader.acceptedTypes, isTargeted: $isDropTargeted) { providers in
+            DropFileLoader.load(
+                providers,
+                onFile: { copyURL, displayName in
+                    read {
+                        defer { try? FileManager.default.removeItem(at: copyURL) }
+                        return try await AIFile.read(copyURL, displayName: displayName)
                     }
-                }
-                return true
-            }
-            if provider.canLoadObject(ofClass: UIImage.self) {
-                provider.loadObject(ofClass: UIImage.self) { object, _ in
-                    guard let image = object as? UIImage,
-                          let data = image.jpegData(compressionQuality: 0.85) else { return }
-                    Task { @MainActor in
-                        read { try await AIFile.extract(data, type: .image, name: L("拖入图片", "Dropped Image")) }
+                },
+                onImage: { image in
+                    guard let data = image.jpegData(compressionQuality: 0.85) else {
+                        withAnimation(motion) { self.error = L("无法读取拖入的图片。", "Could not read dropped image.") }
+                        return
                     }
+                    read { try await AIFile.extract(data, type: .image, name: L("拖入图片", "Dropped Image") + ".jpg") }
+                },
+                onError: { message in
+                    DeveloperLog.shared.record("Vouser AI", "拖拽文件失败: \(message)")
+                    withAnimation(motion) { self.error = message }
                 }
-                return true
-            }
-            return false
+            )
         }
         .onChange(of: photo) {
             guard let photo else { return }
@@ -1226,7 +1211,12 @@ struct VouserAIPage: View {
                     attachment = file
                     reviewing = true
                 }
-            } catch { if !Task.isCancelled { withAnimation(motion) { self.error = error.localizedDescription } } }
+            } catch {
+                if !Task.isCancelled {
+                    DeveloperLog.shared.failure("Vouser AI", "文件读取失败", error)
+                    withAnimation(motion) { self.error = error.localizedDescription }
+                }
+            }
         }
     }
 
