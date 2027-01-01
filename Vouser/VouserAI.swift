@@ -1242,8 +1242,10 @@ struct VouserAIPage: View {
         let document = attachment?.text
         let prior = messages
         let thread = active
-        let canAutoSearch = useMember ? (status?.search == true) : (provider.api == .responses)
-        let shouldAutoSearch = !search && canAutoSearch && AIMessage.needsWebSearch(question)
+        let wantsAutoSearch = !search && AIMessage.needsWebSearch(question)
+        let knownCanAutoSearch = useMember ? (status?.search == true) : (provider.api == .responses)
+        let shouldAutoSearch = wantsAutoSearch && knownCanAutoSearch
+        let needsStatusCheckForSearch = useMember && wantsAutoSearch && status == nil
         let effectiveSearch = search || shouldAutoSearch
         let labels = [
             attachment?.name,
@@ -1255,7 +1257,7 @@ struct VouserAIPage: View {
         let isPlanning = context != nil || AIMessage.planning(question)
         var stepTitles = [L("理解", "Understand")]
         if useMember { stepTitles.append(L("审核", "Review")) }
-        if effectiveSearch { stepTitles.append(L("检索", "Search")) }
+        if effectiveSearch || needsStatusCheckForSearch { stepTitles.append(L("检索", "Search")) }
         stepTitles.append(L("生成", "Generate"))
         if isPlanning { stepTitles.append(L("定位", "Locate")) }
 
@@ -1272,19 +1274,6 @@ struct VouserAIPage: View {
         draft = ""
         currentLocationText = nil
         let requestID = proxy != nil ? UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") : nil
-        if let requestID {
-            DeveloperLog.shared.record("Vouser AI", "发起会员请求 id=\(String(requestID.prefix(8))) search=\(effectiveSearch) autoSearch=\(shouldAutoSearch) planning=\(isPlanning) doc=\(document != nil)")
-            savePendingJob(PendingMemberJob(
-                requestID: requestID,
-                conversationID: thread,
-                question: question,
-                search: effectiveSearch,
-                document: document != nil,
-                itinerary: context != nil,
-                planning: isPlanning,
-                started: Date()
-            ))
-        }
         beginBackgroundExecution()
         work = Task {
             defer {
@@ -1292,6 +1281,33 @@ struct VouserAIPage: View {
                 endBackgroundExecution()
             }
             do {
+                var activeSearch = effectiveSearch
+                var activeAutoSearch = shouldAutoSearch
+                if needsStatusCheckForSearch {
+                    if let fetched = try? await AIMemberProxy.current.status() {
+                        status = fetched
+                        if fetched.search {
+                            activeSearch = true
+                            activeAutoSearch = true
+                            withAnimation(motion) {
+                                progress.stage = L("已自动开启联网检索", "Auto-enabled web search")
+                            }
+                        }
+                    }
+                }
+                if let requestID {
+                    DeveloperLog.shared.record("Vouser AI", "发起会员请求 id=\(String(requestID.prefix(8))) search=\(activeSearch) autoSearch=\(activeAutoSearch) planning=\(isPlanning) doc=\(document != nil)")
+                    savePendingJob(PendingMemberJob(
+                        requestID: requestID,
+                        conversationID: thread,
+                        question: question,
+                        search: activeSearch,
+                        document: document != nil,
+                        itinerary: context != nil,
+                        planning: isPlanning,
+                        started: Date()
+                    ))
+                }
                 let generateIndex = max(0, stepTitles.firstIndex(of: L("生成", "Generate")) ?? (stepTitles.count - 1))
                 let locateIndex = stepTitles.firstIndex(of: L("定位", "Locate"))
                 var reply = try await provider.ask(
@@ -1299,7 +1315,7 @@ struct VouserAIPage: View {
                     history: prior,
                     context: context,
                     document: document,
-                    search: effectiveSearch,
+                    search: activeSearch,
                     member: proxy,
                     requestID: requestID
                 ) { stage, detail in
@@ -1345,7 +1361,7 @@ struct VouserAIPage: View {
                     try Task.checkCancellation()
                     guard thread == active else { return }
                 }
-                reply.prepare(question: question, document: document != nil, itinerary: context != nil, search: effectiveSearch)
+                reply.prepare(question: question, document: document != nil, itinerary: context != nil, search: activeSearch)
                 DeveloperLog.shared.record("Vouser AI", "回复完成 mode=\(proxy != nil ? "member" : "custom") sources=\(reply.sources.count) trip=\(reply.trip != nil) charged=\(reply.charged.map(String.init) ?? "nil") fallback=\(reply.searchFallback == true)")
                 withAnimation(motion) {
                     messages.append(reply)

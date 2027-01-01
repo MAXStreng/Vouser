@@ -302,14 +302,21 @@ private actor WorldwidePlaceSearch {
                 || (!nativeCountry.isEmpty && local.localizedCaseInsensitiveContains(nativeCountry)) {
                 naturalQuery = local
             } else {
+                let hasHangul = local.range(of: "\\p{Hangul}", options: .regularExpression) != nil
+                let hasKana = local.range(of: "[\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil
+                let hasHan = local.range(of: "\\p{Han}", options: .regularExpression) != nil
                 let isASCII = local.unicodeScalars.allSatisfy(\.isASCII)
                 let suffix: String
                 if isASCII && !enCountry.isEmpty {
                     suffix = enCountry
+                } else if (hasHangul || hasKana) && !nativeCountry.isEmpty {
+                    suffix = nativeCountry
+                } else if hasHan && !zhCountry.isEmpty {
+                    suffix = zhCountry
                 } else if !nativeCountry.isEmpty {
                     suffix = nativeCountry
                 } else {
-                    suffix = zhCountry
+                    suffix = enCountry.isEmpty ? zhCountry : enCountry
                 }
                 naturalQuery = suffix.isEmpty ? local : "\(local) \(suffix)"
             }
@@ -3060,6 +3067,8 @@ enum AIPlaceResolver {
             }
         }
 
+        let summaryInfo = summary(for: trip)
+        DeveloperLog.shared.record("Vouser AI", "定位完成 \(summaryInfo.resolved)/\(summaryInfo.total) destination=\(trip.destination) country=\(destinationCountry.isEmpty ? "auto" : destinationCountry)")
         return trip
     }
 
@@ -3161,10 +3170,11 @@ enum AIPlaceResolver {
             queries.append(clean)
         }
 
-        // 1. Official local/English name from AI plan
+        // 1. Official local/English name from AI plan (never glue mismatched Chinese ctx onto Hangul/Kana/Latin!)
         if !searchName.isEmpty {
             appendQuery(searchName)
-            if !isTransportEndpoint && !ctx.isEmpty && !searchName.localizedCaseInsensitiveContains(ctx) {
+            let sameScript = sharesMajorScript(searchName, ctx)
+            if !isTransportEndpoint && !ctx.isEmpty && sameScript && !searchName.localizedCaseInsensitiveContains(ctx) {
                 appendQuery("\(searchName) \(ctx)")
             }
         }
@@ -3178,12 +3188,18 @@ enum AIPlaceResolver {
                 appendQuery(part)
             }
             appendQuery(name)
-            if !isTransportEndpoint && !ctx.isEmpty && !name.localizedCaseInsensitiveContains(ctx) {
+            if !isTransportEndpoint && !ctx.isEmpty && sharesMajorScript(name, ctx) && !name.localizedCaseInsensitiveContains(ctx) {
                 appendQuery("\(name) \(ctx)")
             }
         }
         if !address.isEmpty && address != name {
             appendQuery(address)
+            // Also try simplified road/district segments when a long street address misses exact house numbers
+            let segments = address.split(separator: ",").map { String($0).trimmed }.filter { !$0.isEmpty }
+            if segments.count >= 3 {
+                appendQuery(segments.dropFirst().prefix(2).joined(separator: ", "))
+                appendQuery(segments.prefix(2).joined(separator: ", "))
+            }
         }
         if !name.isEmpty && !address.isEmpty && !address.localizedCaseInsensitiveContains(name) {
             appendQuery("\(name) \(address)")
@@ -3285,24 +3301,45 @@ enum AIPlaceResolver {
                 return merged(original: place, resolved: best)
             }
         }
+        DeveloperLog.shared.record("Vouser AI", "未能定位 name=\(name) local=\(searchName) addr=\(address) region=\(targetRegion) tried=\(queries.prefix(4).joined(separator: "|"))")
         return place
+    }
+
+    private static func sharesMajorScript(_ a: String, _ b: String) -> Bool {
+        let aHangul = a.range(of: "\\p{Hangul}", options: .regularExpression) != nil
+        let bHangul = b.range(of: "\\p{Hangul}", options: .regularExpression) != nil
+        if aHangul || bHangul { return aHangul && bHangul }
+        let aKana = a.range(of: "[\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil
+        let bKana = b.range(of: "[\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil
+        if aKana || bKana { return aKana && bKana }
+        let aASCII = a.unicodeScalars.allSatisfy(\.isASCII)
+        let bASCII = b.unicodeScalars.allSatisfy(\.isASCII)
+        if aASCII || bASCII { return aASCII && bASCII }
+        return true
     }
 
     private static func extractAlternateSearchNames(from notes: String) -> [String] {
         guard !notes.trimmed.isEmpty else { return [] }
         var results: [String] = []
-        // Extract explicit Hangul runs (e.g., 협재해수욕장) or Kana/Japanese runs
-        let hangulPattern = "[\\p{Hangul}][\\p{Hangul}\\s0-9\\-]{1,32}"
-        if let regex = try? NSRegularExpression(pattern: hangulPattern) {
-            let range = NSRange(notes.startIndex..., in: notes)
-            for match in regex.matches(in: notes, range: range).prefix(3) {
-                if let r = Range(match.range, in: notes) {
-                    let s = String(notes[r]).trimmed
-                    if s.count >= 2 { results.append(s) }
+        let patterns = [
+            "[\\p{Hangul}][\\p{Hangul}\\s0-9\\-]{1,32}",
+            "[\\p{Hiragana}\\p{Katakana}\\p{Han}][\\p{Hiragana}\\p{Katakana}\\p{Han}\\s0-9\\-]{1,24}"
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(notes.startIndex..., in: notes)
+                for match in regex.matches(in: notes, range: range).prefix(3) {
+                    if let r = Range(match.range, in: notes) {
+                        let s = String(notes[r]).trimmed
+                        let isPureHangulOrKana = s.range(of: "[\\p{Hangul}\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil
+                        if isPureHangulOrKana && s.count >= 2 && !results.contains(s) {
+                            results.append(s)
+                        }
+                    }
                 }
             }
         }
-        return results
+        return Array(results.prefix(4))
     }
 
     private static func splitBilingualName(_ raw: String) -> [String] {

@@ -37,13 +37,18 @@ struct AIPlan: Decodable {
     For a request to plan, create or convert a trip, ask for missing travel dates or destination first.
     Once known, give a short summary and append exactly one fenced json block, no comments:
     ```json
-    {"title":"Kyoto","destination":"Kyoto","localDestination":"京都市","start":"2027-04-02","end":"2027-04-04","zone":"Asia/Tokyo","stops":[{"date":"2027-04-02","time":"09:00","kind":"sight","title":"Visit temple","place":"Kiyomizu-dera","localPlace":"清水寺","address":"Higashiyama, Kyoto","notes":"..."}]}
+    {"title":"Kyoto","destination":"Kyoto","localDestination":"京都市","start":"2027-04-02","end":"2027-04-04","zone":"Asia/Tokyo","stops":[{"date":"2027-04-02","time":"09:00","kind":"sight","title":"Visit temple","place":"Kiyomizu-dera","localPlace":"清水寺","address":"1-294 Kiyomizu, Higashiyama Ward, Kyoto","notes":"..."}]}
     ```
     Use actual requested dates, ISO yyyy-MM-dd, local HH:mm or null, IANA zone (override per stop with zone if needed).
-    Include optional localDestination and localPlace with the official local-language or English name for map lookup when different from the display language (for example, in South Korea put Hangul like "협재해수욕장" or "성산일출봉" directly in localPlace — never put search names only in notes).
+    CRITICAL FOR MAP GEOCODING:
+    - Every sight, dining, hotel, event, transit and flight stop MUST name a REAL, SPECIFIC, well-known searchable venue, landmark, market, beach, restaurant, cafe or hotel.
+    - NEVER use generic placeholders like "当地餐馆", "济州市区", "海边散步", "附近餐厅", "local restaurant", or "downtown area" as place! Pick a concrete famous/well-rated venue and remind the user in notes to verify hours/availability.
+    - Put the clean display name (in the user's language, NO mixed bilingual suffix) in "place".
+    - Put the official local-language name (e.g. Hangul in South Korea like "협재해수욕장", "성산일출봉", "동문재래시장", "숙성도"; Japanese in Japan like "清水寺"; official English elsewhere) directly in "localDestination" and "localPlace". NEVER put map search names only in "notes".
+    - Fill "address" with the real street/road or district+city address (verify via web search when available; never leave address empty when the city/district is known).
     kind: sight, dining, hotel, event, custom, transit or flight. For transit/flight place is origin,
     include destination, optional localDestination, destinationAddress and service, and mode: driving, rail, flight, coach, ferry or walking.
-    Never invent reservations, exact addresses or confirmed schedules. Keep uncertain information in notes.
+    Never invent confirmed reservations or ticket numbers. Keep uncertain opening hours/prices in notes.
     For changes return the full revised plan. Do not output JSON for normal questions or advice.
     """
 
