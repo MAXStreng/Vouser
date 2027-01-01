@@ -667,52 +667,19 @@ struct TripCover: View {
 
     var body: some View {
         let _ = LanguageManager.shared.current
-        GeometryReader { proxy in
-            ZStack(alignment: .bottomLeading) {
-                cover.frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped().accessibilityHidden(true)
-                if hasPhoto {
-                    LinearGradient(colors: [Color.black.opacity(0.26), .clear,
-                                            .clear, Color(red: 0.09, green: 0.10, blue: 0.22).opacity(0.84)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    if !trip.destination.isEmpty {
-                        Label(trip.destination, systemImage: "location.fill")
-                            .font(.subheadline.weight(.medium)).foregroundStyle(hasPhoto ? .white : Palette.accent)
-                    }
-                    Text(trip.title.trimmed.isEmpty ? L("你的旅行", "Your Trip") : trip.title)
-                        .font(.system(.title, design: .rounded, weight: .semibold))
-                        .foregroundStyle(hasPhoto ? .white : Palette.ink)
-                        .lineLimit(2).minimumScaleFactor(0.72)
-                        .accessibilityAddTraits(.isHeader)
-                    if showDates {
-                        Text(trip.dateRange).font(.footnote.weight(.medium))
-                            .foregroundStyle(hasPhoto ? .white.opacity(0.87) : Palette.muted)
-                    }
-                    if let openRoute, let routeTitle {
-                        HStack(alignment: .bottom) {
-                            if let plan = trip.overview, !plan.origin.label.isEmpty, !plan.destination.label.isEmpty {
-                                Text("\(plan.origin.label) → \(plan.destination.label)")
-                                    .font(.caption).lineLimit(1)
-                                    .foregroundStyle(hasPhoto ? .white : Palette.ink)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 6) {
-                                if let openSecondaryRoute, let secondaryRouteTitle {
-                                    Button(secondaryRouteTitle, systemImage: secondaryRouteIcon, action: openSecondaryRoute)
-                                        .font(.caption.weight(.semibold)).buttonStyle(.glass)
-                                }
-                                Button(routeTitle, systemImage: routeIcon, action: openRoute)
-                                    .font(.caption.weight(.semibold)).buttonStyle(.glass)
-                            }
-                        }
-                    }
-                    if showsTripInfo { tripInfo }
-                }
-                .padding(20)
+        let baseHeight: CGFloat = height == 226 || height == 172 ? max(height, standardHeight * (height / 226)) : height
+        ZStack {
+            cover
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .accessibilityHidden(true)
+            if hasPhoto {
+                LinearGradient(colors: [Color.black.opacity(0.32), .clear,
+                                        Color(red: 0.09, green: 0.10, blue: 0.22).opacity(0.86)],
+                               startPoint: .top, endPoint: .bottom)
             }
-            .overlay(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 10) {
+                // Top row: progress bar, example tag, and collaboration badge (never overlaps title or edit button)
                 VStack(alignment: .leading, spacing: 8) {
                     if let progress {
                         HStack(spacing: 9) {
@@ -739,74 +706,81 @@ struct TripCover: View {
                         .accessibilityLabel("旅行进度")
                         .accessibilityValue("\(Int(progress * 100))%")
                     }
-                    if trip.isExample {
-                        Label("示例旅行", systemImage: "sparkle")
-                            .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
-                            .padding(.horizontal, 11).padding(.vertical, 7)
-                            .glassEffect(.regular, in: .capsule)
-                    }
-                    if let collab = trip.collaboration, collab.isActive {
-                        HStack {
-                            Spacer()
-                            Button {
-                                onManageCollaboration?()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if collab.role == .owner {
-                                        Text(L("共享协作中", "Shared"))
-                                            .font(.caption2.weight(.semibold))
-                                        if !collab.activeCollaborators.isEmpty {
-                                            HStack(spacing: -6) {
-                                                ForEach(collab.activeCollaborators.prefix(3)) { person in
-                                                    Text(String(person.username.prefix(1)).uppercased())
-                                                        .font(.system(size: 9, weight: .bold))
-                                                        .foregroundStyle(.white)
-                                                        .frame(width: 18, height: 18)
-                                                        .background(Palette.accent, in: .circle)
-                                                        .overlay(Circle().stroke(.white, lineWidth: 1))
-                                                }
-                                            }
-                                        }
-                                        if !collab.pendingCollaborators.isEmpty {
-                                            Text("+\(collab.pendingCollaborators.count)")
-                                                .font(.caption2.bold())
-                                                .foregroundStyle(Palette.amber)
-                                        }
-                                    } else {
-                                        Image(systemName: collab.role == .edit ? "person.2.fill" : "eye.fill")
-                                            .font(.caption2)
-                                        Text(L("由 \(collab.ownerUsername) 创建 · \(collab.role.label)",
-                                               "By \(collab.ownerUsername) · \(collab.role.label)"))
-                                            .font(.caption2.weight(.semibold))
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .foregroundStyle(Palette.ink)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .glassEffect(.regular.interactive(), in: .capsule)
-                            }
-                            .buttonStyle(.plain)
+                    HStack(spacing: 8) {
+                        if trip.isExample {
+                            Label("示例旅行", systemImage: "sparkle")
+                                .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
+                                .padding(.horizontal, 11).padding(.vertical, 6)
+                                .glassEffect(.regular, in: .capsule)
                         }
-                    } else if !trip.isExample, let onManageCollaboration {
-                        HStack {
-                            Spacer()
+                        if progress != nil {
+                            Spacer(minLength: 0)
+                        }
+                        if let collab = trip.collaboration, collab.isActive {
+                            collaborationPill(collab)
+                        } else if progress != nil, !trip.isExample, let onManageCollaboration {
                             Button(action: onManageCollaboration) {
                                 Label(L("分享协作", "Share"), systemImage: "person.badge.plus")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(Palette.ink)
                                     .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
+                                    .padding(.vertical, 6)
                                     .glassEffect(.regular.interactive(), in: .capsule)
                             }
                             .buttonStyle(.plain)
                         }
+                        if progress == nil {
+                            Spacer(minLength: 48)
+                        }
                     }
                 }
-                .padding(14)
+
+                Spacer(minLength: 14)
+
+                // Bottom row: destination, title, dates + right-side quick buttons
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !trip.destination.isEmpty {
+                            Label(trip.destination, systemImage: "location.fill")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(hasPhoto ? .white : Palette.accent)
+                                .lineLimit(1)
+                        }
+                        Text(trip.title.trimmed.isEmpty ? L("你的旅行", "Your Trip") : trip.title)
+                            .font(.system(.title, design: .rounded, weight: .semibold))
+                            .foregroundStyle(hasPhoto ? .white : Palette.ink)
+                            .lineLimit(2).minimumScaleFactor(0.72)
+                            .accessibilityAddTraits(.isHeader)
+                        if showDates {
+                            Text(trip.dateRange).font(.footnote.weight(.medium))
+                                .foregroundStyle(hasPhoto ? .white.opacity(0.87) : Palette.muted)
+                        }
+                        if let plan = trip.overview, openRoute != nil,
+                           !plan.origin.label.isEmpty, !plan.destination.label.isEmpty {
+                            Text("\(plan.origin.label) → \(plan.destination.label)")
+                                .font(.caption).lineLimit(1)
+                                .foregroundStyle(hasPhoto ? .white : Palette.ink)
+                        }
+                        if showsTripInfo { tripInfo }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let openRoute, let routeTitle {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            if let openSecondaryRoute, let secondaryRouteTitle {
+                                Button(secondaryRouteTitle, systemImage: secondaryRouteIcon, action: openSecondaryRoute)
+                                    .font(.caption.weight(.semibold)).buttonStyle(.glass)
+                            }
+                            Button(routeTitle, systemImage: routeIcon, action: openRoute)
+                                .font(.caption.weight(.semibold)).buttonStyle(.glass)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
             }
+            .padding(16)
         }
-        .frame(height: height == 226 || height == 172 ? max(height, standardHeight * (height / 226)) : height)
+        .frame(minHeight: baseHeight)
         .clipShape(.rect(cornerRadius: 32, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 32, style: .continuous)
@@ -814,6 +788,52 @@ struct TripCover: View {
                 .allowsHitTesting(false)
         }
         .travelPanel(radius: 32)
+    }
+
+    @ViewBuilder
+    private func collaborationPill(_ collab: TripCollaborationMeta) -> some View {
+        let content = HStack(spacing: 6) {
+            if collab.role == .owner {
+                Text(L("共享协作中", "Shared"))
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
+                if !collab.activeCollaborators.isEmpty {
+                    HStack(spacing: -6) {
+                        ForEach(collab.activeCollaborators.prefix(3)) { person in
+                            Text(String(person.username.prefix(1)).uppercased())
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 18, height: 18)
+                                .background(Palette.accent, in: .circle)
+                                .overlay(Circle().stroke(.white, lineWidth: 1))
+                        }
+                    }
+                }
+                if !collab.pendingCollaborators.isEmpty {
+                    Text("+\(collab.pendingCollaborators.count)")
+                        .font(.caption2.bold())
+                        .foregroundStyle(Palette.amber)
+                }
+            } else {
+                Image(systemName: collab.role == .edit ? "person.2.fill" : "eye.fill")
+                    .font(.caption2)
+                Text(L("由 \(collab.ownerUsername) 创建 · \(collab.role.label)",
+                       "By \(collab.ownerUsername) · \(collab.role.label)"))
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .glassEffect(.regular.interactive(), in: .capsule)
+
+        if let onManageCollaboration {
+            Button(action: onManageCollaboration) { content }
+                .buttonStyle(.plain)
+        } else {
+            content
+        }
     }
 
     @ViewBuilder

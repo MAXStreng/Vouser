@@ -3114,6 +3114,7 @@ enum AIPlaceResolver {
             if !candidate.query.isEmpty {
                 let resolved = await resolvePlace(
                     candidate,
+                    extraHints: extractAlternateSearchNames(from: stop.notes),
                     region: region,
                     context: context,
                     biasRegion: biasRegion,
@@ -3135,6 +3136,7 @@ enum AIPlaceResolver {
     @MainActor
     private static func resolvePlace(
         _ place: TravelPlace,
+        extraHints: [String] = [],
         region: String,
         context: String,
         biasRegion: MKCoordinateRegion?,
@@ -3159,13 +3161,22 @@ enum AIPlaceResolver {
             queries.append(clean)
         }
 
+        // 1. Official local/English name from AI plan
         if !searchName.isEmpty {
             appendQuery(searchName)
             if !isTransportEndpoint && !ctx.isEmpty && !searchName.localizedCaseInsensitiveContains(ctx) {
                 appendQuery("\(searchName) \(ctx)")
             }
         }
+        // 2. Any Hangul / Kana / official search hint embedded in stop notes (e.g. "地图搜索可使用 협재해수욕장")
+        for hint in extraHints {
+            appendQuery(hint)
+        }
+        // 3. Split bilingual names like "挟才海水浴场 Hyeopjae Beach" into separate foreign and Chinese queries
         if !name.isEmpty {
+            for part in splitBilingualName(name) {
+                appendQuery(part)
+            }
             appendQuery(name)
             if !isTransportEndpoint && !ctx.isEmpty && !name.localizedCaseInsensitiveContains(ctx) {
                 appendQuery("\(name) \(ctx)")
@@ -3275,6 +3286,46 @@ enum AIPlaceResolver {
             }
         }
         return place
+    }
+
+    private static func extractAlternateSearchNames(from notes: String) -> [String] {
+        guard !notes.trimmed.isEmpty else { return [] }
+        var results: [String] = []
+        // Extract explicit Hangul runs (e.g., 협재해수욕장) or Kana/Japanese runs
+        let hangulPattern = "[\\p{Hangul}][\\p{Hangul}\\s0-9\\-]{1,32}"
+        if let regex = try? NSRegularExpression(pattern: hangulPattern) {
+            let range = NSRange(notes.startIndex..., in: notes)
+            for match in regex.matches(in: notes, range: range).prefix(3) {
+                if let r = Range(match.range, in: notes) {
+                    let s = String(notes[r]).trimmed
+                    if s.count >= 2 { results.append(s) }
+                }
+            }
+        }
+        return results
+    }
+
+    private static func splitBilingualName(_ raw: String) -> [String] {
+        var parts: [String] = []
+        // Extract pure Latin/English suffix or phrase (e.g. "Hyeopjae Beach")
+        let latinPattern = "[A-Za-z][A-Za-z0-9'&\\-\\s]{2,40}"
+        if let regex = try? NSRegularExpression(pattern: latinPattern) {
+            let range = NSRange(raw.startIndex..., in: raw)
+            for match in regex.matches(in: raw, range: range) {
+                if let r = Range(match.range, in: raw) {
+                    let s = String(raw[r]).trimmed
+                    if s.count >= 3 && s != raw { parts.append(s) }
+                }
+            }
+        }
+        // Extract pure CJK portion without Latin suffix
+        let stripped = raw.replacingOccurrences(of: latinPattern, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "()", with: "")
+            .trimmed
+        if !stripped.isEmpty && stripped != raw {
+            parts.append(stripped)
+        }
+        return parts
     }
 
     private static func bestMatch(

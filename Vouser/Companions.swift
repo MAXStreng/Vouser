@@ -630,6 +630,37 @@ final class CompanionStore {
         updated.collaboration = meta
         attachedTripStore?.save(updated, fromRemoteSync: true)
         TravelLedgerStore.shared.ensureCollaborators(meta.activeCollaborators, in: trip.id)
+
+        // Immediately record the outgoing trip_card bubble in the sender's local chat history!
+        let sentTo = (json["sent_to"] as? [String]) ?? recipientUIDs
+        let payload = CompanionTripCardPayload(
+            shareID: meta.shareID,
+            tripID: trip.id.uuidString,
+            title: trip.title,
+            destination: trip.destination,
+            dateRange: trip.dateRange,
+            ownerUID: meta.ownerUID,
+            ownerUsername: meta.ownerUsername
+        )
+        if let payloadData = try? encoder.encode(payload),
+           let payloadText = String(data: payloadData, encoding: .utf8) {
+            let nowSec = Int(Date().timeIntervalSince1970)
+            for peerUID in sentTo where peerUID != currentUID {
+                let cardMsg = CompanionMessage(
+                    id: UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: ""),
+                    fromUID: currentUID,
+                    toUID: peerUID,
+                    kind: .tripCard,
+                    text: payloadText,
+                    createdAt: nowSec
+                )
+                var list = conversations[peerUID] ?? []
+                list.append(cardMsg)
+                conversations[peerUID] = list
+            }
+            syncRevision += 1
+            persist()
+        }
         return meta
     }
 
@@ -1658,6 +1689,7 @@ struct TripCollaborationManageSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var companions = CompanionStore.shared
     @State private var selectedUIDs: Set<String> = []
+    @State private var sentUIDs: Set<String> = []
     @State private var busy = false
     @State private var notice: String?
     @State private var error: String?
@@ -1733,12 +1765,21 @@ struct TripCollaborationManageSheet: View {
                                 .foregroundStyle(.secondary)
                         } else {
                             ForEach(companions.friends) { friend in
+                                let badge = shareStatusBadge(for: friend.uid)
                                 Button {
                                     if selectedUIDs.contains(friend.uid) { selectedUIDs.remove(friend.uid) }
                                     else { selectedUIDs.insert(friend.uid) }
                                 } label: {
-                                    HStack {
+                                    HStack(spacing: 8) {
                                         Text(friend.username).foregroundStyle(Palette.ink)
+                                        if let badge {
+                                            Text(badge.label)
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(badge.color)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(badge.color.opacity(0.14), in: .capsule)
+                                        }
                                         Spacer()
                                         Image(systemName: selectedUIDs.contains(friend.uid) ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(selectedUIDs.contains(friend.uid) ? Palette.accent : .secondary)
@@ -1788,14 +1829,44 @@ struct TripCollaborationManageSheet: View {
         }
     }
 
+    private func shareStatusBadge(for uid: String) -> (label: String, color: Color)? {
+        if let person = collab?.collaborators.first(where: { $0.uid == uid }) {
+            switch person.role {
+            case "edit": return (L("已同意 · 协作", "Accepted · Edit"), Palette.success)
+            case "view": return (L("已同意 · 仅看", "Accepted · View"), Palette.accent)
+            case "pending": return (L("已申请 · 待审批", "Requested"), Palette.amber)
+            case "revoked": return (L("已拒绝/移除", "Declined/Removed"), Palette.danger)
+            default: break
+            }
+        }
+        if sentUIDs.contains(uid) || hasSentTripCard(to: uid) {
+            return (L("已分享 · 待接收", "Sent · Pending"), Palette.amber)
+        }
+        return nil
+    }
+
+    private func hasSentTripCard(to uid: String) -> Bool {
+        let msgs = companions.conversations[uid] ?? []
+        return msgs.contains { msg in
+            guard msg.kind == .tripCard, msg.isOutgoing,
+                  let data = msg.text.data(using: .utf8),
+                  let card = try? JSONDecoder().decode(CompanionTripCardPayload.self, from: data) else {
+                return false
+            }
+            return card.tripID == liveTrip.id.uuidString
+        }
+    }
+
     private func sendToSelected() {
         busy = true
         error = nil
         notice = nil
+        let targets = Array(selectedUIDs)
         Task {
             defer { busy = false }
             do {
-                _ = try await companions.shareTrip(liveTrip, to: Array(selectedUIDs))
+                _ = try await companions.shareTrip(liveTrip, to: targets)
+                sentUIDs.formUnion(targets)
                 selectedUIDs.removeAll()
                 notice = L("旅行卡片已发送给所选好友。", "Trip card sent to selected friends.")
             } catch {

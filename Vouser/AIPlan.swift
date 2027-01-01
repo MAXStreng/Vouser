@@ -40,7 +40,7 @@ struct AIPlan: Decodable {
     {"title":"Kyoto","destination":"Kyoto","localDestination":"京都市","start":"2027-04-02","end":"2027-04-04","zone":"Asia/Tokyo","stops":[{"date":"2027-04-02","time":"09:00","kind":"sight","title":"Visit temple","place":"Kiyomizu-dera","localPlace":"清水寺","address":"Higashiyama, Kyoto","notes":"..."}]}
     ```
     Use actual requested dates, ISO yyyy-MM-dd, local HH:mm or null, IANA zone (override per stop with zone if needed).
-    Include optional localDestination and localPlace with the official local-language or English name for map lookup when different from the display language.
+    Include optional localDestination and localPlace with the official local-language or English name for map lookup when different from the display language (for example, in South Korea put Hangul like "협재해수욕장" or "성산일출봉" directly in localPlace — never put search names only in notes).
     kind: sight, dining, hotel, event, custom, transit or flight. For transit/flight place is origin,
     include destination, optional localDestination, destinationAddress and service, and mode: driving, rail, flight, coach, ferry or walking.
     Never invent reservations, exact addresses or confirmed schedules. Keep uncertain information in notes.

@@ -144,6 +144,14 @@ extension AIMessage {
             .contains { value.contains($0) }
     }
 
+    static func needsWebSearch(_ text: String) -> Bool {
+        let value = text.lowercased()
+        return ["位置", "地址", "在哪", "定位", "怎么去", "路线", "开放时间", "营业时间", "门票",
+                "价格", "天气", "航班", "最新", "实时", "推荐", "攻略", "附近", "确认",
+                "address", "where is", "location", "opening hours", "weather", "flight", "latest", "near me"]
+            .contains { value.contains($0) } || planning(text)
+    }
+
     mutating func prepare(question: String, document: Bool, itinerary: Bool, search: Bool) {
         var steps = [L("理解提问", "Read question")]
         if document { steps.append(L("参考附件文字", "Included attachment")) }
