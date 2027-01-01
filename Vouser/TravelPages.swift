@@ -19,7 +19,7 @@ struct TripsPage: View {
     @State private var query = ""
     @State private var historyExpanded = false
     @State private var viewingHistory: Trip?
-    @State private var showSharePlaceholder = false
+    @State private var tripToShare: Trip?
     @State private var tripToDelete: Trip?
     @State private var shrinkingTrip: UUID?
     @State private var hiddenTrip: UUID?
@@ -178,10 +178,8 @@ struct TripsPage: View {
             Text(L("「\(trip.title)」的行程、清单、票券和提醒都会从设备移除。",
                    "All stops, checklists, passes, and alerts for \"\(trip.title)\" will be removed."))
         }
-        .alert("分享旅行", isPresented: $showSharePlaceholder) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("分享功能尚未开放。")
+        .sheet(item: $tripToShare) { trip in
+            TripCollaborationManageSheet(trip: trip)
         }
     }
 
@@ -377,7 +375,7 @@ struct TripsPage: View {
                     animatePlacement(trip, exitsAbove: trip.pinnedAt == nil) { togglePin(trip) }
                 }
                 .tint(Palette.accent)
-                Button("分享", systemImage: "square.and.arrow.up") { showSharePlaceholder = true }
+                Button("分享", systemImage: "square.and.arrow.up") { tripToShare = trip }
                     .tint(Palette.aqua)
             }
         }

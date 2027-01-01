@@ -240,6 +240,7 @@ struct VouserAIPage: View {
     @State private var attachment: AIFile?
     @State private var reviewing = false
     @State private var importing = false
+    @State private var isDropTargeted = false
     @State private var photo: PhotosPickerItem?
     @State private var showingCamera = false
     @State private var cameraIssue: CameraPermission.Issue?
@@ -491,7 +492,7 @@ struct VouserAIPage: View {
             }
             Button(L("取消", "Cancel"), role: .cancel) {}
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: Self.supportedFileTypes) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
             do {
                 let url = try result.get()
                 read { try await AIFile.read(url) }
@@ -500,6 +501,42 @@ struct VouserAIPage: View {
                     withAnimation(motion) { self.error = error.localizedDescription }
                 }
             }
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+            guard let provider = providers.first else { return false }
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                provider.loadFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { tempURL, _ in
+                    guard let tempURL else { return }
+                    let ext = tempURL.pathExtension
+                    let copyURL = FileManager.default.temporaryDirectory
+                        .appending(path: "vouser-ai-drop-\(UUID().uuidString)" + (ext.isEmpty ? "" : ".\(ext)"))
+                    do {
+                        try FileManager.default.copyItem(at: tempURL, to: copyURL)
+                        Task { @MainActor in
+                            read {
+                                defer { try? FileManager.default.removeItem(at: copyURL) }
+                                return try await AIFile.read(copyURL)
+                            }
+                        }
+                    } catch {
+                        Task { @MainActor in
+                            withAnimation(motion) { self.error = L("无法读取拖入的文件。", "Could not read dropped file.") }
+                        }
+                    }
+                }
+                return true
+            }
+            if provider.canLoadObject(ofClass: UIImage.self) {
+                provider.loadObject(ofClass: UIImage.self) { object, _ in
+                    guard let image = object as? UIImage,
+                          let data = image.jpegData(compressionQuality: 0.85) else { return }
+                    Task { @MainActor in
+                        read { try await AIFile.extract(data, type: .image, name: L("拖入图片", "Dropped Image")) }
+                    }
+                }
+                return true
+            }
+            return false
         }
         .onChange(of: photo) {
             guard let photo else { return }

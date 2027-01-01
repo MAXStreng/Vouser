@@ -109,6 +109,7 @@ struct VouserApp: App {
             .onChange(of: account.hasCompletedInitialLogin) { _, loggedIn in
                 if loggedIn && hasCompletedOnboarding && scenePhase == .active {
                     store.setForeground(true)
+                    CompanionStore.shared.startPolling()
                 }
             }
             .onChange(of: scenePhase, initial: true) { _, phase in

@@ -5647,6 +5647,7 @@ struct LedgerBookDetailPage: View {
     @State private var addingEntry = false
     @State private var editingEntry: LedgerEntry?
     @State private var editingBook = false
+    @State private var showingCollabSheet = false
     @State private var confirmingDeleteBook = false
     @State private var newMemberName = ""
     @State private var copiedSettlementToast = false
@@ -5680,8 +5681,10 @@ struct LedgerBookDetailPage: View {
                         Button(L("编辑账本设置", "Edit Book Settings", language: lang), systemImage: "slider.horizontal.3") {
                             editingBook = true
                         }
-                        Button(L("多人协作（Pro）", "Collaboration (Pro)", language: lang), systemImage: "person.2.badge.gearshape") {
-                            if !VouserAccountStore.shared.isMember {
+                        Button(L("分享与协作", "Share & Collaborate", language: lang), systemImage: "person.2.badge.gearshape") {
+                            if book.linkedTripID.flatMap({ tripStore.trip($0) }) != nil {
+                                showingCollabSheet = true
+                            } else if !VouserAccountStore.shared.isMember {
                                 VouserAccountStore.shared.presentMembershipGate(
                                     L("账本多人协作功能为会员专属，升级 Vouser Pro 优先体验。",
                                       "Ledger collaboration requires Vouser Pro.")
@@ -5734,6 +5737,11 @@ struct LedgerBookDetailPage: View {
                 ) { updated in
                     ledgerStore.updateEntry(updated, in: book.id)
                 }
+            }
+        }
+        .sheet(isPresented: $showingCollabSheet) {
+            if let book, let linkedTrip = book.linkedTripID.flatMap({ tripStore.trip($0) }) {
+                TripCollaborationManageSheet(trip: linkedTrip)
             }
         }
         .sheet(isPresented: $editingBook) {

@@ -3000,9 +3000,16 @@ enum AIPlaceResolver {
         let destinationCountry = expectedCountry.isEmpty
             ? (overview.destination.countryCode?.trimmed.uppercased() ?? "")
             : expectedCountry
+        if overview.destination.coordinates == nil,
+           let anchor = knownDestinationAnchor(destination: trip.destination, country: destinationCountry) {
+            overview.destination = anchor
+            trip.overview = overview
+        }
         let destinationBias: MKCoordinateRegion? = {
             if let coord = overview.destination.coordinate {
-                return MKCoordinateRegion(center: coord, latitudinalMeters: 80_000, longitudinalMeters: 80_000)
+                let isJeju = trip.destination.lowercased().contains("济州") || trip.destination.lowercased().contains("jeju")
+                let spanMeters: CLLocationDistance = isJeju ? 70_000 : 120_000
+                return MKCoordinateRegion(center: coord, latitudinalMeters: spanMeters, longitudinalMeters: spanMeters)
             }
             if !destinationCountry.isEmpty,
                let bounds = WorldCityCatalog.bundled?.countryBounds(for: destinationCountry) {
@@ -3186,13 +3193,15 @@ enum AIPlaceResolver {
         for query in queries {
             guard !Task.isCancelled else { return place }
 
+            let localLangCode = targetRegion.isEmpty ? nil : QuickSearchLocalization.languageCode(for: targetRegion)
             let appleResult = await WorldwidePlaceSearch.appleMapItems(
                 query,
                 fallbackKeyword: nil,
                 region: targetRegion,
                 context: effectiveContext,
                 scope: scope,
-                biasRegion: effectiveBias
+                biasRegion: effectiveBias,
+                localLanguageCode: localLangCode
             )
             if let hit = bestMatch(
                 from: appleResult.items.map(TravelPlace.init(mapItem:)),
@@ -3230,13 +3239,15 @@ enum AIPlaceResolver {
            await PlaceTranslationHelper.availability(of: offer) == .installed,
            let translated = await PlaceTranslationHelper.translateInstalled(offer),
            !Task.isCancelled {
+            let localLangCode = targetRegion.isEmpty ? nil : QuickSearchLocalization.languageCode(for: targetRegion)
             let appleRetry = await WorldwidePlaceSearch.appleMapItems(
                 translated,
                 fallbackKeyword: nil,
                 region: targetRegion,
                 context: effectiveContext,
                 scope: scope,
-                biasRegion: effectiveBias
+                biasRegion: effectiveBias,
+                localLanguageCode: localLangCode
             )
             if let hit = bestMatch(
                 from: appleRetry.items.map(TravelPlace.init(mapItem:)),
@@ -3271,21 +3282,86 @@ enum AIPlaceResolver {
         region: String,
         biasRegion: MKCoordinateRegion?
     ) -> TravelPlace? {
+        let targetRegion = region.trimmed.uppercased()
+        let chinaTimeZones: Set<String> = [
+            "Asia/Shanghai", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Urumqi", "Asia/Kashgar", "PRC"
+        ]
+        let chinaAddressTokens = ["中国", "china", "jiangxi", "hunan", "hubei", "zhejiang", "guangdong", "sichuan", "nanchang", "zhangjiajie", "南昌", "张家界"]
+
         let valid = candidates.filter { place in
-            guard place.coordinates != nil else { return false }
-            if !region.isEmpty {
-                return WorldwidePlaceSearch.matchesRegion(place, region: region)
+            guard let coord = place.coordinate else { return false }
+            if !targetRegion.isEmpty {
+                // Hard country check via offline timezone index (does NOT trust deprecated MKPlacemark.isoCountryCode)
+                if let tz = WorldTimeZoneIndex.bundled?.identifier(latitude: coord.latitude, longitude: coord.longitude) {
+                    let isChinaCoord = chinaTimeZones.contains(tz)
+                    if targetRegion == "CN" && !isChinaCoord { return false }
+                    if targetRegion != "CN" && isChinaCoord { return false }
+                }
+                // Hard address check against obvious wrong-country China results for overseas trips
+                if targetRegion != "CN" {
+                    let addr = place.address.lowercased()
+                    if chinaAddressTokens.contains(where: { addr.contains($0) }) { return false }
+                }
+                // Hard bounding box check for South Korea (and Jeju-specific trips)
+                if targetRegion == "KR" {
+                    let inKorea = (33.0...38.8).contains(coord.latitude) && (124.5...131.1).contains(coord.longitude)
+                    if !inKorea { return false }
+                }
+                if !WorldwidePlaceSearch.matchesRegion(place, region: targetRegion) {
+                    return false
+                }
             }
             return true
         }
         guard !valid.isEmpty else { return nil }
         guard let center = biasRegion?.center else { return valid.first }
         let anchor = CLLocation(latitude: center.latitude, longitude: center.longitude)
-        return valid.min { lhs, rhs in
+        let sorted = valid.sorted { lhs, rhs in
             let d1 = lhs.coordinate.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: anchor) } ?? .greatestFiniteMagnitude
             let d2 = rhs.coordinate.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: anchor) } ?? .greatestFiniteMagnitude
             return d1 < d2
         }
+        // Reject extreme outlier matches when anchored to a tight city/island region
+        if let best = sorted.first, let bestCoord = best.coordinate, let biasRegion {
+            let maxSpanMeters = max(biasRegion.span.latitudeDelta, biasRegion.span.longitudeDelta) * 111_000
+            let dist = CLLocation(latitude: bestCoord.latitude, longitude: bestCoord.longitude).distance(from: anchor)
+            if maxSpanMeters <= 180_000 && dist > 150_000 {
+                return nil
+            }
+            return best
+        }
+        return sorted.first
+    }
+
+    private static func knownDestinationAnchor(destination: String, country: String) -> TravelPlace? {
+        let text = destination.lowercased()
+        let anchors: [(tokens: [String], country: String, name: String, lat: Double, lon: Double, zone: String)] = [
+            (["济州", "jeju"], "KR", "Jeju Island", 33.4996, 126.5312, "Asia/Seoul"),
+            (["首尔", "seoul"], "KR", "Seoul", 37.5665, 126.9780, "Asia/Seoul"),
+            (["釜山", "busan"], "KR", "Busan", 35.1796, 129.0756, "Asia/Seoul"),
+            (["东京", "tokyo"], "JP", "Tokyo", 35.6762, 139.6503, "Asia/Tokyo"),
+            (["京都", "kyoto"], "JP", "Kyoto", 35.0116, 135.7681, "Asia/Tokyo"),
+            (["大阪", "osaka"], "JP", "Osaka", 34.6937, 135.5023, "Asia/Tokyo"),
+            (["冲绳", "okinawa"], "JP", "Okinawa", 26.2124, 127.6809, "Asia/Tokyo"),
+            (["曼谷", "bangkok"], "TH", "Bangkok", 13.7563, 100.5018, "Asia/Bangkok"),
+            (["普吉", "phuket"], "TH", "Phuket", 7.8804, 98.3923, "Asia/Bangkok"),
+            (["新加坡", "singapore"], "SG", "Singapore", 1.3521, 103.8198, "Asia/Singapore"),
+            (["巴厘", "bali"], "ID", "Bali", -8.4095, 115.1889, "Asia/Makassar"),
+            (["巴黎", "paris"], "FR", "Paris", 48.8566, 2.3522, "Europe/Paris"),
+            (["伦敦", "london"], "GB", "London", 51.5074, -0.1278, "Europe/London")
+        ]
+        for entry in anchors where (country.isEmpty || entry.country == country) && entry.tokens.contains(where: { text.contains($0) }) {
+            return TravelPlace(
+                name: destination.trimmed.isEmpty ? entry.name : destination.trimmed,
+                address: entry.name,
+                latitude: entry.lat,
+                longitude: entry.lon,
+                zoneID: entry.zone,
+                source: .geoNames,
+                countryCode: entry.country
+            )
+        }
+        return nil
     }
 
     private static func inferredCountryCode(zoneID: String, destination: String) -> String {
