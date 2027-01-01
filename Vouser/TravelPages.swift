@@ -395,7 +395,7 @@ struct TripsPage: View {
             }
             .buttonStyle(.plain)
 
-            if !trip.isHistorical {
+            if !trip.isHistorical && trip.canEdit {
                 GlassIconButton(icon: "pencil", title: L("编辑 \(trip.title)", "Edit \(trip.title)")) { edit(trip) }
                     .padding(13)
             }

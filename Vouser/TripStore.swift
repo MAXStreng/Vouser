@@ -91,8 +91,12 @@ final class TripStore {
         guard persist(trips.filter { $0.id != id }) else { return false }
         syncNotifications()
         live.update(trips)
-        if !fromRemoteSync, let removed, let collab = removed.collaboration, collab.isActive, collab.role == .owner {
-            CompanionStore.shared.revokeSharedTrip(removed, reason: "deleted")
+        if !fromRemoteSync, let removed, let collab = removed.collaboration, collab.isActive {
+            if collab.role == .owner {
+                CompanionStore.shared.revokeSharedTrip(removed, reason: "deleted")
+            } else {
+                CompanionStore.shared.leaveSharedTrip(removed)
+            }
         }
         return true
     }

@@ -5,9 +5,9 @@ target=/opt/vouser-api
 work=$(mktemp -d "$HOME/vouser-companions.XXXXXXXX")
 cd "$work"
 cat > SHA256SUMS <<'SUMS'
-616ac136f2a086c2cf25944de525809078e230e555487525f8643547a51d2c4f  vouser_companions.py
+f9f3db553818559727d3242dd710049e99f74f64b5b83a7980d22da31898a714  vouser_companions.py
 6675d0116f464a6ca33f4902bbd115a7aa58b43fb60ac51b18075aace66b1b15  vouser_server.py
-450f7a5f2b78f46389cd5bd6f684e0b5111e6cf5d50d4e5a241de5b6b75164a2  test_vouser_companions.py
+86c41fc1e721948fe5bda62658ca0b20a18da9b3b7f49ba04a6272beb9fb075f  test_vouser_companions.py
 SUMS
 while read -r hash f; do
   curl --noproxy '*' --retry 3 --connect-timeout 15 -fsSL "https://raw.githubusercontent.com/MAXStreng/Vouser/${1:-main}/server/$f" -o "$f"

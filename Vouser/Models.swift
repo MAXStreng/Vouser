@@ -594,6 +594,8 @@ struct Trip: Codable, Identifiable {
     }
 
     var isHistorical: Bool { returnedAt != nil }
+    var canEdit: Bool { collaboration?.role != .view }
+    var isSharedCollaborator: Bool { collaboration != nil && collaboration?.role != .owner }
     var schedulesAlerts: Bool { !isExample && !isHistorical }
     var zone: TimeZone { zoneID.travelZone }
 

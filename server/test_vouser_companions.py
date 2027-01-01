@@ -123,7 +123,16 @@ class CompanionsTest(unittest.TestCase):
             vc.push_trip_update(self.conn, "10002", {"share_id": share_id, "trip_json": '{"title":"nope"}'})
         self.assertEqual(ctx2.exception.status, 403)
 
+        # Alice approves Bob again, then Bob leaves the trip voluntarily
+        vc.manage_trip_collab(self.conn, "10001", {"share_id": share_id, "action": "approve_edit", "target_uid": "10002"})
+        vc.push_trip_update(self.conn, "10002", {"share_id": share_id, "ledger_json": ""})
+        after_clear = vc.sync_trips(self.conn, "10001")
+        self.assertIsNone(after_clear["shared_trips"][0]["ledger_json"])
+        vc.manage_trip_collab(self.conn, "10002", {"share_id": share_id, "action": "leave"})
+        self.assertEqual(len(vc.sync_trips(self.conn, "10002")["shared_trips"]), 0)
+
         # Alice deletes/archives trip -> Bob receives revoked_trips signal
+        vc.manage_trip_collab(self.conn, "10001", {"share_id": share_id, "action": "approve_edit", "target_uid": "10002"})
         vc.revoke_trip(self.conn, "10001", {"trip_id": "trip-jeju-1", "reason": "deleted"})
         bob_trips = vc.sync_trips(self.conn, "10002")
         self.assertEqual(len(bob_trips["shared_trips"]), 0)

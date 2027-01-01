@@ -785,9 +785,20 @@ def manage_trip_collab(conn, uid: str, body: dict) -> dict:
     share = conn.execute("SELECT * FROM trip_shares WHERE share_id = ?", (share_id,)).fetchone()
     if not share:
         raise CompanionProblem(404, "share_not_found", "未找到共享记录。")
+    now = _now()
+    if action == "leave":
+        if share["owner_uid"] == uid:
+            raise CompanionProblem(400, "owner_cannot_leave", "创建者不能退出自己的旅行，请选择关闭共享。")
+        conn.execute(
+            "UPDATE trip_collaborators SET role='revoked', revoked_notified=1, updated_at=? WHERE share_id=? AND uid=?",
+            (now, share_id, uid),
+        )
+        conn.execute("UPDATE trip_shares SET version = version + 1, updated_at=? WHERE share_id=?", (now, share_id))
+        updated = conn.execute("SELECT * FROM trip_shares WHERE share_id = ?", (share_id,)).fetchone()
+        return {"ok": True, "share": _serialize_share(conn, updated, uid)}
+
     if share["owner_uid"] != uid:
         raise CompanionProblem(403, "not_owner", "只有旅行创建者可以管理协作权限。")
-    now = _now()
     if action == "close":
         conn.execute(
             "UPDATE trip_shares SET active=0, status_reason='closed', trip_json=NULL, ledger_json=NULL, updated_at=? WHERE share_id=?",
@@ -797,20 +808,18 @@ def manage_trip_collab(conn, uid: str, body: dict) -> dict:
             "UPDATE trip_collaborators SET role='revoked', revoked_notified=0, updated_at=? WHERE share_id=?",
             (now, share_id),
         )
-    elif action in ("approve_edit", "set_edit"):
+    elif action in ("approve_edit", "set_edit", "approve_view", "set_view"):
         if not target_uid:
             raise CompanionProblem(400, "missing_target", "缺少协作者 UID。")
+        new_role = "edit" if action.endswith("edit") else "view"
+        target_info = _user_summary(conn, target_uid)
+        if not target_info:
+            raise CompanionProblem(404, "user_not_found", "未找到该协作者。")
         conn.execute(
-            "UPDATE trip_collaborators SET role='edit', revoked_notified=0, updated_at=? WHERE share_id=? AND uid=?",
-            (now, share_id, target_uid),
-        )
-        conn.execute("UPDATE trip_shares SET version = version + 1, updated_at=? WHERE share_id=?", (now, share_id))
-    elif action in ("approve_view", "set_view"):
-        if not target_uid:
-            raise CompanionProblem(400, "missing_target", "缺少协作者 UID。")
-        conn.execute(
-            "UPDATE trip_collaborators SET role='view', revoked_notified=0, updated_at=? WHERE share_id=? AND uid=?",
-            (now, share_id, target_uid),
+            "INSERT INTO trip_collaborators(share_id, uid, username, role, revoked_notified, updated_at) "
+            "VALUES (?, ?, ?, ?, 0, ?) "
+            "ON CONFLICT(share_id, uid) DO UPDATE SET role=excluded.role, username=excluded.username, revoked_notified=0, updated_at=excluded.updated_at",
+            (share_id, target_uid, target_info["username"], new_role, now),
         )
         conn.execute("UPDATE trip_shares SET version = version + 1, updated_at=? WHERE share_id=?", (now, share_id))
     elif action == "remove":
@@ -844,7 +853,11 @@ def push_trip_update(conn, uid: str, body: dict) -> dict:
     now = _now()
     version = int(share["version"]) + 1
     trip_json = body.get("trip_json") if isinstance(body.get("trip_json"), str) else share["trip_json"]
-    ledger_json = body.get("ledger_json") if "ledger_json" in body else share["ledger_json"]
+    if "ledger_json" in body:
+        raw_ledger = body.get("ledger_json")
+        ledger_json = raw_ledger if (isinstance(raw_ledger, str) and raw_ledger.strip()) else None
+    else:
+        ledger_json = share["ledger_json"]
     title = str(body.get("title") or share["title"]).strip()[:120]
     destination = str(body.get("destination") or share["destination"]).strip()[:120]
     date_range = str(body.get("date_range") or share["date_range"]).strip()[:80]

@@ -32,6 +32,7 @@ struct Dashboard: View {
     @State private var showingLedger = false
     @State private var activeLedgerID: UUID?
     @State private var showingCollabSheet = false
+    @State private var ledgerAlert: String?
 
     private struct QuickScheduleTarget: Identifiable {
         let id: UUID
@@ -86,10 +87,16 @@ struct Dashboard: View {
                               secondaryRouteTitle: L("旅行账本", "Trip Ledger"),
                               secondaryRouteIcon: "book.closed.fill",
                               openSecondaryRoute: {
-                                  let book = TravelLedgerStore.shared.book(linkedTo: trip.id)
-                                      ?? TravelLedgerStore.shared.createLinkedBook(for: trip)
-                                  activeLedgerID = book.id
-                                  showingLedger = true
+                                  if let existing = TravelLedgerStore.shared.book(linkedTo: trip.id) {
+                                      activeLedgerID = existing.id
+                                      showingLedger = true
+                                  } else if trip.canEdit {
+                                      let book = TravelLedgerStore.shared.createLinkedBook(for: trip)
+                                      activeLedgerID = book.id
+                                      showingLedger = true
+                                  } else {
+                                      ledgerAlert = L("该旅行暂未创建共享账本。", "No ledger has been created for this trip yet.")
+                                  }
                               },
                               onManageCollaboration: { showingCollabSheet = true })
                     if current == today, let next, !todayStops.isEmpty {
@@ -108,24 +115,26 @@ struct Dashboard: View {
                     } header: {
                         HStack(spacing: 8) {
                             dayPicker(current: current, today: today)
-                            Menu {
-                                Button("新建行程", systemImage: "plus") { addStop(current) }
-                                Button("从待安排挑选", systemImage: "calendar.badge.plus") {
-                                    activeSheet = .ideas(current, recommended: false)
+                            if trip.canEdit {
+                                Menu {
+                                    Button("新建行程", systemImage: "plus") { addStop(current) }
+                                    Button("从待安排挑选", systemImage: "calendar.badge.plus") {
+                                        activeSheet = .ideas(current, recommended: false)
+                                    }
+                                    Button("参考推荐路线", systemImage: "map") {
+                                        activeSheet = .ideas(current, recommended: true)
+                                    }
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Circle())
                                 }
-                                Button("参考推荐路线", systemImage: "map") {
-                                    activeSheet = .ideas(current, recommended: true)
-                                }
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Palette.ink)
+                                .glassEffect(.regular.interactive(), in: .circle)
+                                .accessibilityLabel("添加行程")
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Palette.ink)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                            .accessibilityLabel("添加行程")
                         }
                         .padding(.vertical, 6)
                     }
@@ -155,6 +164,14 @@ struct Dashboard: View {
         }
         .sheet(isPresented: $showingCollabSheet) {
             TripCollaborationManageSheet(trip: trip)
+        }
+        .alert(L("旅行账本", "Trip Ledger"), isPresented: Binding(
+            get: { ledgerAlert != nil },
+            set: { if !$0 { ledgerAlert = nil } }
+        )) {
+            Button(L("好", "OK"), role: .cancel) {}
+        } message: {
+            Text(ledgerAlert ?? "")
         }
         .navigationDestination(isPresented: $showingAlbum) {
             TripAlbumPage(trip: trip)
@@ -470,8 +487,10 @@ struct Dashboard: View {
             if allTimed.isEmpty {
                 EmptyTravelState(icon: "calendar.badge.plus",
                                  message: "这一天还没有行程",
-                                 actionTitle: "添加行程",
-                                 actionIcon: "plus") { addStop(day) }
+                                 actionTitle: trip.canEdit ? "添加行程" : nil,
+                                 actionIcon: "plus") {
+                    if trip.canEdit { addStop(day) }
+                }
                 if !unscheduled.isEmpty { unscheduledSection(unscheduled, day: day) }
             } else {
                 if !allTimed.isEmpty {
@@ -574,15 +593,24 @@ struct Dashboard: View {
             .opacity(completed ? 0.5 : 1)
             .contentShape(.contextMenuPreview, .rect(cornerRadius: 16))
             .contentShape(.dragPreview, .rect(cornerRadius: 16))
-            .draggable(TimedStopTransfer(id: stop.id))
-            .contextMenu { stopActions(stop, now: now) }
-            .accessibilityActions { stopActions(stop, now: now) }
+            .contextMenu {
+                if trip.canEdit {
+                    stopActions(stop, now: now)
+                }
+            }
+            .accessibilityActions {
+                if trip.canEdit {
+                    stopActions(stop, now: now)
+                }
+            }
             .dropDestination(for: TimedStopTransfer.self) { items, _ in
                 dropTargetStopID = nil
-                guard let dragged = items.first, dragged.id != stop.id else { return false }
+                guard trip.canEdit, let dragged = items.first, dragged.id != stop.id else { return false }
                 return reorderTimed(dragged.id, onto: stop)
             } isTargeted: { targeted in
-                if targeted {
+                if !trip.canEdit {
+                    dropTargetStopID = nil
+                } else if targeted {
                     dropTargetStopID = stop.id
                 } else if dropTargetStopID == stop.id {
                     dropTargetStopID = nil

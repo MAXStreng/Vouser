@@ -27,7 +27,7 @@ struct StopDetail: View {
                             location(stop)
                             if !trip.isHistorical { reminders(stop, tripTitle: trip.title, example: trip.isExample) }
                             if !trip.isHistorical || !stop.bookingEntries.isEmpty || !stop.tickets.isEmpty {
-                                booking(stop, allowsEditing: !trip.isHistorical)
+                                booking(stop, allowsEditing: !trip.isHistorical && trip.canEdit)
                             }
                             if !stop.noteEntries.isEmpty {
                                 VStack(alignment: .leading, spacing: 10) {
@@ -53,7 +53,7 @@ struct StopDetail: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
                     }
-                    if !trip.isHistorical {
+                    if !trip.isHistorical && trip.canEdit {
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
                                 Button("编辑行程", systemImage: "pencil") { edit() }

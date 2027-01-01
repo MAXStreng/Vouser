@@ -582,7 +582,14 @@ struct VouserAIPage: View {
             savePendingJob(nil)
             return
         }
-        guard job.conversationID == active else { return }
+        if job.conversationID != active {
+            if let chat = chats.first(where: { $0.id == job.conversationID }) {
+                open(chat)
+            } else {
+                savePendingJob(nil)
+                return
+            }
+        }
         let proxy = AIMemberProxy.current
         let thread = active
         var stepTitles = [L("理解", "Understand"), L("审核", "Review")]

@@ -116,12 +116,16 @@ struct VouserApp: App {
                 if phase == .active {
                     DeveloperLog.shared.record("应用", "Vouser 进入前台")
                     account.startSessionHeartbeat()
+                    if account.hasCompletedInitialLogin {
+                        CompanionStore.shared.startPolling()
+                    }
                     Task {
                         await account.loadAuthConfig()
                         await account.refreshSession()
                     }
                 } else if phase == .background {
                     account.stopSessionHeartbeat()
+                    CompanionStore.shared.stopPolling()
                     DeveloperModeSession.shared.lock()
                 }
             }

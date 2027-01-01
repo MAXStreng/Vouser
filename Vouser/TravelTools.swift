@@ -4963,14 +4963,17 @@ final class TravelLedgerStore {
             books.insert(updated, at: 0)
         }
         persist()
+        CompanionStore.shared.syncLinkedLedgerIfShared(tripID: updated.linkedTripID)
     }
 
     @discardableResult
     func deleteBook(_ id: UUID) -> Bool {
+        let removed = books.first { $0.id == id }
         let countBefore = books.count
         books.removeAll { $0.id == id }
         guard books.count != countBefore else { return false }
         persist()
+        CompanionStore.shared.syncLinkedLedgerIfShared(tripID: removed?.linkedTripID, cleared: true)
         return true
     }
 
@@ -4987,6 +4990,7 @@ final class TravelLedgerStore {
     @discardableResult
     func archiveBook(_ id: UUID) -> Bool {
         guard let idx = books.firstIndex(where: { $0.id == id }), !books[idx].isArchived else { return false }
+        let linkedID = books[idx].linkedTripID
         for index in books.indices where books[index].isArchived {
             if let pos = books[index].listPosition { books[index].listPosition = pos + 1 }
         }
@@ -4996,12 +5000,14 @@ final class TravelLedgerStore {
         books[idx].listPosition = 0
         books[idx].updatedAt = .now
         persist()
+        CompanionStore.shared.syncLinkedLedgerIfShared(tripID: linkedID, cleared: true)
         return true
     }
 
     @discardableResult
     func restoreBook(_ id: UUID) -> Bool {
         guard let idx = books.firstIndex(where: { $0.id == id }), books[idx].isArchived else { return false }
+        let linkedID = books[idx].linkedTripID
         for index in books.indices where !books[index].isArchived {
             if let pos = books[index].listPosition { books[index].listPosition = pos + 1 }
         }
@@ -5009,6 +5015,7 @@ final class TravelLedgerStore {
         books[idx].listPosition = 0
         books[idx].updatedAt = .now
         persist()
+        CompanionStore.shared.syncLinkedLedgerIfShared(tripID: linkedID)
         return true
     }
 
@@ -5031,7 +5038,9 @@ final class TravelLedgerStore {
         guard let idx = books.firstIndex(where: { $0.id == bookID }) else { return }
         books[idx].entries.insert(entry, at: 0)
         books[idx].updatedAt = .now
+        let linkedID = books[idx].linkedTripID
         persist()
+        CompanionStore.shared.syncLinkedLedgerIfShared(tripID: linkedID)
     }
 
     func updateEntry(_ entry: LedgerEntry, in bookID: UUID) {
@@ -5039,14 +5048,18 @@ final class TravelLedgerStore {
               let eIdx = books[bIdx].entries.firstIndex(where: { $0.id == entry.id }) else { return }
         books[bIdx].entries[eIdx] = entry
         books[bIdx].updatedAt = .now
+        let linkedID = books[bIdx].linkedTripID
         persist()
+        CompanionStore.shared.syncLinkedLedgerIfShared(tripID: linkedID)
     }
 
     func deleteEntry(_ entryID: UUID, from bookID: UUID) {
         guard let bIdx = books.firstIndex(where: { $0.id == bookID }) else { return }
         books[bIdx].entries.removeAll { $0.id == entryID }
         books[bIdx].updatedAt = .now
+        let linkedID = books[bIdx].linkedTripID
         persist()
+        CompanionStore.shared.syncLinkedLedgerIfShared(tripID: linkedID)
     }
 }
 
@@ -5661,7 +5674,7 @@ struct LedgerBookDetailPage: View {
         .navigationTitle(book?.name ?? L("旅行账本", "Travel Ledger", language: lang))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let book {
+            if let book, (book.linkedTripID.flatMap { tripStore.trip($0)?.canEdit } ?? true) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button(L("编辑账本设置", "Edit Book Settings", language: lang), systemImage: "slider.horizontal.3") {
@@ -5777,19 +5790,21 @@ struct LedgerBookDetailPage: View {
             .frame(maxWidth: .infinity)
         }
         .overlay(alignment: .bottomTrailing) {
-            Button {
-                addingEntry = true
-            } label: {
-                Label(L("记一笔", "Add Expense", language: language), systemImage: "plus")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
+            if book.linkedTripID.flatMap({ tripStore.trip($0)?.canEdit }) ?? true {
+                Button {
+                    addingEntry = true
+                } label: {
+                    Label(L("记一笔", "Add Expense", language: language), systemImage: "plus")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Palette.buttonFill)
+                .padding(.trailing, 20)
+                .padding(.bottom, 16)
             }
-            .buttonStyle(.glassProminent)
-            .tint(Palette.buttonFill)
-            .padding(.trailing, 20)
-            .padding(.bottom, 16)
         }
     }
 

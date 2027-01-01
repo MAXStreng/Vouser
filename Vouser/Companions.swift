@@ -166,10 +166,18 @@ final class CompanionStore {
     var lastError: String?
 
     @ObservationIgnored private var loadedUID = ""
+    @ObservationIgnored private var hasSyncedOnce = false
     @ObservationIgnored private var knownIncomingIDs: Set<String> = []
     @ObservationIgnored private var knownFriendUIDs: Set<String> = []
+    @ObservationIgnored private var knownPendingCollabKeys: Set<String> = []
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private weak var attachedTripStore: TripStore?
+
+    var appliedShareIDs: Set<String> = []
+
+    func tripForSharedID(_ shareID: String) -> Trip? {
+        attachedTripStore?.trips.first { $0.collaboration?.shareID == shareID && $0.collaboration?.isActive == true }
+    }
 
     func attachTripStore(_ store: TripStore) {
         attachedTripStore = store
@@ -232,6 +240,9 @@ final class CompanionStore {
         }
         guard loadedUID != uid else { return }
         loadedUID = uid
+        hasSyncedOnce = false
+        knownPendingCollabKeys = []
+        appliedShareIDs = []
         let url = archiveURL(for: uid)
         if let data = try? Data(contentsOf: url),
            let decoded = try? JSONDecoder().decode(CompanionLocalArchive.self, from: data) {
@@ -341,10 +352,10 @@ final class CompanionStore {
             let newOutgoing = (try? decoder.decode([CompanionRequest].self, from: JSONSerialization.data(withJSONObject: json["outgoing_requests"] ?? []))) ?? []
 
             // Notify on newly arrived friend requests
-            let hadLoadedFriends = !knownFriendUIDs.isEmpty || !knownIncomingIDs.isEmpty
+            let shouldNotify = hasSyncedOnce
             for req in newIncoming where !knownIncomingIDs.contains(req.id) {
                 knownIncomingIDs.insert(req.id)
-                if hadLoadedFriends {
+                if shouldNotify {
                     pushLocalNotification(
                         id: "companion.req.\(req.id)",
                         title: L("新的好友申请", "New Friend Request"),
@@ -356,7 +367,7 @@ final class CompanionStore {
             // Notify on newly accepted friends
             for f in newFriends where !knownFriendUIDs.contains(f.uid) {
                 knownFriendUIDs.insert(f.uid)
-                if hadLoadedFriends {
+                if shouldNotify {
                     pushLocalNotification(
                         id: "companion.acc.\(f.uid)",
                         title: L("好友已添加", "Friend Added"),
@@ -365,6 +376,7 @@ final class CompanionStore {
                     )
                 }
             }
+            hasSyncedOnce = true
             friends = newFriends
             incomingRequests = newIncoming
             outgoingRequests = newOutgoing
@@ -396,7 +408,17 @@ final class CompanionStore {
                             readNowIDs.append(msg.id)
                         } else {
                             unreadCounts[fromUID, default: 0] += 1
-                            let preview = kind == .text ? text : (kind == .image ? L("[图片]", "[Image]") : L("[文件] \(fileMeta?.fileName ?? "")", "[File] \(fileMeta?.fileName ?? "")"))
+                            let preview: String = {
+                                switch kind {
+                                case .text: return text
+                                case .image: return L("[图片]", "[Image]")
+                                case .file: return L("[文件] \(fileMeta?.fileName ?? "")", "[File] \(fileMeta?.fileName ?? "")")
+                                case .tripCard:
+                                    let card = text.data(using: .utf8).flatMap { try? JSONDecoder().decode(CompanionTripCardPayload.self, from: $0) }
+                                    let label = card?.title.trimmed.isEmpty == false ? card!.title : (card?.destination ?? "")
+                                    return L("[旅行卡片] \(label)", "[Trip Card] \(label)")
+                                }
+                            }()
                             pushLocalNotification(id: "companion.msg.\(msg.id)", title: senderName, body: preview)
                         }
                     }
@@ -487,18 +509,45 @@ final class CompanionStore {
                   let tripIDStr = dict["trip_id"] as? String,
                   let tripID = UUID(uuidString: tripIDStr) else { continue }
 
-            // Auto-add approved collaborators to the trip's bound ledger
-            TravelLedgerStore.shared.ensureCollaborators(meta.activeCollaborators, in: tripID)
-
-            // Sync bound ledger snapshot if present
-            if let ledgerJSON = dict["ledger_json"] as? String,
-               let ledgerData = ledgerJSON.data(using: .utf8),
-               let syncedBook = try? decoder.decode(TravelLedgerBook.self, from: ledgerData) {
-                TravelLedgerStore.shared.applySyncedBook(syncedBook)
+            // Notify owner on new pending collaboration requests
+            if meta.role == .owner {
+                for person in meta.pendingCollaborators {
+                    let key = "\(meta.shareID):\(person.uid)"
+                    if knownPendingCollabKeys.insert(key).inserted && hasSyncedOnce {
+                        let tripTitle = (dict["title"] as? String)?.trimmed ?? ""
+                        pushLocalNotification(
+                            id: "companion.collab.req.\(key)",
+                            title: L("新的旅行协作申请", "Collaboration Request"),
+                            body: L("\(person.username) 申请协作「\(tripTitle)」。",
+                                    "\(person.username) requested to collaborate on \"\(tripTitle)\".")
+                        )
+                    }
+                }
+            } else {
+                appliedShareIDs.remove(meta.shareID)
             }
 
-            if let existing = tripStore.trip(tripID) {
-                let localVersion = existing.collaboration?.version ?? 0
+            let existingTrip = tripStore.trip(tripID)
+            let localVersion = existingTrip?.collaboration?.version ?? 0
+            let localBook = TravelLedgerStore.shared.book(linkedTo: tripID)
+            let shouldSyncLedger = meta.version > localVersion || (localBook == nil && meta.role != .owner)
+
+            // Sync bound ledger snapshot FIRST (only when newer or missing), then ensure collaborator members exist
+            if shouldSyncLedger {
+                if let ledgerJSON = dict["ledger_json"] as? String, !ledgerJSON.trimmed.isEmpty,
+                   let ledgerData = ledgerJSON.data(using: .utf8),
+                   let syncedBook = try? decoder.decode(TravelLedgerBook.self, from: ledgerData) {
+                    TravelLedgerStore.shared.applySyncedBook(syncedBook)
+                } else if meta.version > localVersion && meta.role != .owner {
+                    let isCleared = (dict["ledger_json"] == nil) || (dict["ledger_json"] is NSNull) || ((dict["ledger_json"] as? String)?.trimmed.isEmpty == true)
+                    if isCleared && localBook != nil {
+                        TravelLedgerStore.shared.removeLinkedBook(for: tripID)
+                    }
+                }
+            }
+            TravelLedgerStore.shared.ensureCollaborators(meta.activeCollaborators, in: tripID)
+
+            if let existing = existingTrip {
                 if meta.version > localVersion || existing.collaboration != meta {
                     if meta.role != .owner,
                        meta.version > localVersion,
@@ -585,8 +634,12 @@ final class CompanionStore {
     func applyCollaboration(shareID: String) async throws -> String {
         let data = try await apiRequest(path: "api/v1/companions/trip/apply", method: "POST", body: ["share_id": shareID])
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let role = json?["role"] as? String ?? "pending"
+        if role == "pending" {
+            appliedShareIDs.insert(shareID)
+        }
         await sync()
-        return json?["role"] as? String ?? "pending"
+        return role
     }
 
     func manageCollaboration(shareID: String, action: String, targetUID: String? = nil) async throws -> TripCollaborationMeta? {
@@ -610,7 +663,7 @@ final class CompanionStore {
         return meta
     }
 
-    func syncTripIfShared(_ trip: Trip) {
+    func syncTripIfShared(_ trip: Trip, clearLedger: Bool = false) {
         guard VouserAccountStore.shared.isAuthenticated,
               let collab = trip.collaboration, collab.isActive, collab.role != .view else { return }
         Task {
@@ -623,11 +676,29 @@ final class CompanionStore {
                 "date_range": trip.dateRange,
                 "trip_json": tripJSON
             ]
-            if let book = TravelLedgerStore.shared.book(linkedTo: trip.id),
-               let ledgerJSON = (try? encoder.encode(book)).flatMap({ String(data: $0, encoding: .utf8) }) {
+            if clearLedger {
+                body["ledger_json"] = ""
+            } else if let book = TravelLedgerStore.shared.book(linkedTo: trip.id), !book.isArchived,
+                      let ledgerJSON = (try? encoder.encode(book)).flatMap({ String(data: $0, encoding: .utf8) }) {
                 body["ledger_json"] = ledgerJSON
+            } else {
+                body["ledger_json"] = ""
             }
             _ = try? await apiRequest(path: "api/v1/companions/trip/push", method: "POST", body: body, timeout: 45)
+        }
+    }
+
+    func syncLinkedLedgerIfShared(tripID: UUID?, cleared: Bool = false) {
+        guard let tripID, let trip = attachedTripStore?.trip(tripID) else { return }
+        syncTripIfShared(trip, clearLedger: cleared)
+    }
+
+    func leaveSharedTrip(_ trip: Trip) {
+        guard VouserAccountStore.shared.isAuthenticated,
+              let shareID = trip.collaboration?.shareID else { return }
+        Task {
+            _ = try? await apiRequest(path: "api/v1/companions/trip/manage", method: "POST",
+                                      body: ["share_id": shareID, "action": "leave"])
         }
     }
 
@@ -676,7 +747,14 @@ final class CompanionStore {
         friends.removeAll { $0.uid == uid }
         unreadCounts.removeValue(forKey: uid)
         if deleteHistory {
-            conversations.removeValue(forKey: uid)
+            if let msgs = conversations.removeValue(forKey: uid), !currentUID.isEmpty {
+                let folder = filesFolder(for: currentUID)
+                for m in msgs {
+                    if let name = m.localFileName, !name.isEmpty {
+                        try? FileManager.default.removeItem(at: folder.appending(path: name))
+                    }
+                }
+            }
         }
         persist()
     }
@@ -1167,9 +1245,19 @@ struct CompanionChatPage: View {
                 Task {
                     defer { if granted { url.stopAccessingSecurityScopedResource() } }
                     do {
-                        let data = try Data(contentsOf: url)
+                        let info = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+                        if let size = info?.fileSize, size > AIFile.maxBytes {
+                            throw AIProblem(L("请选择不超过 20 MB 的文件。", "Choose a file up to 20 MB."))
+                        }
                         let ext = url.pathExtension
-                        let type = UTType(filenameExtension: ext)
+                        let type = info?.contentType ?? UTType(filenameExtension: ext)
+                        let allowed: [UTType] = [.pdf, .image, .text, .plainText, .utf8PlainText, .rtf, .json, .commaSeparatedText, .html, .xml]
+                        if let type,
+                           !allowed.contains(where: { type.conforms(to: $0) }),
+                           ext.lowercased() != "md" {
+                            throw AIProblem(L("仅支持常见的 PDF、图片或文本文件。", "Only common PDF, image or text files are supported."))
+                        }
+                        let data = try Data(contentsOf: url)
                         let mime = type?.preferredMIMEType ?? "application/octet-stream"
                         let kind: CompanionMessage.Kind = (type?.conforms(to: .image) == true) ? .image : .file
                         sending = true
@@ -1290,23 +1378,34 @@ struct CompanionChatPage: View {
                 Text(L("由 \(payload.ownerUsername) 创建", "Created by \(payload.ownerUsername)"))
                     .font(.caption2).opacity(0.8)
                 if !msg.isOutgoing {
-                    Button {
-                        Task {
-                            do {
-                                let role = try await store.applyCollaboration(shareID: payload.shareID)
-                                error = role == "pending"
-                                    ? L("已发送协作申请，等待对方同意。", "Collaboration request sent.")
-                                    : nil
-                            } catch {
-                                self.error = error.localizedDescription
-                            }
-                        }
-                    } label: {
-                        Label(L("申请协作", "Request Collaboration"), systemImage: "person.badge.plus")
+                    if let joinedTrip = store.tripForSharedID(payload.shareID),
+                       let role = joinedTrip.collaboration?.role {
+                        Label(L("已加入 · \(role.label)", "Joined · \(role.label)"), systemImage: "checkmark.circle.fill")
                             .font(.caption.weight(.semibold))
+                            .foregroundStyle(Palette.success)
+                    } else if store.appliedShareIDs.contains(payload.shareID) {
+                        Label(L("已申请 · 待同意", "Requested · Pending"), systemImage: "clock.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Palette.amber)
+                    } else {
+                        Button {
+                            Task {
+                                do {
+                                    let role = try await store.applyCollaboration(shareID: payload.shareID)
+                                    error = role == "pending"
+                                        ? L("已发送协作申请，等待对方同意。", "Collaboration request sent.")
+                                        : nil
+                                } catch {
+                                    self.error = error.localizedDescription
+                                }
+                            }
+                        } label: {
+                            Label(L("申请协作", "Request Collaboration"), systemImage: "person.badge.plus")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
             }
             .frame(minWidth: 190, alignment: .leading)
@@ -1430,6 +1529,7 @@ struct CompanionChatPage: View {
 
 struct TripCollaborationManageSheet: View {
     let trip: Trip
+    @Environment(TripStore.self) private var tripStore
     @Environment(\.dismiss) private var dismiss
     @State private var companions = CompanionStore.shared
     @State private var selectedUIDs: Set<String> = []
@@ -1437,7 +1537,8 @@ struct TripCollaborationManageSheet: View {
     @State private var notice: String?
     @State private var error: String?
 
-    private var collab: TripCollaborationMeta? { trip.collaboration }
+    private var liveTrip: Trip { tripStore.trip(trip.id) ?? trip }
+    private var collab: TripCollaborationMeta? { liveTrip.collaboration }
 
     var body: some View {
         NavigationStack {
@@ -1569,7 +1670,7 @@ struct TripCollaborationManageSheet: View {
         Task {
             defer { busy = false }
             do {
-                _ = try await companions.shareTrip(trip, to: Array(selectedUIDs))
+                _ = try await companions.shareTrip(liveTrip, to: Array(selectedUIDs))
                 selectedUIDs.removeAll()
                 notice = L("旅行卡片已发送给所选好友。", "Trip card sent to selected friends.")
             } catch {
